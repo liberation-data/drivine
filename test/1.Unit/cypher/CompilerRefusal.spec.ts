@@ -147,18 +147,22 @@ describe('The Cypher compiler refuses', () => {
                         { k: 1 },
                         'A map is indexed by a text, not an integer, as in Neo4j.'
                     ],
+                    // A parameter given a value of another kind than AND, IN or a property takes, as Neo4j refuses it when
+                    // it plans the statement.
+                    ['RETURN $p AND true', { p: 1 }, 'AND takes a truth value, not an integer, as in Neo4j.'],
+                    ['RETURN 1 IN $p', { p: 1 }, 'IN takes a list, not an integer, as in Neo4j.'],
+                    ['RETURN $p.num', { p: 1 }, 'An integer has no properties, as in Neo4j.'],
                     // A value carried across a write is of the kind the statement made it.
                     ['WITH 1 AS x CREATE (n) RETURN x.num', {}, 'An integer has no properties.']
                 ] as const
             ).forEach(([cypher, parameters, message]) => {
                 expect(() => compiler().compile(cypher, parameters)).toThrow(message);
             });
-            // A value whose kind is known only when the row is read, a property, a parameter or an unwound item, is compiled, as
-            // Neo4j plans it; and so are null and the kinds each takes.
+            // A value whose kind is known only when the row is read, a property or an unwound item, is compiled, as Neo4j plans
+            // it; and so are null and the kinds each takes.
             (
                 [
                     ['MATCH (n) WHERE n.flag AND NOT n.other RETURN n', {}],
-                    ['RETURN $p AND true', { p: 1 }],
                     ['MATCH (n) RETURN n.x.y, n.x[0], 1 IN n.x, range(0, n.x), properties(n.x)', {}],
                     ["UNWIND [{a: 1}] AS m RETURN m.a, m['a']", {}],
                     [

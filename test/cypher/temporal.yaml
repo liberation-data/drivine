@@ -1237,6 +1237,65 @@ cases:
         cypher: "MATCH (n:CyTemporal {id: 'ns3'}) RETURN [toString(datetime(n.e)), toString(localdatetime(n.e)), toString(time(n.e)), toString(localtime(n.e)), toString(time(n.f)), toString(localtime(n.f))]"
         rows: [["2024-01-01T10:30:00.123456-05:30", "2024-01-01T10:30:00.123456", "10:30:00.123456-05:30", "10:30:00.123456", "10:30:00.123Z", "10:30:00.123"]]
 
+  - name: "A field of a fraction of six digits, of nine that end in zeros, and of nine"
+    description: "A field worked out of a store's timestamp is the same whatever the fraction of a second, as Neo4j gives it, whether the value is stored, or a text is made one as the statement runs. An ordinary value, of a year from 1000 on and none past the microsecond, is read as it is, which costs a fraction of reading it cut to the microsecond; a real nanosecond past the microsecond must not be, as a store's cast rounds it, to the next day at midnight."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 'frac', k: 0, name: 'six', l: localdatetime('2023-12-31T23:59:59.999999'), z: datetime('2023-12-31T23:59:59.999999Z'), w: datetime('2023-12-31T23:59:59.999999+02:00'), o: localdatetime('0999-12-31T23:59:59.999999'), tl: '2023-12-31T23:59:59.999999', tz: '2023-12-31T23:59:59.999999Z', to: '0999-12-31T23:59:59.999999'}), (:CyTemporal {id: 'frac', k: 1, name: 'zeros', l: localdatetime('2023-12-31T23:59:59.999999000'), z: datetime('2023-12-31T23:59:59.999999000Z'), w: datetime('2023-12-31T23:59:59.999999000+02:00'), o: localdatetime('0999-12-31T23:59:59.999999000'), tl: '2023-12-31T23:59:59.999999000', tz: '2023-12-31T23:59:59.999999000Z', to: '0999-12-31T23:59:59.999999000'}), (:CyTemporal {id: 'frac', k: 2, name: 'real', l: localdatetime('2023-12-31T23:59:59.999999999'), z: datetime('2023-12-31T23:59:59.999999999Z'), w: datetime('2023-12-31T23:59:59.999999999+02:00'), o: localdatetime('0999-12-31T23:59:59.999999999'), tl: '2023-12-31T23:59:59.999999999', tz: '2023-12-31T23:59:59.999999999Z', to: '0999-12-31T23:59:59.999999999'}), (:CyTemporal {id: 'frac', k: 3, name: 'carry', l: localdatetime('2023-12-31T23:59:59.123456789'), z: datetime('2023-12-31T23:59:59.123456789Z'), w: datetime('2023-12-31T23:59:59.123456789+02:00'), o: localdatetime('0999-12-31T23:59:59.123456789'), tl: '2023-12-31T23:59:59.123456789', tz: '2023-12-31T23:59:59.123456789Z', to: '0999-12-31T23:59:59.123456789'}), (:CyTemporal {id: 'frac', k: 4, name: 'none', l: localdatetime('2023-12-31T23:59:59'), z: datetime('2023-12-31T23:59:59Z'), w: datetime('2023-12-31T23:59:59+02:00'), o: localdatetime('0999-12-31T23:59:59'), tl: '2023-12-31T23:59:59', tz: '2023-12-31T23:59:59Z', to: '0999-12-31T23:59:59'})"
+      - note: "Read off a stored value, local and zoned: a cast that rounded the ninth digit would give the day, the week, the quarter and the year after."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.l AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.z AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.w AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - note: "Of a year before 1000, which no fast read takes. Oracle counts days before 1582 by the Julian calendar (drivine4j#526)."
+        only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.o AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365]]
+      - note: "Read of a text made a value as the statement runs."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, localdatetime(n.tl) AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, datetime(n.tz) AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, localdatetime(n.to) AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.z AS x RETURN [x.epochSeconds, x.epochMillis] ORDER BY n.k"
+        rows: [[1704067199, 1704067199999], [1704067199, 1704067199999], [1704067199, 1704067199999], [1704067199, 1704067199123], [1704067199, 1704067199000]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, datetime(n.tz) AS x RETURN [x.epochSeconds, x.epochMillis] ORDER BY n.k"
+        rows: [[1704067199, 1704067199999], [1704067199, 1704067199999], [1704067199, 1704067199999], [1704067199, 1704067199123], [1704067199, 1704067199000]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.w AS x RETURN [x.epochSeconds, x.epochMillis] ORDER BY n.k"
+        rows: [[1704059999, 1704059999999], [1704059999, 1704059999999], [1704059999, 1704059999999], [1704059999, 1704059999123], [1704059999, 1704059999000]]
+      - note: "An item of a list, stored values and texts made values."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n ORDER BY n.k WITH collect(n.l) AS l UNWIND l AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay]"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [\"2023-12-31T23:59:59.999999\", \"2023-12-31T23:59:59.999999000\", \"2023-12-31T23:59:59.999999999\", \"2023-12-31T23:59:59.123456789\", \"2023-12-31T23:59:59\"] AS t WITH localdatetime(t) AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay]"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [localdatetime('2023-12-31T23:59:59.999999999'), datetime('2023-12-31T23:59:59.999999999Z'), localdatetime('2023-12-31T23:59:59.999999')] AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay]"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - note: "Moved two nanoseconds, and the duration between, of each fraction."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) RETURN toString(n.l + duration('PT0.000000002S')) ORDER BY n.k"
+        rows: ["2023-12-31T23:59:59.999999002", "2023-12-31T23:59:59.999999002", "2024-01-01T00:00:00.000000001", "2023-12-31T23:59:59.123456791", "2023-12-31T23:59:59.000000002"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n ORDER BY n.k RETURN toString(duration.inSeconds(n.l, localdatetime('2024-01-01T00:00:00')))"
+        rows: ["PT0.000001S", "PT0.000001S", "PT0.000000001S", "PT0.876543211S", "PT1S"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) RETURN toString(date(n.l)) ORDER BY n.k"
+        rows: ["2023-12-31", "2023-12-31", "2023-12-31", "2023-12-31", "2023-12-31"]
+
   - name: "A sum or an average of durations, or of other kinds"
     description: "Neo4j's sum() and avg() take integers, floats and durations, and pass nulls by: a duration's they work out, and any other kind fails. The SQL stores' sum adds numbers alone, so it gave 0, and the average null, for any other item (#281). Now each fails by name there: a duration as not yet worked out (#282), any other kind as Neo4j fails it. Where the statement makes the items, it fails as it compiles; where it reads one from the store or is given it, as it runs."
     steps:
