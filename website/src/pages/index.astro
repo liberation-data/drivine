@@ -261,8 +261,8 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .repo-menu .hint { margin: 4px 12px 6px; font-size: 13px; color: #9db8bf; }
             .repo-menu .count { font-size: 14px; font-weight: 700; color: #fff; white-space: nowrap; }
             /* Where the bar wraps, GitHub can start a row: the menu hangs from the bar, not from its button, or it opens off
-               the left of the screen. */
-            @media (max-width: 660px) { .repo-menu { position: static; } .repo-menu .menu { top: calc(100% - 10px); left: 16px; right: 16px; min-width: 0; max-width: 360px; } }
+               the left of the screen. 670px: the links need 653px, plus a 17px scrollbar. */
+            @media (max-width: 670px) { .repo-menu { position: static; } .repo-menu .menu { top: calc(100% - 10px); left: 16px; right: 16px; min-width: 0; max-width: 360px; } }
             .splash { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px 24px 96px; }
             .emblem { width: 132px; height: 132px; border: 3px solid #fff; border-radius: 50%; display: grid; place-items: center; }
             .emblem > div { width: 112px; height: 112px; border: 2px dotted rgba(255, 255, 255, 0.85); border-radius: 50%; display: grid; place-items: center; }
@@ -285,7 +285,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .installs .copy { position: relative; display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; background: rgba(2, 28, 38, 0.62); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px; color: #e6f2f4; font: inherit; cursor: pointer; }
             .installs .copy code { color: inherit; background: none; padding: 0; white-space: nowrap; user-select: text; }
             @media (max-width: 420px) { .installs { font-size: 12px; } .installs .copy { gap: 8px; padding: 0 10px; } }
-            @media (max-width: 340px) { .installs { font-size: 11px; } .installs .copy { padding: 0 8px; } }   /* the hero clips what doesn't fit 320px */
+            @media (max-width: 359px) { .installs { font-size: 11px; } .installs .copy { padding: 0 8px; } }   /* the hero clips what doesn't fit phones under 360px */
             .installs .copy svg { opacity: 0.7; }
             .installs .copy:hover, .installs .copy:focus-visible { border-color: #fff; background: rgba(2, 28, 38, 0.82); }
             .installs .copy:hover svg, .installs .copy:focus-visible svg { opacity: 1; }
@@ -361,7 +361,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .tabs { display: flex; gap: 4px; padding: 10px 12px; border-bottom: 1px solid #1c3d48; background: #0a2630; }
             .tabs button { min-height: 44px; padding: 0 18px; border-radius: 8px; border: 0; cursor: pointer; font: 500 15px Ubuntu, sans-serif; background: transparent; color: #9db8bf; }
             .tabs button[aria-pressed='true'] { background: #1c4652; color: #fff; }
-            @media (max-width: 340px) { .tabs button { padding: 0 12px; } .libraries .card code { overflow-wrap: anywhere; } }   /* 320px */
+            @media (max-width: 359px) { .tabs button { padding: 0 10px; } .libraries .card code { overflow-wrap: anywhere; } }   /* phones under 360px */
             .panel pre { margin: 0; padding: 24px 26px; font-size: 14.5px; line-height: 1.65; color: #d7e4e7; overflow-x: auto; }
             .panel pre[hidden] { display: none; }
             .a { color: #7fd3c8; } .k { color: #f4a27c; } .s { color: #c8de8c; } .t { color: #9cc4f2; } .c { color: #8ba3aa; }
