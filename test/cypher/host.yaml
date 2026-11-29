@@ -1186,13 +1186,19 @@ cases:
         function: "drivine_temporal_arithmetic"
         args: ['/', '{"$t":"duration","v":"P1D"}', '0']
         error: "/ by zero"
-      - note: "A moment of a nanosecond past the microsecond, or moved by a duration of one, fails by name: SQLite's timestamp keeps microseconds (drivine4j#421)."
+      - note: "A moment of a nanosecond past the microsecond, or moved by a duration of one: SQLite's timestamp keeps microseconds, so the nanoseconds past them are added beside it, a microsecond carried into it where they come to one (drivine-cypher-spec#246)."
         function: "drivine_temporal_arithmetic"
         args: ['+', '{"$t":"localdatetime","v":"2024-01-01T00:00:00.000000001"}', '{"$t":"duration","v":"PT1S"}']
-        error: "A fraction of a second past the microsecond"
+        result: '{"$t":"localdatetime","v":"2024-01-01T00:00:01.000000001","s":"10000020240101000001000000001"}'
       - function: "drivine_temporal_arithmetic"
         args: ['+', '{"$t":"localdatetime","v":"2024-01-01T00:00:00"}', '{"$t":"duration","v":"PT0.000000001S"}']
-        error: "A fraction of a second past the microsecond"
+        result: '{"$t":"localdatetime","v":"2024-01-01T00:00:00.000000001","s":"10000020240101000000000000001"}'
+      - function: "drivine_temporal_arithmetic"
+        args: ['-', '{"$t":"localdatetime","v":"2024-01-01T00:00:00.000000999"}', '{"$t":"duration","v":"-PT0.000000001S"}']
+        result: '{"$t":"localdatetime","v":"2024-01-01T00:00:00.000001","s":"10000020240101000000000001000"}'
+      - function: "drivine_temporal_arithmetic"
+        args: ['-', '{"$t":"localdatetime","v":"2024-01-01T00:00:00"}', '{"$t":"duration","v":"PT0.000000001S"}']
+        result: '{"$t":"localdatetime","v":"2023-12-31T23:59:59.999999999","s":"10000020231231235959999999999"}'
       - note: "A date takes the whole days of a duration's time alone, so its nanoseconds are no matter there."
         function: "drivine_temporal_arithmetic"
         args: ['+', '{"$t":"date","v":"2024-01-01","s":"10000020240101"}', '{"$t":"duration","v":"PT0.000000001S"}']

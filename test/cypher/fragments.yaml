@@ -459,7 +459,7 @@ table:
     - form: "n.born.year > $y"
       parameters: {"y": 1900}
       rows: [["p2", "p4"], ["p1", "p3"], ["p2", "p4", "p5"], ["p2"]]
-      digests: {"postgres": ["2dcbae4e2e53e955", "3d4f1bab37bd2e23", "91787c7de055ef92", "2713aa37ca6feb2b"], "oracle": ["9156354d614bc836", "fe6d9bf0384bd4f4", "ceeacb5609e7d3c7", "6b25e98a87ecb9c9"], "sqlite": ["e86832a837a1745b", "1a513f76b2309599", "b1784a437235d486", "927761449008e3fe"]}
+      digests: {"postgres": ["0cfadb2c30885a31", "c86e6addf5519963", "da95202a2b00e5d7", "46eaebd95a5f9884"], "oracle": ["9154dd795728e36a", "27550514876bd695", "29970bba19cf7cb3", "18d102e54e79f71e"], "sqlite": ["e3b183d72d77a2c5", "e91a2020ee72abe7", "19abc9b66a3f30df", "0f52332e0590783c"]}
     - form: "n.born < $d"
       parameters: {"d": {"$temporal": "DATE", "text": "1900-01-01"}}
       rows: [["p1"], ["p2"], ["p1", "p5"], ["p1"]]
@@ -518,7 +518,7 @@ table:
     - form: "n.seen.epochMillis / 1000.0 > $s"
       parameters: {"s": 0}
       rows: [["p2", "p3"], ["p1"], ["p2", "p3", "p5"], ["p2", "p3"]]
-      digests: {"postgres": ["d4a23340d7a97a25", "ffe5337293cda6da", "33e42c06d52b6cf0", "a939379839fc681e"], "oracle": ["5269246193957241", "89890374fe72d7b9", "4dc6b01d7b00c45e", "22757b7a98d77e1a"], "sqlite": ["7d7e977fb9e05617", "c5a8de3ca2f9d001", "424206823e443f00", "fea95c1fe2997285"]}
+      digests: {"postgres": ["41436ad87f2e6145", "d5ed76faa44dfa38", "bb4fa1b723827b3f", "a5679ae509a9cc58"], "oracle": ["d827546005722a2e", "61ce461bc90fe5a2", "8479a122e0f8b716", "31238ece004647a3"], "sqlite": ["1a9ea413aa90ff34", "60a7290825217bcc", "73cfaf4f45da3759", "ee5e300c253df263"]}
     - form: "n.age >= $a"
       parameters: {"a": 36}
       rows: [["p1", "p2", "p3"], [], ["p1", "p2", "p3", "p5"], ["p1", "p2", "p3"]]
@@ -587,7 +587,7 @@ table:
       digests: {"postgres": ["e7fa2a3b8ea4b8b8", "f95d639dbe61693a"], "oracle": ["e0e879eb1fd47d85", "1a0f49e15e6a9dfd"], "sqlite": ["6c0e83b55c3ac612", "7a018b039e958268"]}
     - value: "n.seen.epochMillis / 1000.0"
       rows: [["p1", "p2", "p3", "p4", "p5"], ["p4", "p5", "p3", "p2", "p1"]]
-      digests: {"postgres": ["fda13078b97942b9", "fb5085e9da6d673f"], "oracle": ["98663f6114496514", "0209d19a78e6cb3a"], "sqlite": ["48a6a79964c2ace3", "53421e1b68ab79ef"]}
+      digests: {"postgres": ["730e4a1e710d1bb8", "37f8118e24957aef"], "oracle": ["143290357a9fa334", "19f0ac14b92431fe"], "sqlite": ["038eebf69b2a5b06", "219874a8c3b53603"]}
     - value: "n.bio"
       rows: [["p1", "p2", "p3", "p4", "p5"], ["p3", "p4", "p5", "p2", "p1"]]
       digests: {"postgres": ["7312d6e6a26a5256", "6f30a717d7713ae9"], "oracle": ["ea072f2f14360e88", "2404a7364fd2dcfd"], "sqlite": ["4b0a2d8f891e8b60", "d55857a0441bc7a9"]}

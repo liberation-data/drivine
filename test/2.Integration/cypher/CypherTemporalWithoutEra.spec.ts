@@ -90,6 +90,7 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
     const HELD_FOR_758 = new Set([
         'Zoned kind in a list, and in a list of lists',
         'Arithmetic on temporal values read from the store',
+        'A nanosecond past the microsecond',
         'A duration divided, and its seconds written'
     ]);
 
