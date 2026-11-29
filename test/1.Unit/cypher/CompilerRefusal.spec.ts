@@ -147,9 +147,12 @@ describe('The Cypher compiler refuses', () => {
                         { k: 1 },
                         'A map is indexed by a text, not an integer, as in Neo4j.'
                     ],
-                    // A parameter given a value of another kind than AND, IN or a property takes, as Neo4j refuses it when
-                    // it plans the statement.
+                    // A parameter given a value of another kind than AND, OR, XOR, NOT, IN or a property takes, as Neo4j
+                    // refuses it when it plans the statement.
                     ['RETURN $p AND true', { p: 1 }, 'AND takes a truth value, not an integer, as in Neo4j.'],
+                    ['RETURN $p OR true', { p: 1 }, 'OR takes a truth value, not an integer, as in Neo4j.'],
+                    ['RETURN $p XOR true', { p: 1 }, 'XOR takes a truth value, not an integer, as in Neo4j.'],
+                    ['RETURN NOT $p', { p: 1 }, 'NOT takes a truth value, not an integer, as in Neo4j.'],
                     ['RETURN 1 IN $p', { p: 1 }, 'IN takes a list, not an integer, as in Neo4j.'],
                     ['RETURN $p.num', { p: 1 }, 'An integer has no properties, as in Neo4j.'],
                     // A value carried across a write is of the kind the statement made it.
