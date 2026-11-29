@@ -688,8 +688,10 @@ const names = await pm.query<string>(
   and `RETURN $p.num` with `p` 1. A value whose kind is known only when the row is read, such as a property or an
   unwound item, is compiled. Read as a predicate (a `WHERE`, `NOT`, `XOR`, a `CASE`'s `WHEN`, or a list's or a
   quantifier's filter) where it turns out a number or a text, it fails the statement as it runs, as on Neo4j
-  ([drivine4j#420](https://github.com/liberation-data/drivine4j/issues/420)). Elsewhere, where it is of the wrong
-  kind, the statement may give null where Neo4j fails. A variable used as two kinds is refused, as Neo4j refuses it:
+  ([drivine4j#420](https://github.com/liberation-data/drivine4j/issues/420)); a list or a map there is null, where
+  Neo4j reads a list as whether it holds an item, and a map as true. Elsewhere, where it is of the wrong kind, the
+  statement may give null where Neo4j fails or gives another value, as `n.v AND true` does of a number. A variable
+  used as two kinds is refused, as Neo4j refuses it:
   `MATCH (a)-[a]->()` fails with `a is a node, and is used as a relationship: a variable is of one kind, as in Neo4j.`
   So is one a pattern makes where it is bound already: `MATCH (a) CREATE (a)`, a path variable bound before its
   `MATCH`, or a relationship variable bound as something else. A pattern used as an expression, which tests for a
