@@ -75,8 +75,8 @@ const CLI_INSTALL = 'curl -fsSL https://drivine.org/install.sh | sh';
 // Copy-and-paste Linux installs, one command per distro: dnf installs straight from the URL; apt needs the file local first.
 const linuxInstalls = (studio?.linux ?? []).flatMap((d) => {
     const file = d.url.split('/').pop() ?? '';
-    if (file.endsWith('.rpm')) return [{ distro: 'Fedora / RHEL', command: `sudo dnf install ${d.url}` }];
-    if (file.endsWith('.deb')) return [{ distro: 'Debian / Ubuntu', command: `curl -LO ${d.url} && sudo apt install ./${file}` }];
+    if (file.endsWith('.rpm')) return [{ kind: 'rpm', distro: 'Fedora / RHEL', command: `sudo dnf install ${d.url}`, url: d.url, file, size: d.size }];
+    if (file.endsWith('.deb')) return [{ kind: 'deb', distro: 'Debian / Ubuntu', command: `curl -LO ${d.url} && sudo apt install ./${file}`, url: d.url, file, size: d.size }];
     return [];
 });
 const drivine4jVersion = train?.libraries.drivine4j ?? '<version>';
@@ -213,9 +213,9 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .water > * { position: relative; z-index: 1; }
             /* Above the splash that follows it, so the GitHub menu opens over it and takes clicks. */
             .water > .nav { z-index: 3; }
-            .water > .graph { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 1.6s ease; }
-            .water > .graph.on { opacity: 1; }
-            /* The hero's water, alive: a seamless loop of the photo's own waves over the still photo, under the graph. It was
+            /* Shade from the hero's top edge, so the bar's text reads over the photo's and the video's brightest parts. */
+            .hero > .shade { position: absolute; z-index: 0; inset: 0 0 auto; height: 190px; pointer-events: none; background: linear-gradient(rgba(1, 38, 47, 0.5), rgba(1, 38, 47, 0.4) 35%, rgba(1, 38, 47, 0)); }
+            /* The hero's water, alive: a seamless loop of the photo's own waves over the still photo. It was
                rendered with Fornax's LTX-2.5 (photo to a calmer variant of it and back), slowed, and mixed 30% with the
                still photo so the movement stays subtle and the colours match. It and its wash (the same tint
                as the photo's) fade in once it plays, so until then, and for phones, reduced motion and Save-Data, which
@@ -234,7 +234,20 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .nav a { color: #e6f2f4; text-decoration: none; }
             .nav a:hover { color: #fff; text-decoration: underline; }
             .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; letter-spacing: 0.12em; font-size: 18px; }
+            /* The way home: Liberation Data's mark before this site's brand, its name too where there's room. The same on
+               fornax4j.org, drivine.org and Desk, apart from the width its name needs; keep them in step. */
+            .crumbs { display: flex; align-items: center; gap: 12px; }
+            .nav .home { display: flex; align-items: center; gap: 9px; min-height: 36px; font-size: 15px; font-weight: 500; color: rgba(255, 255, 255, 0.88); text-decoration: none; white-space: nowrap; }
+            .nav .home:hover, .nav .home:focus-visible { color: #fff; text-decoration: underline; text-underline-offset: 4px; }
+            .home svg { width: 28px; height: 28px; flex: none; }
+            .crumbs .slash { color: rgba(255, 255, 255, 0.45); }
+            @media (max-width: 1240px) { .home span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
             .nav-links { display: flex; flex-wrap: wrap; align-items: center; gap: 28px; font-size: 16px; }
+            /* Tighter, so the links stay on the crumbs' row on a small tablet. */
+            @media (min-width: 800px) and (max-width: 920px) { .nav-links { gap: 18px; font-size: 15px; } }
+            @media (min-width: 800px) and (max-width: 840px) { .nav-links { gap: 13px; font-size: 14px; } }
+            @media (max-width: 710px) { .nav-links { gap: 18px; } }
+            @media (max-width: 420px) { .nav-links { gap: 18px 14px; font-size: 15px; } }
             .repo-menu { position: relative; }
             .repo-menu summary { cursor: pointer; list-style: none; color: #e6f2f4; }
             .repo-menu summary::-webkit-details-marker { display: none; }
@@ -248,6 +261,9 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .repo-menu .menu strong { color: #fff; margin-right: 6px; }
             .repo-menu .hint { margin: 4px 12px 6px; font-size: 13px; color: #9db8bf; }
             .repo-menu .count { font-size: 14px; font-weight: 700; color: #fff; white-space: nowrap; }
+            /* Where the bar wraps, GitHub can start a row: the menu hangs from the bar, not from its button, or it opens off
+               the left of the screen. 670px: the links need 653px, plus a 17px scrollbar. */
+            @media (max-width: 670px) { .repo-menu { position: static; } .repo-menu .menu { top: calc(100% - 10px); left: 16px; right: 16px; min-width: 0; max-width: 360px; } }
             .splash { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px 24px 96px; }
             .emblem { width: 132px; height: 132px; border: 3px solid #fff; border-radius: 50%; display: grid; place-items: center; }
             .emblem > div { width: 112px; height: 112px; border: 2px dotted rgba(255, 255, 255, 0.85); border-radius: 50%; display: grid; place-items: center; }
@@ -270,6 +286,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .installs .copy { position: relative; display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; background: rgba(2, 28, 38, 0.62); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px; color: #e6f2f4; font: inherit; cursor: pointer; }
             .installs .copy code { color: inherit; background: none; padding: 0; white-space: nowrap; user-select: text; }
             @media (max-width: 420px) { .installs { font-size: 12px; } .installs .copy { gap: 8px; padding: 0 10px; } }
+            @media (max-width: 359px) { .installs { font-size: 11px; } .installs .copy { padding: 0 8px; } }   /* the hero clips what doesn't fit phones under 360px */
             .installs .copy svg { opacity: 0.7; }
             .installs .copy:hover, .installs .copy:focus-visible { border-color: #fff; background: rgba(2, 28, 38, 0.82); }
             .installs .copy:hover svg, .installs .copy:focus-visible svg { opacity: 1; }
@@ -345,6 +362,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .tabs { display: flex; gap: 4px; padding: 10px 12px; border-bottom: 1px solid #1c3d48; background: #0a2630; }
             .tabs button { min-height: 44px; padding: 0 18px; border-radius: 8px; border: 0; cursor: pointer; font: 500 15px Ubuntu, sans-serif; background: transparent; color: #9db8bf; }
             .tabs button[aria-pressed='true'] { background: #1c4652; color: #fff; }
+            @media (max-width: 359px) { .tabs button { padding: 0 10px; } .libraries .card code { overflow-wrap: anywhere; } }   /* phones under 360px */
             .panel pre { margin: 0; padding: 24px 26px; font-size: 14.5px; line-height: 1.65; color: #d7e4e7; overflow-x: auto; }
             .panel pre[hidden] { display: none; }
             .a { color: #7fd3c8; } .k { color: #f4a27c; } .s { color: #c8de8c; } .t { color: #9cc4f2; } .c { color: #8ba3aa; }
@@ -437,6 +455,24 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .download .wrap { display: flex; flex-direction: column; gap: 40px; }
             .download header { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
             /* Linux installs as copy/paste one-liners, one per distro. */
+            /* Linux: choose the system and get its command to copy; the file itself is the second way. Radios, so it's a
+               keyboard-ready picker that needs no script, and the other system stays in sight. */
+            .pick { margin: 0; padding: 0; border: 0; min-width: 0; max-width: 720px; display: grid; gap: 12px; }
+            .pick legend { padding: 0; font-size: 14px; color: #4a6670; margin-bottom: 8px; }
+            .pick-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+            .pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+            .pick label { min-height: 44px; padding: 0 18px; display: inline-flex; align-items: center; border: 1px solid #c9d8dc; border-radius: 8px; background: #fff; color: var(--ink); font-weight: 500; font-size: 15px; cursor: pointer; }
+            .pick label:hover { border-color: #0b5a66; }
+            .pick input:checked + label { background: #0b5a66; border-color: #0b5a66; color: #fff; }
+            /* Forced colours drop the fill: the chosen one takes the system's selection colours. */
+            @media (forced-colors: active) { .pick input:checked + label { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; } }
+            .pick input:focus-visible + label { outline: 3px solid #0b5a66; outline-offset: 2px; }
+            .pick-way { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+            /* A browser without :has shows both commands. */
+            @supports selector(:has(a)) {
+                .pick:has(#pick-rpm:checked) .pick-way-deb, .pick:has(#pick-deb:checked) .pick-way-rpm { display: none; }
+            }
+            .pick-file { margin: 0; font-size: 14px; color: #4a6670; }
             .linux-installs { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
             .linux-install { display: flex; flex-direction: column; gap: 4px; }
             .linux-distro { font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
@@ -493,14 +529,19 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
         <header class="water hero">
             <video class="waves" data-src={`${base}video/hero-waves`} muted loop playsinline preload="none" aria-hidden="true" disablepictureinpicture></video>
             <div class="wash" aria-hidden="true"></div>
-            <canvas class="graph" aria-hidden="true"></canvas>
+            <div class="shade" aria-hidden="true"></div>
             <nav class="nav wrap" aria-label="Main">
-                <a href={base} class="brand"><img src={image('cow-emblem.png')} alt="" width="36" height="36" /><span>DRIVINE</span></a>
+                <div class="crumbs">
+                    <a class="home" href="https://liberation-data.com"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M7 8 L21 6 L19 21 L6 19 Z M7 8 L19 21" fill="none" stroke="rgba(255, 255, 255, 0.55)" stroke-width="1.4" /><circle cx="7" cy="8" r="3.4" fill="#f39a3d" /><circle cx="21" cy="6" r="3.4" fill="#9fd0ff" /><circle cx="19" cy="21" r="3.4" fill="#4cc4d4" /><circle cx="6" cy="19" r="3.4" fill="#a5c97f" /></svg><span>Liberation Data</span></a>
+                    <span class="slash" aria-hidden="true">/</span>
+                    <a href={base} class="brand"><img src={image('cow-emblem.png')} alt="" width="36" height="36" /><span>DRIVINE</span></a>
+                </div>
                 <div class="nav-links">
                     <a href={ts}>TypeScript docs</a>
                     <a href={py}>Python docs</a>
                     <a href={jvm}>Kotlin &amp; Java docs</a>
                     <a href={playground}>Playground</a>
+                    <a href="#cli">CLI</a>
                     <details class="repo-menu">
                         <summary>GitHub</summary>
                         <div class="menu">
@@ -787,7 +828,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 </div>
             </section>
 
-            <section class="studio cli-showcase">
+            <section class="studio cli-showcase" id="cli">
                 <div class="wrap">
                     <header>
                         <p class="eyebrow">DRIVINE CLI</p>
@@ -848,25 +889,24 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                                 {studio.linux.length > 0 && (
                                     <div class="platform">
                                         <h3>Linux <span class="arch">(x64)</span></h3>
-                                        <div class="dl-buttons">
-                                            {studio.linux.map((d) => (
-                                                <a class="dl-button" href={d.url}>{d.label} <span class="dl-meta">{d.size}</span></a>
-                                            ))}
-                                        </div>
-                                        {linuxInstalls.length > 0 && (
-                                            <div class="linux-installs">
-                                                {linuxInstalls.map((it) => (
-                                                    <div class="linux-install">
-                                                        <span class="linux-distro">{it.distro}</span>
-                                                        <button type="button" class="cmd-copy" data-copy={it.command} aria-label={`Copy the ${it.distro} install command`}>
-                                                            <code>{it.command}</code>
-                                                            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H6a2 2 0 0 0-2 2v12h2V3h10zm3 4H10a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H10V7h9z" fill="currentColor" /></svg>
-                                                        </button>
-                                                    </div>
+                                        <fieldset class="pick">
+                                            <legend>Which Linux?</legend>
+                                            <div class="pick-tabs">
+                                                {linuxInstalls.map((it, n) => (
+                                                    <span><input type="radio" name="drivine-linux" id={`pick-${it.kind}`} checked={n === 0} /><label for={`pick-${it.kind}`}>{it.distro}</label></span>
                                                 ))}
                                             </div>
-                                        )}
-                                        <p class="install-hint">Paste one into a terminal — it fetches the package and installs it. (A software-centre can't open a local package by double-click.)</p>
+                                            {linuxInstalls.map((it) => (
+                                                <div class={`pick-way pick-way-${it.kind}`}>
+                                                    <button type="button" class="cmd-copy" data-copy={it.command} aria-label={`Copy the ${it.distro} install command`}>
+                                                        <code>{it.command}</code>
+                                                        <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H6a2 2 0 0 0-2 2v12h2V3h10zm3 4H10a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H10V7h9z" fill="currentColor" /></svg>
+                                                    </button>
+                                                    <p class="pick-file">Paste it into a terminal. Or <a href={it.url}>download {it.file} ({it.size})</a>.</p>
+                                                </div>
+                                            ))}
+                                        </fieldset>
+                                        <p class="install-hint">A software centre can't open a local package by double-click, so use the terminal for a downloaded file too.</p>
                                     </div>
                                 )}
                                 <div class="platform">
@@ -1240,103 +1280,6 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 document.addEventListener('visibilitychange', sync);
             };
 
-            // A faint graph drifting over the water, drawn once the page has loaded so it costs nothing at first paint.
-            // It holds still for visitors who ask for less motion, and stops while the hero is out of sight.
-            const canvas = document.querySelector<HTMLCanvasElement>('.hero .graph');
-            const drawGraph = () => {
-                const context = canvas?.getContext('2d');
-                if (!canvas || !context) return;
-                const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-                const reach = 160;
-                type Node = { x: number; y: number; dx: number; dy: number; r: number; hot: boolean };
-                let nodes: Node[] = [];
-                let width = 0;
-                let height = 0;
-                let pointer: { x: number; y: number } | undefined;
-                let visible = true;
-                let frame = 0;
-
-                const size = () => {
-                    const scale = Math.min(devicePixelRatio || 1, 2);
-                    width = canvas.clientWidth;
-                    height = canvas.clientHeight;
-                    canvas.width = width * scale;
-                    canvas.height = height * scale;
-                    context.setTransform(scale, 0, 0, scale, 0, 0);
-                    const count = Math.min(70, Math.round((width * height) / 20000));
-                    nodes = Array.from({ length: count }, () => ({
-                        x: Math.random() * width,
-                        y: Math.random() * height,
-                        dx: (Math.random() - 0.5) * 0.3,
-                        dy: (Math.random() - 0.5) * 0.3,
-                        r: 1.5 + Math.random() * 2,
-                        hot: Math.random() < 0.08
-                    }));
-                };
-
-                const draw = () => {
-                    context.clearRect(0, 0, width, height);
-                    for (let i = 0; i < nodes.length; i++) {
-                        for (let j = i + 1; j < nodes.length; j++) {
-                            const distance = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
-                            if (distance > reach) continue;
-                            context.strokeStyle = `rgba(255, 255, 255, ${0.32 * (1 - distance / reach)})`;
-                            context.beginPath();
-                            context.moveTo(nodes[i].x, nodes[i].y);
-                            context.lineTo(nodes[j].x, nodes[j].y);
-                            context.stroke();
-                        }
-                    }
-                    for (const node of nodes) {
-                        context.fillStyle = node.hot ? 'rgba(240, 138, 93, 0.85)' : 'rgba(255, 255, 255, 0.6)';
-                        context.beginPath();
-                        context.arc(node.x, node.y, node.r, 0, Math.PI * 2);
-                        context.fill();
-                    }
-                };
-
-                const step = () => {
-                    for (const node of nodes) {
-                        if (pointer) {
-                            const distance = Math.hypot(pointer.x - node.x, pointer.y - node.y);
-                            if (distance < reach && distance > 1) {
-                                node.x += ((pointer.x - node.x) / distance) * 0.25;
-                                node.y += ((pointer.y - node.y) / distance) * 0.25;
-                            }
-                        }
-                        node.x += node.dx;
-                        node.y += node.dy;
-                        if (node.x < 0 || node.x > width) node.dx = -node.dx;
-                        if (node.y < 0 || node.y > height) node.dy = -node.dy;
-                    }
-                    draw();
-                    frame = visible && !document.hidden ? requestAnimationFrame(step) : 0;
-                };
-                const run = () => {
-                    if (!still && !frame && visible && !document.hidden) frame = requestAnimationFrame(step);
-                };
-
-                size();
-                draw();
-                canvas.classList.add('on');
-                addEventListener('resize', () => {
-                    size();
-                    draw();
-                });
-                if (still) return;
-                const hero = canvas.parentElement!;
-                hero.addEventListener('pointermove', (event) => {
-                    const box = canvas.getBoundingClientRect();
-                    pointer = { x: event.clientX - box.left, y: event.clientY - box.top };
-                });
-                hero.addEventListener('pointerleave', () => (pointer = undefined));
-                document.addEventListener('visibilitychange', run);
-                new IntersectionObserver(([entry]) => {
-                    visible = entry.isIntersecting;
-                    run();
-                }).observe(hero);
-                run();
-            };
             const idle = (window as { requestIdleCallback?: (callback: () => void) => void }).requestIdleCallback ?? ((callback) => setTimeout(callback, 200));
             // The CDN keeps a file at the edge near a visitor only ten minutes, and a cold edge fetches the whole file from its
             // origin before it sends any of it. One byte of each of the first two segments, asked for once the page has
@@ -1354,7 +1297,6 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             };
             const landed = () => {
                 idle(startWaves);
-                idle(drawGraph);
                 idle(warm);
             };
             if (document.readyState === 'complete') landed();
