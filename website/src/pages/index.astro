@@ -234,7 +234,17 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .nav a { color: #e6f2f4; text-decoration: none; }
             .nav a:hover { color: #fff; text-decoration: underline; }
             .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; letter-spacing: 0.12em; font-size: 18px; }
+            /* The way home: Liberation Data's mark before this site's brand, its name too where there's room. The same on
+               fornax4j.org, drivine.org and Desk, apart from the width its name needs; keep them in step. */
+            .crumbs { display: flex; align-items: center; gap: 12px; }
+            .nav .home { display: flex; align-items: center; gap: 9px; min-height: 36px; font-size: 15px; font-weight: 500; color: rgba(255, 255, 255, 0.88); text-decoration: none; white-space: nowrap; }
+            .nav .home:hover, .nav .home:focus-visible { color: #fff; text-decoration: underline; text-underline-offset: 4px; }
+            .home svg { width: 28px; height: 28px; flex: none; }
+            .crumbs .slash { color: rgba(255, 255, 255, 0.45); }
+            @media (max-width: 1240px) { .home span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
             .nav-links { display: flex; flex-wrap: wrap; align-items: center; gap: 28px; font-size: 16px; }
+            /* Tighter, so the links stay on the crumbs' row on a small tablet. */
+            @media (min-width: 800px) and (max-width: 880px) { .nav-links { gap: 18px; font-size: 15px; } }
             .repo-menu { position: relative; }
             .repo-menu summary { cursor: pointer; list-style: none; color: #e6f2f4; }
             .repo-menu summary::-webkit-details-marker { display: none; }
@@ -495,7 +505,11 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             <div class="wash" aria-hidden="true"></div>
             <canvas class="graph" aria-hidden="true"></canvas>
             <nav class="nav wrap" aria-label="Main">
-                <a href={base} class="brand"><img src={image('cow-emblem.png')} alt="" width="36" height="36" /><span>DRIVINE</span></a>
+                <div class="crumbs">
+                    <a class="home" href="https://liberation-data.com"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M7 8 L21 6 L19 21 L6 19 Z M7 8 L19 21" fill="none" stroke="rgba(255, 255, 255, 0.55)" stroke-width="1.4" /><circle cx="7" cy="8" r="3.4" fill="#f39a3d" /><circle cx="21" cy="6" r="3.4" fill="#9fd0ff" /><circle cx="19" cy="21" r="3.4" fill="#4cc4d4" /><circle cx="6" cy="19" r="3.4" fill="#a5c97f" /></svg><span>Liberation Data</span></a>
+                    <span class="slash" aria-hidden="true">/</span>
+                    <a href={base} class="brand"><img src={image('cow-emblem.png')} alt="" width="36" height="36" /><span>DRIVINE</span></a>
+                </div>
                 <div class="nav-links">
                     <a href={ts}>TypeScript docs</a>
                     <a href={py}>Python docs</a>
