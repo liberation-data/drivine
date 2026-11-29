@@ -75,8 +75,8 @@ const CLI_INSTALL = 'curl -fsSL https://drivine.org/install.sh | sh';
 // Copy-and-paste Linux installs, one command per distro: dnf installs straight from the URL; apt needs the file local first.
 const linuxInstalls = (studio?.linux ?? []).flatMap((d) => {
     const file = d.url.split('/').pop() ?? '';
-    if (file.endsWith('.rpm')) return [{ distro: 'Fedora / RHEL', command: `sudo dnf install ${d.url}` }];
-    if (file.endsWith('.deb')) return [{ distro: 'Debian / Ubuntu', command: `curl -LO ${d.url} && sudo apt install ./${file}` }];
+    if (file.endsWith('.rpm')) return [{ kind: 'rpm', distro: 'Fedora / RHEL', command: `sudo dnf install ${d.url}`, url: d.url, file, size: d.size }];
+    if (file.endsWith('.deb')) return [{ kind: 'deb', distro: 'Debian / Ubuntu', command: `curl -LO ${d.url} && sudo apt install ./${file}`, url: d.url, file, size: d.size }];
     return [];
 });
 const drivine4jVersion = train?.libraries.drivine4j ?? '<version>';
@@ -244,7 +244,10 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             @media (max-width: 1240px) { .home span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
             .nav-links { display: flex; flex-wrap: wrap; align-items: center; gap: 28px; font-size: 16px; }
             /* Tighter, so the links stay on the crumbs' row on a small tablet. */
-            @media (min-width: 800px) and (max-width: 880px) { .nav-links { gap: 18px; font-size: 15px; } }
+            @media (min-width: 800px) and (max-width: 920px) { .nav-links { gap: 18px; font-size: 15px; } }
+            @media (min-width: 800px) and (max-width: 840px) { .nav-links { gap: 13px; font-size: 14px; } }
+            @media (max-width: 710px) { .nav-links { gap: 18px; } }
+            @media (max-width: 420px) { .nav-links { gap: 18px 14px; font-size: 15px; } }
             .repo-menu { position: relative; }
             .repo-menu summary { cursor: pointer; list-style: none; color: #e6f2f4; }
             .repo-menu summary::-webkit-details-marker { display: none; }
@@ -452,6 +455,24 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .download .wrap { display: flex; flex-direction: column; gap: 40px; }
             .download header { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
             /* Linux installs as copy/paste one-liners, one per distro. */
+            /* Linux: choose the system and get its command to copy; the file itself is the second way. Radios, so it's a
+               keyboard-ready picker that needs no script, and the other system stays in sight. */
+            .pick { margin: 0; padding: 0; border: 0; min-width: 0; max-width: 720px; display: grid; gap: 12px; }
+            .pick legend { padding: 0; font-size: 14px; color: #4a6670; margin-bottom: 8px; }
+            .pick-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+            .pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+            .pick label { min-height: 44px; padding: 0 18px; display: inline-flex; align-items: center; border: 1px solid #c9d8dc; border-radius: 8px; background: #fff; color: var(--ink); font-weight: 500; font-size: 15px; cursor: pointer; }
+            .pick label:hover { border-color: #0b5a66; }
+            .pick input:checked + label { background: #0b5a66; border-color: #0b5a66; color: #fff; }
+            /* Forced colours drop the fill: the chosen one takes the system's selection colours. */
+            @media (forced-colors: active) { .pick input:checked + label { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; } }
+            .pick input:focus-visible + label { outline: 3px solid #0b5a66; outline-offset: 2px; }
+            .pick-way { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+            /* A browser without :has shows both commands. */
+            @supports selector(:has(a)) {
+                .pick:has(#pick-rpm:checked) .pick-way-deb, .pick:has(#pick-deb:checked) .pick-way-rpm { display: none; }
+            }
+            .pick-file { margin: 0; font-size: 14px; color: #4a6670; }
             .linux-installs { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
             .linux-install { display: flex; flex-direction: column; gap: 4px; }
             .linux-distro { font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
@@ -520,6 +541,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                     <a href={py}>Python docs</a>
                     <a href={jvm}>Kotlin &amp; Java docs</a>
                     <a href={playground}>Playground</a>
+                    <a href="#cli">CLI</a>
                     <details class="repo-menu">
                         <summary>GitHub</summary>
                         <div class="menu">
@@ -806,7 +828,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 </div>
             </section>
 
-            <section class="studio cli-showcase">
+            <section class="studio cli-showcase" id="cli">
                 <div class="wrap">
                     <header>
                         <p class="eyebrow">DRIVINE CLI</p>
@@ -867,25 +889,24 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                                 {studio.linux.length > 0 && (
                                     <div class="platform">
                                         <h3>Linux <span class="arch">(x64)</span></h3>
-                                        <div class="dl-buttons">
-                                            {studio.linux.map((d) => (
-                                                <a class="dl-button" href={d.url}>{d.label} <span class="dl-meta">{d.size}</span></a>
-                                            ))}
-                                        </div>
-                                        {linuxInstalls.length > 0 && (
-                                            <div class="linux-installs">
-                                                {linuxInstalls.map((it) => (
-                                                    <div class="linux-install">
-                                                        <span class="linux-distro">{it.distro}</span>
-                                                        <button type="button" class="cmd-copy" data-copy={it.command} aria-label={`Copy the ${it.distro} install command`}>
-                                                            <code>{it.command}</code>
-                                                            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H6a2 2 0 0 0-2 2v12h2V3h10zm3 4H10a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H10V7h9z" fill="currentColor" /></svg>
-                                                        </button>
-                                                    </div>
+                                        <fieldset class="pick">
+                                            <legend>Which Linux?</legend>
+                                            <div class="pick-tabs">
+                                                {linuxInstalls.map((it, n) => (
+                                                    <span><input type="radio" name="drivine-linux" id={`pick-${it.kind}`} checked={n === 0} /><label for={`pick-${it.kind}`}>{it.distro}</label></span>
                                                 ))}
                                             </div>
-                                        )}
-                                        <p class="install-hint">Paste one into a terminal — it fetches the package and installs it. (A software-centre can't open a local package by double-click.)</p>
+                                            {linuxInstalls.map((it) => (
+                                                <div class={`pick-way pick-way-${it.kind}`}>
+                                                    <button type="button" class="cmd-copy" data-copy={it.command} aria-label={`Copy the ${it.distro} install command`}>
+                                                        <code>{it.command}</code>
+                                                        <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H6a2 2 0 0 0-2 2v12h2V3h10zm3 4H10a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H10V7h9z" fill="currentColor" /></svg>
+                                                    </button>
+                                                    <p class="pick-file">Paste it into a terminal. Or <a href={it.url}>download {it.file} ({it.size})</a>.</p>
+                                                </div>
+                                            ))}
+                                        </fieldset>
+                                        <p class="install-hint">A software centre can't open a local package by double-click, so use the terminal for a downloaded file too.</p>
                                     </div>
                                 )}
                                 <div class="platform">
