@@ -32,6 +32,14 @@ const playgroundOnDevServer = {
 // Served by GitHub Pages at drivine.org; liberation-data.github.io/drivine redirects there.
 export default defineConfig({
     site: 'https://drivine.org',
+    // Addresses the upgrade chapters' sections had while each was a page of its own.
+    redirects: {
+        '/ts/breaking-changes/': '/ts/upgrading-to-6-0/#breaking-changes',
+        '/ts/loading-and-speed/': '/ts/upgrading-to-4-0/#loading-and-speed',
+        '/ts/nan-and-the-infinities/': '/ts/upgrading-to-4-0/#nan-and-the-infinities',
+        '/ts/oracle/': '/ts/upgrading-to-4-0/#oracle',
+        '/ts/whole-numbers-past-2-53/': '/ts/upgrading-to-4-0/#whole-numbers-past-253'
+    },
     vite: { plugins: [playgroundOnDevServer] },
     integrations: [
         starlight({
