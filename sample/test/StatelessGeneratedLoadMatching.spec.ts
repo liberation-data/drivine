@@ -2,6 +2,10 @@ import { DatabaseType, QuerySpecification, SchemaCatalog, StatelessGraphObjectMa
 import { RaisedAndAssignedIssue, SampleArticleNode, SampleFullTextView } from '../src';
 import { SampleApp, sampleStores, startSample } from './support/SampleApp';
 
+// Oracle makes the index as the sample starts, and the hook then clears and saves: together they can take longer than
+// Jest's 5 seconds for a hook (#885).
+jest.setTimeout(60_000);
+
 /**
  * drivine4j's GeneratedLoadMatchingTest, which checks that its code generator writes loadMatching for a view or a
  * fragment with a full-text index, and none for other views. TypeScript has no generator: here the searches are the
