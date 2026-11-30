@@ -687,12 +687,15 @@ const names = await pm.query<string>(
   kind than `AND`, `OR`, `XOR`, `NOT`, `IN` or a property takes, a temporal value aside, is refused too, as Neo4j
   refuses it: `RETURN $p AND true`, `RETURN 1 IN $p` and `RETURN $p.num` with `p` 1. A value whose kind is known only
   when the row is read, such as a property or an unwound item, is compiled. Read as a predicate (a `WHERE`, `NOT`,
-  `XOR`, a `CASE`'s `WHEN`, or a list's or a quantifier's filter) where it turns out a number or a text, it fails the
-  statement as it runs, as on Neo4j ([drivine4j#420](https://github.com/liberation-data/drivine4j/issues/420)); a list
-  or a map there is null, where Neo4j reads a list as whether it holds an item, and a map as true. Elsewhere, where it
-  is of the wrong kind, the statement may give null or false where Neo4j fails or gives another value, as
-  `n.v AND true` gives null of a number. A variable used as two kinds is refused, as Neo4j refuses it:
-  `MATCH (a)-[a]->()` fails with `a is a node, and is used as a relationship: a variable is of one kind, as in Neo4j.`
+  `XOR`, a `CASE`'s `WHEN`, or a list's or a quantifier's filter) where it turns out no truth value, it is null, so a
+  `WHERE` keeps no row for it, and so is a parameter read so by a `WHERE`, a `WHEN` or a filter. Neo4j fails there on a
+  number, a text or a temporal value, reads a list as whether it holds an item, and a map as true
+  ([drivine4j#420](https://github.com/liberation-data/drivine4j/issues/420)). A SQL store can't fail as Neo4j does: it
+  may read the value for a row the statement's other conditions exclude
+  ([drivine-cypher-spec#453](https://github.com/liberation-data/drivine-cypher-spec/issues/453)). Elsewhere, where it
+  is of the wrong kind, the statement may give null or a truth value where Neo4j fails or gives another value, as
+  `n.v AND true` gives null of a number, or, as the list of an `IN`, fail as the store reads it. A variable used as two
+  kinds is refused, as Neo4j refuses it: `MATCH (a)-[a]->()` fails with `a is a node, and is used as a relationship: a variable is of one kind, as in Neo4j.`
   So is one a pattern makes where it is bound already: `MATCH (a) CREATE (a)`, a path variable bound before its
   `MATCH`, or a relationship variable bound as something else. A pattern used as an expression, which tests for a
   match and binds nothing, is refused where it names a variable not bound before it, as Neo4j refuses it:

@@ -2696,7 +2696,7 @@ cases:
         rows: [0]
 
   - name: "A value read as the statement runs, of another kind than a predicate or a property takes"
-    description: "A value whose kind the statement leaves open, a stored property or an item, fails the statement as it runs where Neo4j does (drivine4j#420), where the SQL stores gave null: read as a predicate (NOT, XOR, a WHERE) where it turns out a number or a text (Neo4j: Don't know how to treat that as a predicate). A parameter given a value of another kind than AND, OR, IN or a property takes is refused as the statement compiles, as Neo4j refuses it when it plans the statement. Null stays null, a truth value, a list and a map are read as they are, and a condition the statement makes, a comparison, is tested no differently. Four of Neo4j's answers aren't pinned: a list or a map read as a predicate, which a SQL store reads as null as before, where Neo4j reads a list as true where it holds an item and false where it is empty, and a map as true (#445); a property of a value of open kind that turns out no map fails on Neo4j (Type mismatch: expected a map), where a SQL store gives null (#446); its AND and OR test no kind of a side they read (n.v AND true of 123 is 123, where a SQL store gives null); and its IN reads a list of open kind that is none as a list of it alone ('x' IN n.s of 'x' is true, where a SQL store gives false)."
+    description: "A value whose kind the statement leaves open, a stored property or an item, read as a predicate (NOT, XOR, a WHERE) is null on a SQL store where it turns out no truth value. Neo4j fails where it is a number, a text or a temporal value (Don't know how to treat that as a predicate), but only for a row its other conditions leave, so a SQL store, which orders conditions as it likes, doesn't (#453; the next case pins it). A parameter given a value of another kind than AND, OR, IN or a property takes is refused as the statement compiles, as Neo4j refuses it when it plans the statement (drivine4j#420). Null stays null, and a truth value is read as it is. Four of Neo4j's answers aren't pinned: a list or a map read as a predicate, which a SQL store reads as null, where Neo4j reads a list as true where it holds an item and false where it is empty, and a map as true (#445); a property of a value of open kind that turns out no map fails on Neo4j (Type mismatch: expected a map), where a SQL store gives null (#446); a side of AND or OR that turns out no truth value, null on a SQL store, which Neo4j reads as any other predicate unless the other side is a literal, or is false and joined by AND (an OR whose other side is true still fails) (#451); and its IN reads a list of open kind that is none as a list of it alone ('x' IN n.s of 'x' is true, where a SQL store gives false)."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {i: 1, v: 123, s: 'x', flag: true, tags: ['a', 'b']})"
@@ -2713,19 +2713,28 @@ cases:
       - only: [neo4j, sql]
         cypher: "UNWIND [{a: 2}, null] AS x RETURN x.a"
         rows: [2, null]
-      - note: "Of another kind as a predicate: fails as it runs."
-        only: [neo4j, sql]
+      - note: "Of another kind as a predicate: fails as it runs on Neo4j, and is null on a SQL store."
+        only: [neo4j]
         cypher: "MATCH (n:CyWrite {i: 1}) RETURN NOT n.v"
         error: true
-      - only: [neo4j, sql]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) RETURN [NOT n.v, n.v XOR true, NOT n.s, CASE WHEN n.v THEN 'y' ELSE 'n' END]"
+        rows: [[null, null, null, "n"]]
+      - only: [neo4j]
         cypher: "MATCH (n:CyWrite {i: 1}) RETURN n.v XOR true"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:CyWrite) WHERE n.v RETURN n.i"
         error: true
-      - only: [neo4j, sql]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.v RETURN n.i"
+        rows: []
+      - only: [neo4j]
         cypher: "MATCH (n:CyWrite) WHERE n.s RETURN n.i"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.s RETURN n.i"
+        rows: []
       - note: "A parameter of another kind: refused as the statement compiles."
         only: [neo4j, sql]
         cypher: "RETURN $x AND true"
@@ -2743,6 +2752,66 @@ cases:
         cypher: "RETURN [$t AND true, 1 IN $k, $n AND true, 1 IN $n, $m.a, $n.a]"
         parameters: {t: true, k: [1, 2], n: null, m: {a: 1}}
         rows: [[true, true, null, null, 1, null]]
+
+  - name: "A predicate of a property that holds a truth value on some nodes and a number, a text or a date on others"
+    description: "A statement whose other conditions leave only nodes that hold a truth value runs, on Neo4j and on the SQL stores, whichever condition is written first: a SQL engine may read the predicate for a node another condition excludes, and must not fail for it, as compiler 0.54.0 and 0.54.1 did (#453)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 1, kind: 'flag', v: true}), (:CyWrite {i: 2, kind: 'flag', v: false})-[:CY_HAS]->(:CyWriteT), (:CyWrite {i: 3, kind: 'num', v: 5}), (:CyWrite {i: 4, kind: 'text', v: 'x'}), (:CyWrite {i: 5, kind: 'date', v: date('2024-01-01')})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind = 'flag' AND NOT n.v RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.v AND n.kind = 'flag' RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['flag'] AND NOT n.v RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.v AND n.kind IN ['flag'] RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'flag' AND NOT n.v RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.v AND toLower(n.kind) = 'flag' RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind STARTS WITH 'fl' AND NOT n.v RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.v AND n.kind STARTS WITH 'fl' RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE EXISTS { (n)-[:CY_HAS]->(:CyWriteT) } AND NOT n.v RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.v AND EXISTS { (n)-[:CY_HAS]->(:CyWriteT) } RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind <> 'flag' OR NOT n.v RETURN n.i ORDER BY n.i"
+        rows: [2, 3, 4, 5]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.v OR n.kind <> 'flag' RETURN n.i ORDER BY n.i"
+        rows: [2, 3, 4, 5]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['flag'] AND (n.v XOR true) RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['flag'] AND CASE WHEN n.v THEN false ELSE true END RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['flag'] WITH n WHERE NOT n.v RETURN n.i"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN sum(CASE WHEN n.kind IN ['flag'] AND NOT n.v THEN 1 ELSE 0 END)"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['flag'] AND NOT n.v SET n.seen = 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.seen = 1 RETURN n.i"
+        rows: [2]
 
   - name: "A stored truth value beside a number"
     description: "Arithmetic of a truth value a node holds and a number fails the statement as it runs, on Neo4j 2026.10.2 (Cannot add `Boolean` and `Long`) and on the SQL stores, where it gave null (liberation-data/drivine-cypher-spec#345). A number stored beside it is added as before. The graph engines other than Neo4j are not pinned here."
