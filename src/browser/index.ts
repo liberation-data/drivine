@@ -11,3 +11,4 @@ export { useCypherCompiler } from '@/cypher/SharedCypherCompiler';
 export type { CypherCompilerModule } from '@/cypher/SharedCypherCompiler';
 export { wasmSqliteDriver } from '@/browser/WasmSqlite';
 export { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
+export { SqliteFunctions } from '@/connection/sqlite/SqliteFunctions';
