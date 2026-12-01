@@ -122,6 +122,9 @@ export class WasmSqliteDatabase implements SqliteDatabase {
                 const result = entry.fn(...args);
                 if (typeof result === 'number') {
                     capi.sqlite3_result_double(pCtx, result);
+                } else if (typeof result === 'bigint' && BigInt.asIntN(64, result) === result) {
+                    // The wasm build's own conversion makes one past 2^31 a float (#896). One past 64 bits it refuses.
+                    capi.sqlite3_result_int64(pCtx, result);
                 } else {
                     capi.sqlite3_result_js(pCtx, typeof result === 'boolean' ? (result ? 1 : 0) : result);
                 }
