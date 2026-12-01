@@ -696,17 +696,19 @@ const names = await pm.query<string>(
   may read the value for a row the statement's other conditions exclude
   ([drivine-cypher-spec#453](https://github.com/liberation-data/drivine-cypher-spec/issues/453)). Elsewhere, where it
   is of the wrong kind, the statement may give null or a truth value where Neo4j fails or gives another value, as
-  `n.v AND true` gives null of a number, or another answer than Neo4j's as the list of an `IN`. An index or a key of
-  another kind than its subject's, which only the row tells, gives null where Neo4j fails
+  `n.v AND true` gives null of a number. An index or a key of another kind than its subject's, which only the row
+  tells, gives null where Neo4j fails
   ([drivine-cypher-spec#458](https://github.com/liberation-data/drivine-cypher-spec/issues/458)), but an item taken
   out of another value (`l[i][0]`) is read with no test of its kind, so Oracle may give a map, and Oracle and Postgres
   a single value, as it is
   ([drivine-cypher-spec#230](https://github.com/liberation-data/drivine-cypher-spec/issues/230)). Where both kinds are
   fixed or given, a parameter's too where a `WITH` names it again, it is refused, as is a list of collected nodes or
-  relationships read by a key known to be no integer, a float given aside. A value that turns out no list is read as a
-  list of one by `IN`, `any`, `all`, `none`, `single` and a list comprehension, as on Neo4j, but on SQLite a temporal
-  value or a map there is read as its parts
-  ([drivine-cypher-spec#459](https://github.com/liberation-data/drivine-cypher-spec/issues/459)). A variable used as
+  relationships read by a key known to be no integer; but a float given, or a temporal value, is not, and gives null
+  as one only the row tells does. A value that turns out no list is read as a list of one by `IN`, `any`, `all`,
+  `none`, `single` and a list comprehension, as on Neo4j, but on SQLite a temporal value or a map there is read as its
+  parts ([drivine-cypher-spec#459](https://github.com/liberation-data/drivine-cypher-spec/issues/459)), and on Oracle
+  a `WHERE x IN s` keeps a row where both are null
+  ([drivine-cypher-spec#460](https://github.com/liberation-data/drivine-cypher-spec/issues/460)). A variable used as
   two kinds is refused, as Neo4j refuses it: `MATCH (a)-[a]->()` fails with
   `a is a node, and is used as a relationship: a variable is of one kind, as in Neo4j.` So is one a pattern makes
   where it is bound already: `MATCH (a) CREATE (a)`, a path variable bound before its `MATCH`, or a relationship

@@ -143,7 +143,11 @@ describe('The Cypher compiler refuses', () => {
                         'A list is indexed by an integer, not a text, as in Neo4j.'
                     ],
                     // A name a WITH binds to a parameter is read by its value too.
-                    ['WITH $p AS x RETURN x[0]', { p: { a: 1 } }, 'A map is indexed by a text, not an integer, as in Neo4j.'],
+                    [
+                        'WITH $p AS x RETURN x[0]',
+                        { p: { a: 1 } },
+                        'A map is indexed by a text, not an integer, as in Neo4j.'
+                    ],
                     [
                         'WITH {a: 1} AS m RETURN m[$k]',
                         { k: 1 },
@@ -184,7 +188,7 @@ describe('The Cypher compiler refuses', () => {
                         'WITH 1 AS x RETURN [x IN [{a: 1}] | x.a], [x IN [true] WHERE x], any(x IN [true] WHERE x), reduce(x = true, y IN [true] | x AND y)',
                         {}
                     ],
-                    // A CASE, a coalesce(), a list joined, an item of a list or a map written, or a parameter, is of no kind known.
+                    // A CASE, a coalesce(), a list joined, an item of a list or a map written, or a parameter, but as an index or what one reads, is of no kind known.
                     [
                         'WITH CASE WHEN true THEN {a: 1} ELSE 1 END AS x, coalesce(null, {a: 1}) AS y, [1] + [{a: 1}] AS z RETURN x.a, y.a, z[1]',
                         {}
@@ -192,6 +196,8 @@ describe('The Cypher compiler refuses', () => {
                     ["RETURN [{a: 1}][0].a, [true][0] AND true, {a: true}.a AND true, {a: [1]}['a'][0]", {}],
                     ["WITH $p AS x RETURN x.a, x AND true, x['a'], 1 IN x, properties(x)", { p: { a: 1 } }],
                     ['WITH [1] AS l, {a: 1} AS m RETURN l[$i], m[$k]', { i: 0, k: 'a' }],
+                    // A float given isn't refused, as Neo4j fails it only as a row is read: it gives null.
+                    ['WITH [1] AS l, {a: 1} AS m, $f AS f RETURN l[$f], m[$f], l[f]', { f: 1.5 }],
                     ['WITH {a: 1} AS m CREATE (n) RETURN m.a', {}],
                     // A name a WITH or an UNWIND binds again after a write is of the kind that one makes it.
                     ['WITH 1 AS x CREATE (n {v: x}) WITH n AS x RETURN x.v', {}],
