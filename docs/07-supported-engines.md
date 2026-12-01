@@ -700,9 +700,11 @@ const names = await pm.query<string>(
   refused as a rule where the statement fixes both kinds or a parameter gives them, and null where only the row tells,
   a float given among them
   ([drivine-cypher-spec#458](https://github.com/liberation-data/drivine-cypher-spec/issues/458)). Not every such read
-  is refused: one of a parameter a `WITH` names again may be null instead, and a write then sets null, which removes
-  the property ([drivine-cypher-spec#487](https://github.com/liberation-data/drivine-cypher-spec/issues/487)). And
-  some give another value than null: a temporal value read by a text, a part of it or its text as it is stored
+  is refused: one of a parameter a `WITH` names again may be null instead. **A statement that writes acts on that
+  null, with no failure:** `SET n.z = l[k]` removes the property, `SET n = l[k]` removes every property the node or
+  relationship holds, and `WHERE l[k] IS NULL DETACH DELETE n` deletes the node
+  ([drivine-cypher-spec#487](https://github.com/liberation-data/drivine-cypher-spec/issues/487)). And some give
+  another value than null: a temporal value read by a text, a part of it or its text as it is stored
   ([drivine-cypher-spec#484](https://github.com/liberation-data/drivine-cypher-spec/issues/484)); on Oracle, a list
   that holds a map read by a text, that map's entry
   ([drivine-cypher-spec#488](https://github.com/liberation-data/drivine-cypher-spec/issues/488)); and an item taken
