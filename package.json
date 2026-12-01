@@ -73,7 +73,7 @@
         "@liberation-data/drivine-cypher-compiler": "0.54.2",
         "async-mutex": "^0.4.0",
         "dotenv": "^16.3.1",
-        "falkordb": "^6.8.0",
+        "falkordb": "^6.9.2",
         "find-config": "^1.0.0",
         "mississippi": "^4.0.0",
         "oracledb": "^7.0.1",
