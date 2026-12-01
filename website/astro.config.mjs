@@ -29,6 +29,21 @@ const playgroundOnDevServer = {
     }
 };
 
+/** On the dev server, Drivine Studio in the browser (public/studio) at its folder's address, as Pages serves a folder's index.html. */
+const studioOnDevServer = {
+    name: 'drivine-studio-on-dev-server',
+    configureServer(server) {
+        const page = fileURLToPath(new URL('./public/studio/index.html', import.meta.url));
+        server.middlewares.use((req, res, next) => {
+            const [path] = (req.url ?? '').split('?');
+            if (!/^\/studio\/?$/.test(path) || !existsSync(page)) return next();
+            if (path === '/studio') return res.writeHead(301, { Location: '/studio/' }).end();
+            res.setHeader('Content-Type', 'text/html');
+            createReadStream(page).pipe(res);
+        });
+    }
+};
+
 // Served by GitHub Pages at drivine.org; liberation-data.github.io/drivine redirects there.
 export default defineConfig({
     site: 'https://drivine.org',
@@ -40,7 +55,7 @@ export default defineConfig({
         '/ts/oracle/': '/ts/upgrading-to-4-0/#oracle',
         '/ts/whole-numbers-past-2-53/': '/ts/upgrading-to-4-0/#whole-numbers-past-253'
     },
-    vite: { plugins: [playgroundOnDevServer] },
+    vite: { plugins: [playgroundOnDevServer, studioOnDevServer] },
     integrations: [
         starlight({
             title: 'Drivine',
