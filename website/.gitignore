@@ -10,3 +10,4 @@ public/video/hls.part
 public/playground
 # Studio in the browser, from its latest release (scripts/fetch-studio.mjs).
 public/studio
+public/studio.part

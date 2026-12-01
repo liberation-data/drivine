@@ -98,6 +98,12 @@ const tests = {
         unpack(bytes, to);
         assert.deepEqual([readFileSync(join(to, 'index.html'), 'utf8'), readFileSync(join(to, 'icons', 'a.svg'), 'utf8'), existsSync(join(to, 'old.js'))], ['page', 'icon', false]);
     },
+    'a name past 100 characters, as tar splits it': () => {
+        const name = `${'d'.repeat(90)}/${'f'.repeat(90)}`;
+        const to = join(dir, 'long');
+        unpack(packed((from) => (page(from), mkdirSync(join(from, 'd'.repeat(90))), writeFileSync(join(from, name), 'long'))), to);
+        assert.equal(readFileSync(join(to, name), 'utf8'), 'long');
+    },
     'refused, and what was there kept, where it holds what isn’t a file or a folder of the page, or no page': () => {
         const to = join(dir, 'kept');
         unpack(bytes, to);
@@ -114,6 +120,7 @@ const tests = {
             'a new line': beside(entry('a\n-b')),
             'a control character': beside(entry('a\x1b[2J')),
             'a hidden file': beside(entry('./.htaccess')),
+            'a file that is a folder too': beside(entry('a'), entry('a/b')),
             'two names of one file': beside(entry('INDEX.html')),
             'a size that is none': beside(entry('a.js', { size: '-1' })),
             'cut short': beside(entry('a.js', { size: '00000100000' })),
@@ -125,6 +132,8 @@ const tests = {
         })) {
             assert.throws(() => unpack(it, to), undefined, name);
             assert.equal(readFileSync(join(to, 'index.html'), 'utf8'), 'page', name);
+            assert.ok(existsSync(join(to, 'icons', 'a.svg')), name);
+            assert.ok(!existsSync(`${to}.part`), name);
         }
     }
 };

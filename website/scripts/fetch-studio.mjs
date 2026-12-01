@@ -4,7 +4,7 @@
 // Where none has, it leaves none. What can't be fetched, or isn't what GitHub says it is, fails the build: a site
 // published without the page would break every link to it, where the one before stays up.
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -81,14 +81,22 @@ function files(bytes) {
     return found;
 }
 
-/** Unpacks the archive at `to`, which is replaced whole, once all of it is read and is as it should be. */
+/** Unpacks the archive at `to`, which is replaced whole, once all of it is read, is as it should be and is written. */
 export function unpack(bytes, to) {
     const found = files(bytes);
-    rmSync(to, { recursive: true, force: true });
-    for (const [path, file] of found) {
-        mkdirSync(dirname(join(to, path)), { recursive: true });
-        writeFileSync(join(to, path), file);
+    const part = `${to}.part`;
+    rmSync(part, { recursive: true, force: true });
+    try {
+        for (const [path, file] of found) {
+            mkdirSync(dirname(join(part, path)), { recursive: true });
+            writeFileSync(join(part, path), file);
+        }
+    } catch (e) {
+        rmSync(part, { recursive: true, force: true });
+        throw e;
     }
+    rmSync(to, { recursive: true, force: true });
+    renameSync(part, to);
 }
 
 async function main() {
