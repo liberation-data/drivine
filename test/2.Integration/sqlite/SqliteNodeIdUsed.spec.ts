@@ -108,7 +108,10 @@ describe('the unindexed @NodeId warning on the databases a fragment is used on',
         const venue = Object.assign(new UsedVenue(), { id: 'v1' });
         await b.saveAll([ticket(), venue]);
         const ticketRef = nodeRef(UsedTicket, 't1');
-        const operations: [string, () => Promise<unknown>][] = [
+        const operations: [string, () => Promise<unknown>, boolean?][] = [
+            // A search of a class with no such index is refused, its class used all the same.
+            ['loadNearest', async () => b.loadNearest(UsedTicket, [1, 0], { topK: 1 }).catch(() => [])],
+            ['loadMatching', async () => b.loadMatching(UsedTicket, 'a', { topK: 1 }).catch(() => [])],
             ['loadAll', async () => b.loadAll(UsedTicket)],
             ['load', async () => b.load(UsedTicket, 't1')],
             ['count', async () => b.count(UsedTicket)],
@@ -120,14 +123,18 @@ describe('the unindexed @NodeId warning on the databases a fragment is used on',
             ['patchAll', async () => b.patchAll([ticket()], { only: ['seat'] })],
             ['delete', async () => b.delete(UsedTicket, 'none')],
             ['deleteAll', async () => b.deleteAll(UsedTicket, "n.id = 'none'")],
-            ['relate', async () => b.edges.relate(nodeRef(UsedVenue, 'v1'), ticketRef, 'SOLD')],
-            ['unrelate', async () => b.edges.unrelate(nodeRef(UsedVenue, 'v1'), ticketRef, 'SOLD')],
+            ['relate', async () => b.edges.relate(nodeRef(UsedVenue, 'v1'), ticketRef, 'SOLD'), true],
+            ['unrelate', async () => b.edges.unrelate(nodeRef(UsedVenue, 'v1'), ticketRef, 'SOLD'), true],
             ['unrelateAll', async () => b.edges.unrelateAll(ticketRef, 'SOLD')],
-            ['loadRelated', async () => b.edges.loadRelated(nodeRef(UsedVenue, 'v1'), 'SOLD', undefined, UsedTicket)],
+            [
+                'loadRelated',
+                async () => b.edges.loadRelated(nodeRef(UsedVenue, 'v1'), 'SOLD', undefined, UsedTicket),
+                true
+            ],
             ['groups', async () => b.groups.countBy(UsedTicket, 'id')]
         ];
         const missed: string[] = [];
-        for (const [name, operation] of operations) {
+        for (const [name, operation, usesVenue = false] of operations) {
             NodeIdIndexCheck.reset();
             warnings = [];
             NodeIdIndexCheck.managed();
@@ -140,7 +147,10 @@ describe('the unindexed @NodeId warning on the databases a fragment is used on',
             NodeIdIndexCheck.listed('a', [{ kind: 'RANGE', label: 'UsedTicket', properties: ['id'] }]);
             NodeIdIndexCheck.listed('b', []);
             await operation();
-            if (!warnings.some((it) => it.includes('of UsedTicket ') && it.endsWith(" On database 'b'."))) {
+            const usedOnB = (type: string): boolean =>
+                warnings.some((it) => it.includes(`of ${type} `) && it.endsWith(" On database 'b'."));
+            // The other node an edge operation names is used too, and no class an operation doesn't name.
+            if (!usedOnB('UsedTicket') || usedOnB('UsedVenue') !== usesVenue) {
                 missed.push(name);
             }
         }

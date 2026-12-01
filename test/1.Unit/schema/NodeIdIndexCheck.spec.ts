@@ -5,9 +5,11 @@ import {
     DatabaseType,
     fullTextIndex,
     GraphObjectManagerFactory,
+    GraphPath,
     GraphProperty,
     GraphRelationship,
     GraphView,
+    hop,
     IndexManager,
     ModelRegistry,
     NodeFragment,
@@ -69,6 +71,14 @@ class BilledFixture {
 class CustomerBilledFixture {
     @Root() customer: CustomerFixture;
     @GraphRelationship({ type: 'BILLED', target: () => BilledFixture }) billed: BilledFixture[];
+}
+
+/** A view that reaches another fragment through a path alone. */
+@GraphView()
+class CustomerPathFixture {
+    @Root() customer: CustomerFixture;
+    @GraphPath([hop('PLACED'), hop('BILLED_AS')], { target: () => InvoiceFixture })
+    invoices: InvoiceFixture[];
 }
 
 const fragment = (type: Function) => ({
@@ -479,6 +489,44 @@ describe('NodeIdIndexCheck', () => {
             NodeIdIndexCheck.used('b', view(CustomerBilledFixture));
             expect(warnings.filter((it) => it.includes('of CustomerFixture ') && it.endsWith(on('b')))).toHaveLength(1);
             expect(warnings.filter((it) => it.includes('of InvoiceFixture ') && it.endsWith(on('b')))).toHaveLength(1);
+        });
+
+        it("should check a path's final fragment where a view holding it is used", () => {
+            NodeIdIndexCheck.managed();
+            catalogued();
+            NodeIdIndexCheck.listed('b', []);
+            NodeIdIndexCheck.used('b', view(CustomerPathFixture));
+            expect(warnings.filter((it) => it.includes('of InvoiceFixture ') && it.endsWith(on('b')))).toHaveLength(1);
+        });
+
+        it('should pass over a fragment with no @NodeId that is used', () => {
+            NodeIdIndexCheck.managed();
+            NodeIdIndexCheck.listed('b', []);
+            NodeIdIndexCheck.used('b', fragment(NoteWithoutIdFixture));
+            NodeIdIndexCheck.listed('b', []);
+            expect(warnings).toEqual([]);
+        });
+
+        it('should check a fragment used under a model built before a reset once its database is listed', () => {
+            const order = fragment(OrderFixture);
+            NodeIdIndexCheck.reset();
+            NodeIdIndexCheck.managed();
+            catalogued();
+            NodeIdIndexCheck.used('b', order);
+            NodeIdIndexCheck.listed('b', []);
+            expect(warnings).toEqual([ORDER_WARNING + on('b')]);
+        });
+
+        it('should never fail a use, nor make again a check that failed', () => {
+            const order = fragment(OrderFixture);
+            NodeIdIndexCheck.reset();
+            NodeIdIndexCheck.managed();
+            const resolved = jest.spyOn(DatabaseRegistry.prototype, 'connectionProvider').mockImplementation(() => {
+                throw new Error('no registry');
+            });
+            expect(() => NodeIdIndexCheck.used('b', order)).not.toThrow();
+            NodeIdIndexCheck.used('b', order);
+            expect(resolved).toHaveBeenCalledTimes(1);
         });
 
         it('should forget where a fragment was used at a reset', () => {

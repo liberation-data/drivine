@@ -18,10 +18,10 @@ export type ListedItem = Pick<SchemaItem, 'label' | 'properties'> & { kind: 'RAN
  * load goes on. What serves an id is what SchemaManager's `enforce` (or `recreateAll`) listed of each database
  * (`listed`), after it applied the catalogs, kept current by each ensure after it (`ensured`). A fragment used before an
  * enforce is checked when it runs, and one first used after it against what it listed, each only on the databases where
- * it belongs: those it is `used` on (#858), and those whose catalogs name its labels (`catalogued`, drivine4j#848). Where no SchemaManager with a
- * catalog has been built, nothing applies one; as one may yet be, as an application starts, a fragment is warned of
- * only if none has been UNMANAGED_DELAY_MILLIS after its first use, and no index or constraint ensured by hand by then
- * serves its id (`ensured`, drivine4j#886).
+ * it belongs: those it is `used` on (#858), and those whose catalogs name its labels (`catalogued`, drivine4j#848).
+ * Where no SchemaManager with a catalog has been built, nothing applies one; as one may yet be, as an application
+ * starts, a fragment is warned of only if none has been UNMANAGED_DELAY_MILLIS after its first use, and no index or
+ * constraint ensured by hand by then serves its id (`ensured`, drivine4j#886).
  *
  * The warning is logged at WARN, which DrivineLogger prints where DRIVINE_LOG_LEVEL is WARN or lower.
  */
@@ -51,9 +51,9 @@ export class NodeIdIndexCheck {
 
     /**
      * The labels the catalogs a SchemaManager applies declare items of, or were read from, by database, given before its
-     * enforce lists any: a fragment whose labels some catalog names is checked only on the databases where one does, as
-     * it belongs there, and is not warned of on another it is never used on (drivine4j#848). A fragment no catalog names
-     * is checked on every database listed.
+     * enforce lists any: a fragment whose labels some catalog names is checked on the databases where one does, as it
+     * belongs there, and on those it is `used` on, and is not warned of on another (drivine4j#848, #858). A fragment no
+     * catalog names is checked on every database listed.
      */
     private static cataloguedLabels = new Map<string, Set<string>>();
 
@@ -282,7 +282,10 @@ export class NodeIdIndexCheck {
     }
 }
 
-/** The fragments `target` reads and writes: itself if a fragment; a view's root and the fragments of its relationships, views nested in it too. */
+/**
+ * The fragments `target` reads and writes: itself if a fragment; a view's root and the fragments its relationships and
+ * paths lead to, views nested in it too.
+ */
 function fragmentsOf(target: TargetModel): FragmentModel[] {
     const found = new Set<FragmentModel>();
     const views = new Set<GraphViewModel>();
@@ -299,6 +302,7 @@ function fragmentsOf(target: TargetModel): FragmentModel[] {
         for (const rel of it.model.relationships) {
             visit(rel.related.kind === 'RELATIONSHIP_FRAGMENT' ? rel.related.model.target : rel.related);
         }
+        it.model.paths.forEach((path) => found.add(path.target));
     };
     visit(target);
     return [...found];
