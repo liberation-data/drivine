@@ -41,7 +41,8 @@ The site at [drivine.org](https://drivine.org/), built with
   page's title (`src/components/PageTitle.astro`).
 - `src/components/Playground.astro`: the Cypher playground, Drivine running in the page on SQLite's wasm build, with a
   small movies graph and example queries (`src/playground/movies.ts`), at `/playground/` (`src/pages/playground.astro`).
-  The landing page's "Try it in your browser" opens it in a tab of its own (`TRY_IN_BROWSER` in `src/pages/index.astro`).
+  The landing page's "Try it in your browser" opens it in a tab of its own (`TRY_IN_BROWSER` in `src/pages/index.astro`),
+  until a release of Drivine Studio has a build for the browser.
   Under it, `src/components/StudioPanel.astro` says what Drivine Studio adds, each claim from Studio's README; it links
   to the landing page's download buttons, which `studioRelease()` in `src/lib/github.ts` fills from the latest Studio
   release each build (falling back, like Windows, to `STUDIO_GET`, the steps to build from source). Its engine,
@@ -52,6 +53,10 @@ The site at [drivine.org](https://drivine.org/), built with
   run on SQLite by `test/2.Integration/website/PlaygroundExamples.spec.ts` at the root. Vite's dev server refuses a
   module from `public/`, so `astro.config.mjs` serves the bundle on it as it is; `npm run check:dev` (run by CI) checks
   that it does.
+- `public/studio/`: Drivine Studio in the browser, at `/studio/`, which "Try it in your browser" then opens. It isn't
+  built here: `scripts/fetch-studio.mjs`, which `npm run dev` and `npm run build` run, unpacks
+  `drivine-studio-page.tgz` from Studio's latest release, or the newest that has one, and fails where GitHub can't be
+  reached or the archive isn't what it says. `npm run check:studio` (run by CI) tests it.
 - The docs are generated, not written here: `scripts/import-readmes.mjs` turns this repository's `docs/` into the
   TypeScript docs (`/ts/`), drivine-python's into the Python docs (`/py/`) and drivine4j's into the Kotlin & Java docs
   (`/jvm/`). Each library's `docs/` holds its guide a file to each `##` section (or to a `#` title), after
