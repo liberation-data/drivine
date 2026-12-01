@@ -52,6 +52,7 @@ import { ensuredFirst, ensureStore } from '@/manager/EnsuredStore';
 import { StoreIdentity, StoreIdentityResolver } from '@/store/StoreIdentity';
 import { DrivineLogger } from '@/logger';
 import { ModelRegistry } from '@/model/ModelRegistry';
+import { NodeIdIndexCheck } from '@/schema/NodeIdIndexCheck';
 import { PersistenceManager } from '@/manager/PersistenceManager';
 import { SearchIndex } from '@/cypher/SharedCypherCompiler';
 import { ClassRef, ClassType, QuerySpecification } from '@/query/QuerySpecification';
@@ -258,7 +259,8 @@ export class StatelessGraphObjectManager {
                 this.whenUncontended(async () => this.persistenceManager.getOne<R>(statement.spec())),
             async (statement: GraphStatement) => this.persistenceManager.query(statement.spec()),
             this.mapper,
-            backend
+            backend,
+            (model) => this.used({ kind: 'NODE_FRAGMENT', model })
         );
         this.groups = new GroupOperations(
             registry,
@@ -266,7 +268,8 @@ export class StatelessGraphObjectManager {
             this.mapper,
             backend,
             async (model, where) =>
-                lowered(where, scopeOf({ kind: 'NODE_FRAGMENT', model }), await this.filledCopies(model))
+                lowered(where, scopeOf({ kind: 'NODE_FRAGMENT', model }), await this.filledCopies(model)),
+            (model) => this.used({ kind: 'NODE_FRAGMENT', model })
         );
     }
 
@@ -1416,7 +1419,14 @@ export class StatelessGraphObjectManager {
         );
     }
 
+    /** The model of the class an operation names, which is then used on this manager's database (#858). */
     private modelOf(ref: ClassRef): TargetModel {
+        const target = this.targetOf(ref);
+        this.used(target);
+        return target;
+    }
+
+    private targetOf(ref: ClassRef): TargetModel {
         // The registry models a class as one it can construct; an abstract one is loaded as its subtypes.
         const type = ref as ClassType;
         switch (this.registry.kindOf(type)) {
@@ -1427,6 +1437,11 @@ export class StatelessGraphObjectManager {
             default:
                 throw new DrivineError(`${ref.name} is not a @NodeFragment or @GraphView.`);
         }
+    }
+
+    /** `target` is used on this manager's database: NodeIdIndexCheck checks the fragments it reads and writes there (#858). */
+    private used(target: TargetModel): void {
+        NodeIdIndexCheck.used(this.database, target);
     }
 }
 

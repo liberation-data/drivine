@@ -31,7 +31,9 @@ export class GroupOperations {
         private readonly mapper: GraphObjectMapper,
         private readonly backend: GraphBackend,
         private readonly lookups: (model: FragmentModel, where: Where) => Promise<Where> = async (_, where) =>
-            Promise.resolve(where)
+            Promise.resolve(where),
+        /** The source fragment is used on the manager's database, for NodeIdIndexCheck (#858). */
+        private readonly used: (model: FragmentModel) => void = () => undefined
     ) {}
 
     /**
@@ -43,6 +45,7 @@ export class GroupOperations {
         spec: GroupQuery<K, A> | ((q: RootRefs<T>) => GroupQuery<K, A>)
     ): Promise<GroupRow<K, A>[]> {
         const model = this.registry.fragment(source as ClassType);
+        this.used(model);
         const asked = typeof spec === 'function' ? spec(rootRefs<T>(scopeOf(fragmentOf(model)))) : spec;
         const targets = this.pathTargets(asked.keys as Record<string, GroupKey>);
         const where =
