@@ -13,18 +13,31 @@ const written: Answer = (socket) => socket.write('*1\r\n*1\r\n+Nodes created: 1\
 class FakeFalkorDb {
     readonly sent: string[] = [];
     private readonly sockets = new Set<Socket>();
+    private refusing: boolean = false;
     private readonly server: Server = createServer((socket) => this.serve(socket));
 
     constructor(private readonly answers: Answer[]) {}
 
-    async listen(): Promise<number> {
-        await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
+    async listen(port: number = 0): Promise<number> {
+        await new Promise<void>((resolve) => this.server.listen(port, '127.0.0.1', resolve));
         return (this.server.address() as AddressInfo).port;
     }
 
     async close(): Promise<void> {
         this.drop();
         await new Promise((resolve) => this.server.close(resolve));
+    }
+
+    /** Goes down, its sessions with it: the port another server may come back on. */
+    async restartable(): Promise<number> {
+        const port: number = (this.server.address() as AddressInfo).port;
+        await this.close();
+        return port;
+    }
+
+    /** Drops each session as it asks what the server is, which a client does as it connects. */
+    refuseHandshakes(refuse: boolean = true): void {
+        this.refusing = refuse;
     }
 
     /** Ends every session, as a restart of the server does. */
@@ -61,7 +74,9 @@ class FakeFalkorDb {
     }
 
     private answer(args: string[], socket: Socket): void {
-        if (args[0] === 'GRAPH.QUERY') {
+        if (this.refusing && args[0] === 'INFO') {
+            socket.destroy();
+        } else if (args[0] === 'GRAPH.QUERY') {
             this.sent.push(args[2]);
             (this.answers.shift() ?? written)(socket);
         } else {
@@ -118,6 +133,29 @@ describe('A FalkorDB connection that is lost', () => {
         expect(await heard).toContain('The connection to graph was lost');
         await expect(create()).resolves.toEqual([]);
     });
+
+    it('has a statement run meanwhile wait for the server to return, past the 5 seconds its client would', async () => {
+        await start();
+        await create();
+        const heard = new Promise<void>((resolve) => warned.mockImplementation(() => resolve()));
+        const port = await server.restartable();
+        await heard;
+        const waiting = create();
+        await new Promise((resolve) => setTimeout(resolve, 6_000));
+        server = new FakeFalkorDb([written]);
+        await server.listen(port);
+        await expect(waiting).resolves.toEqual([]);
+        expect(server.sent).toEqual(['CREATE (n)']);
+    }, 20_000);
+
+    it('that is lost while the first connection is made fails it, and the next call tries again', async () => {
+        await start();
+        server.refuseHandshakes();
+        await expect(provider.connect()).rejects.toThrow();
+        await expect(provider.connect()).rejects.toThrow();
+        server.refuseHandshakes(false);
+        await expect(create()).resolves.toEqual([]);
+    }, 20_000);
 
     it('says why where the error has no message, as of a host with several addresses, each refused', async () => {
         await start();

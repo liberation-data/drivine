@@ -91,15 +91,20 @@ export class FalkorDbConnectionProvider implements ConnectionProvider {
 
     private async connectedClient(): Promise<FalkorDB> {
         if (!this.client) {
-            this.client = FalkorDB.connect({
+            // Of its own, as the client's types leave commandOptions out: it is handed to the Redis client as it is.
+            const options = {
                 username: this.options.userName,
                 password: this.options.password,
                 socket: {
                     host: this.options.host,
                     port: this.options.port,
                     connectTimeout: this.options.connectionTimeout
-                }
-            }).then(
+                },
+                // A statement waits for a lost connection to return for as long as that takes: of itself, the client
+                // gives up after 5 seconds since 6.4.
+                commandOptions: { timeout: undefined }
+            };
+            this.client = FalkorDB.connect(options).then(
                 (client) => this.heard(client),
                 (e) => {
                     this.client = undefined;
