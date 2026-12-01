@@ -37,6 +37,7 @@ An in-memory graph database on Redis. Port 6379; `DATABASE_NAME` is the graph, `
 
 **A lost connection.** A statement whose answer is lost is rejected, and never sent again: a write may have been applied,
 so look before running it again. The client connects again by itself, and a statement run meanwhile waits until it has.
+Through Redis Sentinel that takes `falkordb` 6.9 or later: 6.8 refuses a statement run meanwhile, and may never connect again.
 
 **Map keys.** The FalkorDB client writes parameters into the statement text, and FalkorDB accepts no quoted map key. So
 Drivine refuses a parameter map key that isn't a plain identifier, such as a stored name with a `$`, rather than risk
