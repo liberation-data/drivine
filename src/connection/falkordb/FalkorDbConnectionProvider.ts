@@ -101,7 +101,7 @@ export class FalkorDbConnectionProvider implements ConnectionProvider {
                     connectTimeout: this.options.connectionTimeout
                 },
                 // A statement waits for a lost connection to return for as long as that takes: of itself, the client
-                // gives up after 5 seconds since 6.4.
+                // gives up after 5 seconds since @redis/client 6.0.
                 commandOptions: { timeout: undefined }
             };
             this.client = FalkorDB.connect(options).then(

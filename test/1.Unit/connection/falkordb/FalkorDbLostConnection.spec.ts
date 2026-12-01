@@ -1,3 +1,4 @@
+import { randomInt } from 'crypto';
 import { AddressInfo, createServer, Server, Socket } from 'net';
 import { DatabaseType, FalkorDbConnectionProvider, QuerySpecification } from '@liberation-data/drivine';
 import { DrivineLogger } from '@/logger';
@@ -19,8 +20,25 @@ class FakeFalkorDb {
     constructor(private readonly answers: Answer[]) {}
 
     async listen(port: number = 0): Promise<number> {
-        await new Promise<void>((resolve) => this.server.listen(port, '127.0.0.1', resolve));
+        await new Promise<void>((resolve, reject) => {
+            this.server.once('error', reject);
+            this.server.listen(port, '127.0.0.1', () => {
+                this.server.off('error', reject);
+                resolve();
+            });
+        });
         return (this.server.address() as AddressInfo).port;
+    }
+
+    /** Listens below the ports a system gives out by itself, so that none of those is this one while it is down. */
+    async listenToReturn(): Promise<number> {
+        for (;;) {
+            try {
+                return await this.listen(20_000 + randomInt(10_000));
+            } catch (e) {
+                if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') {throw e;}
+            }
+        }
     }
 
     async close(): Promise<void> {
@@ -92,7 +110,9 @@ describe('A FalkorDB connection that is lost', () => {
 
     const start = async (...answers: Answer[]): Promise<void> => {
         server = new FakeFalkorDb(answers);
-        const port = await server.listen();
+        connectTo(await server.listen());
+    };
+    const connectTo = (port: number): void => {
         provider = new FalkorDbConnectionProvider('graph', DatabaseType.FALKORDB, 'g', { host: '127.0.0.1', port });
     };
     const create = async (): Promise<any[]> =>
@@ -135,7 +155,8 @@ describe('A FalkorDB connection that is lost', () => {
     });
 
     it('has a statement run meanwhile wait for the server to return, past the 5 seconds its client would', async () => {
-        await start();
+        server = new FakeFalkorDb([]);
+        connectTo(await server.listenToReturn());
         await create();
         const heard = new Promise<void>((resolve) => warned.mockImplementation(() => resolve()));
         const port = await server.restartable();
