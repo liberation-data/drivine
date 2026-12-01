@@ -1103,6 +1103,34 @@ cases:
         except: [memgraph, falkordb, neptune]
         rows: ["b", "c"]
 
+  - name: "Stored texts split by the empty text, and the empty text replaced in them"
+    description: "split() by the empty text, and replace() of it, over stored texts, short, empty, missing and past 32 KB, return what Neo4j gives and write it (drivine4j#416)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {id: 1, t: 'ab', e: ''}), (:CyWrite {id: 2, t: '', e: ''}), (:CyWrite {id: 3, e: ''}), (:CyWrite {id: 4, t: $long, e: ''}), (:CyWrite {id: 5, t: $long, e: ''})"
+        parameters: {long: {$repeat: "x", times: 40000}}
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN size(split(n.t, '')), size(split(n.t, n.e)), size(replace(n.t, '', 'yz')), size(replace(n.t, n.e, 'yz')), replace(n.t, n.e, n.e) = n.t ORDER BY n.id"
+        rows: [[2, 2, 8, 8, true], [1, 1, 2, 2, true], [null, null, null, null, null], [40000, 40000, 120002, 120002, true], [40000, 40000, 120002, 120002, true]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE replace(n.t, n.e, '-') = '-a-b-' AND 'b' IN split(n.t, n.e) RETURN n.id"
+        rows: [1]
+      - note: "Grouped by."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.id < 4 RETURN replace(n.t, n.e, '-') AS a, split(n.t, n.e) AS b, count(*) AS c ORDER BY a"
+        rows: [["-", [""], 1], ["-a-b-", ["a", "b"], 1], [null, null, 1]]
+      - note: "Beside a long value."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN split(n.t, toLower(trim(coalesce($p.q, n.e))))[0], size(replace(n.t, toLower(trim(coalesce($p.q, n.e))), '-')) ORDER BY n.id"
+        parameters: {p: {q: null}}
+        rows: [["a", 5], ["", 1], [null, null], ["x", 80001], ["x", 80001]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.s = split(n.t, n.e), n.r = replace(n.t, n.e, '-')"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN size(n.s), n.s[0], size(n.r), n.r STARTS WITH '-' ORDER BY n.id"
+        rows: [[2, "a", 5, true], [1, "", 1, true], [null, null, null, null], [40000, "x", 80001, true], [40000, "x", 80001, true]]
+
   - name: "A parameter past 32 KB"
     description: "A write binds a parameter whose JSON is past 32 KB, and writes it as it went. Oracle compares no JSON that long, so the value is only read back."
     steps:
@@ -2532,7 +2560,7 @@ cases:
         cypher: "DROP CONSTRAINT cy_unique_dollar"
         rows: []
   - name: "A list of nodes or relationships read by a key of another kind"
-    description: "A list of nodes or relationships is indexed by an integer, as any list is, and Neo4j fails a text, a float or a truth value as an index of one, as it plans the statement or as it runs. SQLite read a text as 0, and gave the list's first item, and a float or a truth value as an integer; Oracle gave null, and Postgres failed with another message (liberation-data/drivine-cypher-spec#232). A null index is null."
+    description: "A list of nodes or relationships is indexed by an integer, as any list is, and Neo4j fails a text, a float or a truth value as an index of one, as it plans the statement or as it runs. SQLite read a text as 0, and gave the list's first item, and a float or a truth value as an integer; Oracle gave null, and Postgres failed with another message (liberation-data/drivine-cypher-spec#232). A SQL store refuses one known as the statement compiles, but for a float given, and gives null otherwise (#458). A null index is null."
     steps:
       - cypher: "CREATE (:CyWrite {i: 1})-[:R {i: 1}]->(:CyWrite {i: 2})"
       - cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.i WITH collect(n) AS l, 1 AS k RETURN l[k].i"
@@ -2541,16 +2569,119 @@ cases:
         error: true
       - cypher: "MATCH ()-[r:R]->() WITH collect(r) AS l, 'a' AS k RETURN l[k]"
         error: true
-      - note: "A key worked out for each row fails as the statement runs."
+      - note: "Unwound from a list of one kind: Neo4j knows the kind when it plans the statement, and the SQL stores refuse it as it compiles."
         cypher: "MATCH (n:CyWrite) WITH collect(n) AS l UNWIND ['a'] AS k RETURN l[k]"
         error: true
       - cypher: "MATCH (n:CyWrite) WITH collect(n) AS l UNWIND [1.5] AS k RETURN l[k]"
         error: true
       - cypher: "MATCH (n:CyWrite) WITH collect(n) AS l UNWIND [true] AS k RETURN l[k]"
         error: true
+      - note: "Of a list of several kinds: it fails as the statement runs on Neo4j, and is null on a SQL store (#458)."
+        only: [neo4j]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.i WITH collect(n) AS l UNWIND ['a', 1.5, true, 1] AS k RETURN l[k].i"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.i WITH collect(n) AS l UNWIND ['a', 1.5, true, 1] AS k WITH l, k WHERE l[k].i IS NOT NULL RETURN l[k].i"
+        rows: [2]
+      - note: "A text of digits is no integer."
+        only: [sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.i WITH collect(n) AS l UNWIND ['0', 1] AS k WITH l[k] AS m WHERE m IS NOT NULL RETURN m.i"
+        rows: [2]
+      - note: "A number past 32 bits, given, written or worked out."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH collect(n) AS l RETURN l[$big] IS NULL"
+        parameters: {big: 9999999999}
+        rows: [true]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH collect(n) AS l, 9999999999 AS k RETURN l[k] IS NULL"
+        rows: [true]
+      - only: [neo4j, sql]
+        cypher: "WITH 9999999999 AS k, [1, 2] AS l RETURN [l[k], l[9999999999 + 1]]"
+        rows: [[null, null]]
+      - note: "A float given: it fails as the statement runs on Neo4j, and is null on a SQL store."
+        only: [sql]
+        cypher: "MATCH (n:CyWrite) WITH collect(n) AS l RETURN l[$f] IS NULL"
+        parameters: {f: 1.5}
+        rows: [true]
       - note: "An integer or a null worked out for each row is read as any index is."
         cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.i WITH collect(n) AS l UNWIND [1, null] AS k RETURN l[k].i AS i ORDER BY i"
         rows: [2, null]
+  - name: "An index or a key of another kind on rows another condition leaves out"
+    description: "A statement whose other conditions leave only rows whose index or key is of the kind its subject takes runs, on Neo4j and on the SQL stores, whichever is written first: a SQL engine may read the index for a row another condition excludes, and must not fail for it (#458)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 1, kind: 'l', v: [1, 2], k: 0, kk: 'i', fr: 0, big: 0})-[:CY_HAS]->(:CyWriteT)"
+      - only: [neo4j, sql]
+        cypher: "UNWIND range(2, 400) AS i CREATE (:CyWrite {i: i, kind: 't', v: CASE WHEN i % 2 = 0 THEN 'abc' ELSE 5 END, k: 'z', kk: CASE WHEN i % 2 = 0 THEN 0 ELSE 1.5 END, fr: 0.5, big: 9999999999})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['l'] AND [1, 2, 3][n.k] = 1 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE [1, 2, 3][n.k] = 1 AND n.kind IN ['l'] RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['l'] AND n[n.kk] = 1 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n[n.kk] = 1 AND n.kind IN ['l'] RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['l'] AND {i: 1}[n.kk] = 1 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE {i: 1}[n.kk] = 1 AND n.kind IN ['l'] RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['l'] AND n.v[n.fr] = 1 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.v[n.fr] = 1 AND n.kind IN ['l'] RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['l'] AND [1, 2][n.fr] = 1 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE [1, 2][n.fr] = 1 AND n.kind IN ['l'] RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['l'] AND n.v[n.big] = 1 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.v[n.big] = 1 AND n.kind IN ['l'] RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['l'] AND n.v[n.k] = 1 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.v[n.k] = 1 AND n.kind IN ['l'] RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['l'] AND n.v[0] = 1 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.v[0] = 1 AND n.kind IN ['l'] RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE EXISTS { (n)-[:CY_HAS]->(:CyWriteT) } AND [1, 2, 3][n.k] = 1 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE [1, 2, 3][n.k] = 1 AND EXISTS { (n)-[:CY_HAS]->(:CyWriteT) } RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE EXISTS { (n)-[:CY_HAS]->(:CyWriteT) } AND n[n.kk] = 1 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n[n.kk] = 1 AND EXISTS { (n)-[:CY_HAS]->(:CyWriteT) } RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE EXISTS { (n)-[:CY_HAS]->(:CyWriteT) } AND {i: 1}[n.kk] = 1 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE {i: 1}[n.kk] = 1 AND EXISTS { (n)-[:CY_HAS]->(:CyWriteT) } RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['l'] WITH n WHERE n[n.kk] = 1 RETURN n.i"
+        rows: [1]
   - name: "Lists read from a property, ordered"
     description: "A list read from a property, whose kind the statement leaves open, sorts and gives its least and greatest item by item, the shorter first only where one begins the other, as Neo4j has it. Postgres sorted them as jsonb sorts arrays, the shorter first, and SQLite's max read them as text (drivine4j#271)."
     steps:
@@ -2696,7 +2827,7 @@ cases:
         rows: [0]
 
   - name: "A value read as the statement runs, of another kind than a predicate or a property takes"
-    description: "A value whose kind the statement leaves open, a stored property or an item, read as a predicate (NOT, XOR, a WHERE) is null on a SQL store where it turns out no truth value. Neo4j fails where it is a number, a text or a temporal value (Don't know how to treat that as a predicate), but only for a row its other conditions leave, so a SQL store, which orders conditions as it likes, doesn't (#453; the next case pins it). A parameter given a value of another kind than AND, OR, IN or a property takes is refused as the statement compiles, as Neo4j refuses it when it plans the statement (drivine4j#420). Null stays null, and a truth value is read as it is. Four of Neo4j's answers aren't pinned: a list or a map read as a predicate, which a SQL store reads as null, where Neo4j reads a list as true where it holds an item and false where it is empty, and a map as true (#445); a property of a value of open kind that turns out no map fails on Neo4j (Type mismatch: expected a map), where a SQL store gives null (#446); a side of AND or OR that turns out no truth value, null on a SQL store, which Neo4j reads as any other predicate unless the other side is a literal, or is false and joined by AND (an OR whose other side is true still fails) (#451); and its IN reads a list of open kind that is none as a list of it alone ('x' IN n.s of 'x' is true, where a SQL store gives false)."
+    description: "A value whose kind the statement leaves open, a stored property or an item, read as a predicate (NOT, XOR, a WHERE) is null on a SQL store where it turns out no truth value. Neo4j fails where it is a number, a text or a temporal value (Don't know how to treat that as a predicate), but only for a row its other conditions leave, so a SQL store, which orders conditions as it likes, doesn't (#453; the next case pins it). A parameter given a value of another kind than AND, OR, IN or a property takes is refused as the statement compiles, as Neo4j refuses it when it plans the statement (drivine4j#420). Null stays null, and a truth value is read as it is. Three of Neo4j's answers aren't pinned: a list or a map read as a predicate, which a SQL store reads as null, where Neo4j reads a list as true where it holds an item and false where it is empty, and a map as true (#445); a property of a value of open kind that turns out no map fails on Neo4j (Type mismatch: expected a map), where a SQL store gives null (#446); a side of AND or OR that turns out no truth value, null on a SQL store, which Neo4j reads as any other predicate unless the other side is a literal, or is false and joined by AND (an OR whose other side is true still fails) (#451)."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {i: 1, v: 123, s: 'x', flag: true, tags: ['a', 'b']})"
@@ -2752,6 +2883,107 @@ cases:
         cypher: "RETURN [$t AND true, 1 IN $k, $n AND true, 1 IN $n, $m.a, $n.a]"
         parameters: {t: true, k: [1, 2], n: null, m: {a: 1}}
         rows: [[true, true, null, null, 1, null]]
+
+  - name: "IN, a quantifier and a list comprehension of a value that is a list on some nodes and a single value on others"
+    description: "A value that turns out no list is read as a list of one by IN, any, all, none, single and a list comprehension, as Neo4j reads it, and null stays null. Postgres failed (cannot extract elements from a scalar), also for a row another condition leaves out (#457)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 1, kind: 'l', v: ['x', 'y']}), (:CyWrite {i: 2, kind: 's', v: 'x'}), (:CyWrite {i: 3, kind: 'n', v: 123}), (:CyWrite {i: 4, kind: 'f', v: 0.5}), (:CyWrite {i: 5, kind: 'b', v: true}), (:CyWrite {i: 6, kind: 'e', v: []}), (:CyWrite {i: 7, kind: 'none'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN 'x' IN n.v ORDER BY n.i"
+        rows: [true, true, false, false, false, false, null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.v AS v, n.i AS i RETURN 123 IN v ORDER BY i"
+        rows: [false, false, true, false, false, false, null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN null IN n.v ORDER BY n.i"
+        rows: [null, null, null, null, null, false, null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN $p IN n.v ORDER BY n.i"
+        parameters: {p: 'x'}
+        rows: [true, true, false, false, false, false, null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN any(x IN n.v WHERE x = 'x') ORDER BY n.i"
+        rows: [true, true, false, false, false, false, null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN all(x IN n.v WHERE x = 'x') ORDER BY n.i"
+        rows: [false, true, false, false, false, true, null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN none(x IN n.v WHERE x = 'x') ORDER BY n.i"
+        rows: [false, false, true, true, true, true, null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN single(x IN n.v WHERE x = 'x') ORDER BY n.i"
+        rows: [true, true, false, false, false, false, null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [x IN n.v | x] ORDER BY n.i"
+        rows: [[x, y], [x], [123], [0.5], [true], [], null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE 'x' IN n.v RETURN n.i ORDER BY n.i"
+        rows: [1, 2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT 'x' IN n.v RETURN n.i ORDER BY n.i"
+        rows: [3, 4, 5, 6]
+      - note: "Beside a condition that leaves the single values out, whichever is written first."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.v IN [null] OR n.kind IN ['l'] AND 'x' IN n.v RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE 'x' IN n.v AND n.kind IN ['l'] RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['x', ['x'], null] AS s RETURN 'x' IN s"
+        rows: [true, true, null]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [null, ['x'], 'x'] AS s WITH s WHERE 'x' IN s RETURN s"
+        rows: [[x], x]
+      - note: "A null list holds no null."
+        only: [neo4j, sql]
+        cypher: "UNWIND [null, [null], [1]] AS s WITH s WHERE null IN s RETURN s"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "UNWIND [null, ['x'], 'x'] AS s RETURN any(x IN s WHERE x IS NULL)"
+        rows: [null, false, false]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [null, ['x'], 'x'] AS s RETURN [x IN s | x]"
+        rows: [null, [x], [x]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['a'], null] AS s WITH s WHERE 'a' IN s RETURN s"
+        rows: [[a]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['a'], null] AS s WITH s WHERE NOT 'b' IN s RETURN s"
+        rows: [[a]]
+      - note: "A date is a list of one, too."
+        only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 8, kind: 'd', v: date('2024-01-01')})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 8}) RETURN ['x' IN n.v, any(x IN n.v WHERE x = 'x'), none(x IN n.v WHERE x = 'x')]"
+        rows: [[false, false, true]]
+      - note: "Not on SQLite, which reads the date's parts (#459)."
+        only: [neo4j, postgres, oracle]
+        cypher: "MATCH (n:CyWrite {i: 8}) RETURN date('2024-01-01') IN n.v"
+        rows: [true]
+      - note: "A null is in no null list. Not on Oracle, which reads it as a list of null (#460)."
+        only: [neo4j, postgres, sqlite]
+        cypher: "WITH null AS x, null AS s WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, postgres, sqlite]
+        cypher: "UNWIND [null] AS x WITH x, x AS s WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, postgres, sqlite]
+        cypher: "WITH 1 AS k WHERE $p IN $q RETURN k"
+        parameters: {p: null, q: null}
+        rows: []
+      - only: [neo4j, postgres, sqlite]
+        cypher: "WITH 1 AS k WHERE $m.x IN $m.s RETURN k"
+        parameters: {m: {x: null, s: null}}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "RETURN 'x' IN $m.s"
+        parameters: {m: {s: 'x'}}
+        rows: [true]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE 'x' IN n.v SET n.z = 1 RETURN n.i ORDER BY n.i"
+        rows: [1, 2]
 
   - name: "A predicate of a property that holds a truth value on some nodes and a number, a text or a date on others"
     description: "A statement whose other conditions leave only nodes that hold a truth value runs, on Neo4j and on the SQL stores, whichever condition is written first: a SQL engine may read the predicate for a node another condition excludes, and must not fail for it, as compiler 0.54.0 and 0.54.1 did (#453)."

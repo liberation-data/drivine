@@ -681,30 +681,40 @@ const names = await pm.query<string>(
 - A value whose kind the statement fixes (a literal, a list or a map written, or a variable a `WITH` binds to one) is
   refused where an operator or a function takes another kind, as Neo4j refuses it when it plans the statement:
   `RETURN 123 AND true` fails with `AND takes a truth value, not an integer, as in Neo4j.`, and so do
-  `WITH 123 AS x RETURN x.num` and `RETURN 1 IN 'foo'`. A step of 0 in `range()`, written or given, a parameter given
-  as the index of a list or a map written that isn't indexed by its kind, and a map, or a list of maps or of lists,
-  written as a property in `SET`, `CREATE` or `MERGE`, are refused too, though Neo4j fails on them only when a row
-  reaches them. Such a value given as a parameter, or a list of more than one kind, fails the statement as its row is
-  written, as on Neo4j, and nothing is stored
+  `WITH 123 AS x RETURN x.num` and `RETURN 1 IN 'foo'`. A step of 0 in `range()`, written or given, and a map, or a
+  list of maps or of lists, written as a property in `SET`, `CREATE` or `MERGE`, are refused too, though Neo4j fails
+  on them only when a row reaches them. Such a value given as a parameter, or a list of more than one kind, fails the
+  statement as its row is written, as on Neo4j, and nothing is stored
   ([drivine4j#820](https://github.com/liberation-data/drivine4j/issues/820)). A parameter given a value of another
   kind than `AND`, `OR`, `XOR`, `NOT`, `IN` or a property takes, a temporal value aside, is refused too, as Neo4j
   refuses it: `RETURN $p AND true`, `RETURN 1 IN $p` and `RETURN $p.num` with `p` 1. A value whose kind is known only
   when the row is read, such as a property or an unwound item, is compiled. Read as a predicate (a `WHERE`, `NOT`,
   `XOR`, a `CASE`'s `WHEN`, or a list's or a quantifier's filter) where it turns out no truth value, it is null, so a
-  `WHERE` keeps no row for it, and so is a parameter read so by a `WHERE`, a `WHEN` or a filter. Neo4j fails there on a
-  number, a text or a temporal value, reads a list as whether it holds an item, and a map as true
+  `WHERE` keeps no row for it, and so is a parameter read so by a `WHERE`, a `WHEN` or a filter. Neo4j fails there on
+  a number, a text or a temporal value, reads a list as whether it holds an item, and a map as true
   ([drivine4j#420](https://github.com/liberation-data/drivine4j/issues/420)). A SQL store can't fail as Neo4j does: it
   may read the value for a row the statement's other conditions exclude
   ([drivine-cypher-spec#453](https://github.com/liberation-data/drivine-cypher-spec/issues/453)). Elsewhere, where it
   is of the wrong kind, the statement may give null or a truth value where Neo4j fails or gives another value, as
-  `n.v AND true` gives null of a number, or, as the list of an `IN`, fail as the store reads it. A variable used as two
-  kinds is refused, as Neo4j refuses it: `MATCH (a)-[a]->()` fails with `a is a node, and is used as a relationship: a variable is of one kind, as in Neo4j.`
-  So is one a pattern makes where it is bound already: `MATCH (a) CREATE (a)`, a path variable bound before its
-  `MATCH`, or a relationship variable bound as something else. A pattern used as an expression, which tests for a
-  match and binds nothing, is refused where it names a variable not bound before it, as Neo4j refuses it:
-  `MATCH (n) WHERE (n)-[r]->() RETURN n` fails with `r is not defined: a pattern used as an expression binds no new
-  variable, as in Neo4j. …`, where `EXISTS { (n)-[r]->() }` may bind one. So is `size()` of a pattern,
-  `size((a)-->())`: `COUNT { … }` counts its matches.
+  `n.v AND true` gives null of a number, or another answer than Neo4j's as the list of an `IN`. An index or a key of
+  another kind than its subject's, which only the row tells, gives null where Neo4j fails
+  ([drivine-cypher-spec#458](https://github.com/liberation-data/drivine-cypher-spec/issues/458)), but an item taken
+  out of another value (`l[i][0]`) is read with no test of its kind, so Oracle may give a map, and Oracle and Postgres
+  a single value, as it is
+  ([drivine-cypher-spec#230](https://github.com/liberation-data/drivine-cypher-spec/issues/230)). Where both kinds are
+  fixed or given, a parameter's too where a `WITH` names it again, it is refused, as is a list of collected nodes or
+  relationships read by a key known to be no integer, a float given aside. A value that turns out no list is read as a
+  list of one by `IN`, `any`, `all`, `none`, `single` and a list comprehension, as on Neo4j, but on SQLite a temporal
+  value or a map there is read as its parts
+  ([drivine-cypher-spec#459](https://github.com/liberation-data/drivine-cypher-spec/issues/459)). A variable used as
+  two kinds is refused, as Neo4j refuses it: `MATCH (a)-[a]->()` fails with
+  `a is a node, and is used as a relationship: a variable is of one kind, as in Neo4j.` So is one a pattern makes
+  where it is bound already: `MATCH (a) CREATE (a)`, a path variable bound before its `MATCH`, or a relationship
+  variable bound as something else. A pattern used as an expression, which tests for a match and binds nothing, is
+  refused where it names a variable not bound before it, as Neo4j refuses it: `MATCH (n) WHERE (n)-[r]->() RETURN n`
+  fails with `r is not defined: a pattern used as an expression binds no new variable, as in Neo4j. …`, where
+  `EXISTS { (n)-[r]->() }` may bind one. So is `size()` of a pattern, `size((a)-->())`: `COUNT { … }` counts its
+  matches.
 - `truncate` takes each unit Neo4j does, from `millennium` to `microsecond`, and a map of fields to set on the value
   cut short (`date.truncate('month', d, {day: 2})`), but not yet a nanosecond, a week's or a quarter's field, or a
   named zone.

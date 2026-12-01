@@ -142,6 +142,8 @@ describe('The Cypher compiler refuses', () => {
                         { k: 'a' },
                         'A list is indexed by an integer, not a text, as in Neo4j.'
                     ],
+                    // A name a WITH binds to a parameter is read by its value too.
+                    ['WITH $p AS x RETURN x[0]', { p: { a: 1 } }, 'A map is indexed by a text, not an integer, as in Neo4j.'],
                     [
                         'WITH {a: 1} AS m RETURN m[$k]',
                         { k: 1 },
@@ -188,7 +190,7 @@ describe('The Cypher compiler refuses', () => {
                         {}
                     ],
                     ["RETURN [{a: 1}][0].a, [true][0] AND true, {a: true}.a AND true, {a: [1]}['a'][0]", {}],
-                    ['WITH $p AS x RETURN x.a, x AND true, x[0], 1 IN x, properties(x)', { p: { a: 1 } }],
+                    ["WITH $p AS x RETURN x.a, x AND true, x['a'], 1 IN x, properties(x)", { p: { a: 1 } }],
                     ['WITH [1] AS l, {a: 1} AS m RETURN l[$i], m[$k]', { i: 0, k: 'a' }],
                     ['WITH {a: 1} AS m CREATE (n) RETURN m.a', {}],
                     // A name a WITH or an UNWIND binds again after a write is of the kind that one makes it.
