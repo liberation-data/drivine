@@ -696,19 +696,20 @@ const names = await pm.query<string>(
   may read the value for a row the statement's other conditions exclude
   ([drivine-cypher-spec#453](https://github.com/liberation-data/drivine-cypher-spec/issues/453)). Elsewhere, where it
   is of the wrong kind, the statement may give null or a truth value where Neo4j fails or gives another value, as
-  `n.v AND true` gives null of a number. An index or a key of another kind than its subject's, which only the row
-  tells, gives null where Neo4j fails
-  ([drivine-cypher-spec#458](https://github.com/liberation-data/drivine-cypher-spec/issues/458)), but for three reads:
-  a temporal value read by a text may give a part of it, or its text as it is stored
-  ([drivine-cypher-spec#484](https://github.com/liberation-data/drivine-cypher-spec/issues/484)); a list of one map
-  read by a text written or given (`x['a']`) may give that map's entry on Oracle; and an item taken out of another
-  value (`l[i][0]`) is read with no test of its kind, so Oracle may give a map, and Oracle and Postgres a single
-  value, as it is ([drivine-cypher-spec#230](https://github.com/liberation-data/drivine-cypher-spec/issues/230)). A
-  temporal value aside, where both kinds are fixed or given it is refused, as is a list of collected nodes or
-  relationships read by a key known to be no integer. So is a parameter a `WITH` names again, unless a write, or a
-  `CALL` that returns it, comes between. A float given is not refused, and gives null as one only the row tells does.
-  A value that turns out no list is read as a list of one by `IN`, `any`, `all`, `none`, `single` and a list
-  comprehension, as on Neo4j, but on SQLite a temporal value or a map there is read as its parts
+  `n.v AND true` gives null of a number. An index or a key of another kind than its subject's, which Neo4j fails, is
+  refused as a rule where the statement fixes both kinds or a parameter gives them, and null where only the row tells,
+  a float given among them
+  ([drivine-cypher-spec#458](https://github.com/liberation-data/drivine-cypher-spec/issues/458)). Not every such read
+  is refused: one of a parameter a `WITH` names again may be null instead, and a write then sets null, which removes
+  the property ([drivine-cypher-spec#487](https://github.com/liberation-data/drivine-cypher-spec/issues/487)). And
+  some give another value than null: a temporal value read by a text, a part of it or its text as it is stored
+  ([drivine-cypher-spec#484](https://github.com/liberation-data/drivine-cypher-spec/issues/484)); on Oracle, a list
+  that holds a map read by a text, that map's entry
+  ([drivine-cypher-spec#488](https://github.com/liberation-data/drivine-cypher-spec/issues/488)); and an item taken
+  out of another value (`l[i][0]`), on Oracle a map, and on Oracle and Postgres a single value, as it is
+  ([drivine-cypher-spec#230](https://github.com/liberation-data/drivine-cypher-spec/issues/230)). A value that turns
+  out no list is read as a list of one by `IN`, `any`, `all`, `none`, `single` and a list comprehension, as on Neo4j,
+  but on SQLite a temporal value or a map there is read as its parts
   ([drivine-cypher-spec#459](https://github.com/liberation-data/drivine-cypher-spec/issues/459)), and on Oracle a
   `WHERE x IN s` keeps a row where both are null
   ([drivine-cypher-spec#460](https://github.com/liberation-data/drivine-cypher-spec/issues/460)). A variable used as
