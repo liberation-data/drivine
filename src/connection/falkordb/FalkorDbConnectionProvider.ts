@@ -82,7 +82,10 @@ export class FalkorDbConnectionProvider implements ConnectionProvider {
      * unheard, Node would end the process for it, and the statements waiting for an answer would never be rejected.
      */
     private heard(client: FalkorDB): FalkorDB {
-        client.on('error', (e: Error) => this.logger.warn(`The connection to ${this.name} was lost: ${e.message}`));
+        client.on('error', (e: NodeJS.ErrnoException) =>
+            // Node's error for a host with several addresses, as localhost often has, has no message, only a code.
+            this.logger.warn(`The connection to ${this.name} was lost: ${e.message || e.code}`)
+        );
         return client;
     }
 

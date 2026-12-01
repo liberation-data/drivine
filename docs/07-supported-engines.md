@@ -35,6 +35,9 @@ An in-memory graph database on Redis. Port 6379; `DATABASE_NAME` is the graph, `
 - `STRICT`: starting a transaction throws, so a `@Transactional()` method fails at its first statement, and a batch of more than one statement is refused with `NonAtomicBatchException`
   before any of it runs.
 
+**A lost connection.** A statement whose answer is lost is rejected, and never sent again: a write may have been applied,
+so look before running it again. The client connects again by itself, and a statement run meanwhile waits until it has.
+
 **Map keys.** The FalkorDB client writes parameters into the statement text, and FalkorDB accepts no quoted map key. So
 Drivine refuses a parameter map key that isn't a plain identifier, such as a stored name with a `$`, rather than risk
 injection.

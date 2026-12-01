@@ -119,6 +119,14 @@ describe('A FalkorDB connection that is lost', () => {
         await expect(create()).resolves.toEqual([]);
     });
 
+    it('says why where the error has no message, as of a host with several addresses, each refused', async () => {
+        await start();
+        await provider.connect();
+        const refused = Object.assign(new Error(''), { code: 'ECONNREFUSED' });
+        (await (provider as any).client).emit('error', refused);
+        expect(warned).toHaveBeenCalledWith('The connection to graph was lost: ECONNREFUSED');
+    });
+
     it('still fails the first connection where no server answers, and tries again at the next', async () => {
         await start();
         await server.close();
