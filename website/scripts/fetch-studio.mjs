@@ -99,11 +99,16 @@ export function unpack(bytes, to) {
     renameSync(part, to);
 }
 
+/** The page found at `to`; where there is none, neither it nor what a run killed while writing it left. */
+export function put(found, to) {
+    if (found) return unpack(found.bytes, to);
+    for (const it of [to, `${to}.part`]) rmSync(it, { recursive: true, force: true });
+}
+
 async function main() {
     const to = join(website, 'public', 'studio');
     const found = await archive();
-    if (found) unpack(found.bytes, to);
-    else rmSync(to, { recursive: true, force: true });
+    put(found, to);
     mkdirSync(join(website, 'src', 'generated'), { recursive: true });
     writeFileSync(join(website, 'src', 'generated', 'studio.json'), `${JSON.stringify({ release: found?.tag ?? null })}\n`);
     console.log(found ? `Studio in the browser: ${found.tag}, at ${to}.` : 'Studio in the browser: no release has it.');

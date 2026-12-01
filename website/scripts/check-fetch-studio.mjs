@@ -6,7 +6,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sym
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { archive, ASSET, unpack } from './fetch-studio.mjs';
+import { archive, ASSET, put, unpack } from './fetch-studio.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'check-fetch-studio-'));
 let made = 0;
@@ -97,6 +97,15 @@ const tests = {
         writeFileSync(join(to, 'old.js'), '');
         unpack(bytes, to);
         assert.deepEqual([readFileSync(join(to, 'index.html'), 'utf8'), readFileSync(join(to, 'icons', 'a.svg'), 'utf8'), existsSync(join(to, 'old.js'))], ['page', 'icon', false]);
+    },
+    'what a killed run left gone, and the page with it where no release has one': () => {
+        const to = join(dir, 'killed');
+        const killed = () => (mkdirSync(`${to}.part`), writeFileSync(join(`${to}.part`, 'left.js'), ''));
+        for (const [found, there] of [[{ bytes, tag: 'v9' }, true], [undefined, false]]) {
+            killed();
+            put(found, to);
+            assert.deepEqual([existsSync(join(to, 'index.html')), existsSync(join(to, 'left.js')), existsSync(`${to}.part`)], [there, false, false]);
+        }
     },
     'a name past 100 characters, as tar splits it': () => {
         const name = `${'d'.repeat(90)}/${'f'.repeat(90)}`;
