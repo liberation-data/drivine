@@ -1,3 +1,4 @@
+import type { FragmentModel } from '@/model/FragmentModel';
 import { Direction } from '@/annotation/Metadata';
 import { MatchedNode } from '@/backend/EdgeStatements';
 import { GraphBackend } from '@/backend/GraphBackend';
@@ -21,7 +22,9 @@ export class EdgeOperations {
         private readonly run: <R>(statement: GraphStatement) => Promise<R>,
         private readonly query: (statement: GraphStatement) => Promise<any[]>,
         private readonly mapper: GraphObjectMapper,
-        private readonly backend: GraphBackend
+        private readonly backend: GraphBackend,
+        /** A fragment an operation names is used on the manager's database, for NodeIdIndexCheck (#858). */
+        private readonly used: (model: FragmentModel) => void = () => undefined
     ) {}
 
     /**
@@ -35,6 +38,7 @@ export class EdgeOperations {
         target: ClassRef<T>
     ): Promise<T[]> {
         const model = this.registry.fragment(target as ClassType);
+        this.used(model);
         const node = this.node(from);
         if (node === undefined) {
             return [];
@@ -85,6 +89,8 @@ export class EdgeOperations {
      */
     private node(ref: NodeRef): MatchedNode | undefined {
         const model = this.registry.fragment(ref.type);
+        // Matched by its @NodeId, as a load by id is.
+        this.used(model);
         const id = lookupId(this.backend, model, ref.id);
         return id === NO_NODE ? undefined : { model, id, labels: ref.labels };
     }

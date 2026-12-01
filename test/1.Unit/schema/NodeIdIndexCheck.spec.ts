@@ -6,14 +6,19 @@ import {
     fullTextIndex,
     GraphObjectManagerFactory,
     GraphProperty,
+    GraphRelationship,
+    GraphView,
     IndexManager,
     ModelRegistry,
     NodeFragment,
     NodeId,
     rangeIndex,
     RangeIndex,
+    RelationshipFragment,
+    Root,
     SchemaCatalog,
     SchemaManager,
+    TargetNode,
     uniquenessConstraint
 } from '@liberation-data/drivine';
 import { DrivineLogger } from '@/logger';
@@ -34,6 +39,43 @@ class InvoiceFixture {
 class NoteWithoutIdFixture {
     text: string;
 }
+
+@GraphView()
+class OrderInvoicesFixture {
+    @Root() order: OrderFixture;
+    @GraphRelationship({ type: 'BILLED_AS', target: () => InvoiceFixture }) invoices: InvoiceFixture[];
+}
+
+@GraphView()
+class OrderChainFixture {
+    @Root() order: OrderFixture;
+    @GraphRelationship({ type: 'NEXT', target: () => OrderChainFixture }) next?: OrderChainFixture;
+    @GraphRelationship({ type: 'HAS', target: () => OrderInvoicesFixture }) billed?: OrderInvoicesFixture;
+}
+
+@NodeFragment({ labels: ['Customer'] })
+class CustomerFixture {
+    @NodeId() id: string;
+}
+
+@RelationshipFragment()
+class BilledFixture {
+    on: string;
+    @TargetNode() invoice: InvoiceFixture;
+}
+
+/** A view whose relationships reach a relationship fragment's target alone. */
+@GraphView()
+class CustomerBilledFixture {
+    @Root() customer: CustomerFixture;
+    @GraphRelationship({ type: 'BILLED', target: () => BilledFixture }) billed: BilledFixture[];
+}
+
+const fragment = (type: Function) => ({
+    kind: 'NODE_FRAGMENT' as const,
+    model: new ModelRegistry().fragment(type as any)
+});
+const view = (type: Function) => ({ kind: 'GRAPH_VIEW' as const, model: new ModelRegistry().view(type as any) });
 
 const range = (label: string, ...properties: string[]): ListedItem => ({ kind: 'RANGE', label, properties });
 const unique = (label: string, ...properties: string[]): ListedItem => ({ kind: 'UNIQUE', label, properties });
@@ -374,6 +416,104 @@ describe('NodeIdIndexCheck', () => {
             throw new Error('no log');
         });
         expect(() => use(OrderFixture)).not.toThrow();
+    });
+
+    describe('the databases a fragment is used on (#858)', () => {
+        const catalogued = (): void =>
+            NodeIdIndexCheck.catalogued(
+                new Map([
+                    ['a', ['Order', 'Invoice']],
+                    ['b', []],
+                    ['c', []]
+                ])
+            );
+
+        it('should check a fragment where it is used, whether used before the listing or after it, once per database', () => {
+            NodeIdIndexCheck.managed();
+            catalogued();
+            NodeIdIndexCheck.used('b', fragment(OrderFixture));
+            NodeIdIndexCheck.listed('a', []);
+            NodeIdIndexCheck.listed('b', []);
+            NodeIdIndexCheck.listed('c', []);
+            expect(warnings.filter((it) => it.includes('OrderFixture'))).toEqual([
+                ORDER_WARNING + on('a'),
+                ORDER_WARNING + on('b')
+            ]);
+            NodeIdIndexCheck.used('c', fragment(OrderFixture));
+            NodeIdIndexCheck.used('c', fragment(OrderFixture));
+            NodeIdIndexCheck.used('b', fragment(OrderFixture));
+            expect(warnings.filter((it) => it.includes('OrderFixture'))).toEqual([
+                ORDER_WARNING + on('a'),
+                ORDER_WARNING + on('b'),
+                ORDER_WARNING + on('c')
+            ]);
+        });
+
+        it('should not warn where an index serves the id, nor on a database no enforce listed', () => {
+            NodeIdIndexCheck.managed();
+            catalogued();
+            NodeIdIndexCheck.listed('b', [range('Purchase', 'id')]);
+            NodeIdIndexCheck.used('b', fragment(OrderFixture));
+            NodeIdIndexCheck.used('unlisted', fragment(OrderFixture));
+            expect(warnings).toEqual([]);
+        });
+
+        it("should check a view's root, nested views, one nested in itself, and relationship targets where it is used", () => {
+            NodeIdIndexCheck.managed();
+            catalogued();
+            NodeIdIndexCheck.listed('b', []);
+            NodeIdIndexCheck.used('b', view(OrderChainFixture));
+            expect(warnings.filter((it) => it.includes('OrderFixture'))).toEqual([ORDER_WARNING + on('b')]);
+            expect(warnings.filter((it) => it.includes('InvoiceFixture') && it.endsWith(on('b')))).toHaveLength(1);
+        });
+
+        it("should check a relationship fragment's target where a view holding it is used", () => {
+            NodeIdIndexCheck.managed();
+            NodeIdIndexCheck.catalogued(
+                new Map([
+                    ['a', ['Customer', 'Invoice']],
+                    ['b', []]
+                ])
+            );
+            NodeIdIndexCheck.listed('b', []);
+            NodeIdIndexCheck.used('b', view(CustomerBilledFixture));
+            expect(warnings.filter((it) => it.includes('of CustomerFixture ') && it.endsWith(on('b')))).toHaveLength(1);
+            expect(warnings.filter((it) => it.includes('of InvoiceFixture ') && it.endsWith(on('b')))).toHaveLength(1);
+        });
+
+        it('should forget where a fragment was used at a reset', () => {
+            NodeIdIndexCheck.managed();
+            catalogued();
+            NodeIdIndexCheck.used('b', fragment(OrderFixture));
+            NodeIdIndexCheck.reset();
+            NodeIdIndexCheck.managed();
+            catalogued();
+            NodeIdIndexCheck.listed('b', []);
+            expect(warnings).toEqual([]);
+            NodeIdIndexCheck.used('b', fragment(OrderFixture));
+            expect(warnings).toEqual([ORDER_WARNING + on('b')]);
+        });
+
+        it("should take a use through 'default' as a use on the database it names", () => {
+            DatabaseRegistry.getInstance().register({
+                name: 'primary',
+                type: DatabaseType.NEO4J
+            } as ConnectionProvider);
+            try {
+                NodeIdIndexCheck.managed();
+                NodeIdIndexCheck.catalogued(
+                    new Map([
+                        ['a', ['Order']],
+                        ['primary', []]
+                    ])
+                );
+                NodeIdIndexCheck.listed('primary', []);
+                NodeIdIndexCheck.used('default', fragment(OrderFixture));
+            } finally {
+                DatabaseRegistry.tearDown();
+            }
+            expect(warnings).toEqual([ORDER_WARNING + on('primary')]);
+        });
     });
 });
 

@@ -1,6 +1,8 @@
 import { DatabaseRegistry } from '@/connection/DatabaseRegistry';
 import { DrivineLogger } from '@/logger';
 import type { FragmentModel } from '@/model/FragmentModel';
+import type { GraphViewModel } from '@/model/GraphViewModel';
+import type { TargetModel } from '@/model/RelationshipModel';
 import type { SchemaItem } from '@/schema/SchemaGrammar';
 import type { EnsureResult, IndexSpec, UniquenessConstraintSpec } from '@/schema/SchemaSpecs';
 
@@ -16,7 +18,7 @@ export type ListedItem = Pick<SchemaItem, 'label' | 'properties'> & { kind: 'RAN
  * load goes on. What serves an id is what SchemaManager's `enforce` (or `recreateAll`) listed of each database
  * (`listed`), after it applied the catalogs, kept current by each ensure after it (`ensured`). A fragment used before an
  * enforce is checked when it runs, and one first used after it against what it listed, each only on the databases where
- * it belongs (`catalogued`, drivine4j#848). Where no SchemaManager with a
+ * it belongs: those it is `used` on (#858), and those whose catalogs name its labels (`catalogued`, drivine4j#848). Where no SchemaManager with a
  * catalog has been built, nothing applies one; as one may yet be, as an application starts, a fragment is warned of
  * only if none has been UNMANAGED_DELAY_MILLIS after its first use, and no index or constraint ensured by hand by then
  * serves its id (`ensured`, drivine4j#886).
@@ -54,6 +56,15 @@ export class NodeIdIndexCheck {
      * is checked on every database listed.
      */
     private static cataloguedLabels = new Map<string, Set<string>>();
+
+    /**
+     * The fragments used on each database, by `used`, which belong there whatever the catalogs name: a fragment saved to
+     * a database no catalog names it on scans the label there all the same (#858).
+     */
+    private static readonly usedOn = new Map<string, Set<Function>>();
+
+    /** The databases each class, a fragment or a view, was `used` on under a generation: the check each use makes. */
+    private static seenOn = new WeakMap<Function, { generation: number; databases: Set<string> }>();
 
     /** What `reset` last set: a timer set under another does nothing. */
     private static generation = 0;
@@ -160,9 +171,43 @@ export class NodeIdIndexCheck {
         this.admitted.clear();
         this.served.clear();
         this.ensuredUnlisted.clear();
+        this.usedOn.clear();
+        this.seenOn = new WeakMap();
         this.warned.clear();
         this.cataloguedLabels = new Map();
         this.managedSince = false;
+    }
+
+    /**
+     * `target`, a fragment or a view, is saved, loaded, counted, searched or deleted through a manager on `database`, or
+     * a fragment is related or grouped there: each fragment it reads or writes belongs on the database, by the name it is
+     * registered under (#858), and is checked there now if an enforce has listed it, or when one does. After the first
+     * use on a database, a use costs a lookup in a set.
+     */
+    static used(database: string, target: TargetModel): void {
+        const type = target.model.type;
+        const seen = this.seenOn.get(type);
+        if (seen?.generation === this.generation && seen.databases.has(database)) {
+            return;
+        }
+        const databases = seen?.generation === this.generation ? seen.databases : new Set<string>();
+        this.seenOn.set(type, { generation: this.generation, databases });
+        // Once, even where the check fails: a use never pays for it again.
+        databases.add(database);
+        this.guarded(() => {
+            const name = DatabaseRegistry.getInstance().connectionProvider(database)?.name ?? database;
+            for (const model of fragmentsOf(target)) {
+                if (!model.nodeIdProperty) {
+                    continue;
+                }
+                this.admit(model);
+                this.usedOn.set(name, (this.usedOn.get(name) ?? new Set()).add(model.type));
+                const serving = this.served.get(name);
+                if (serving) {
+                    this.check(name, model, serving);
+                }
+            }
+        });
     }
 
     /** Warns of `type` after UNMANAGED_DELAY_MILLIS if no SchemaManager has been built by then, and nothing was reset. */
@@ -172,8 +217,15 @@ export class NodeIdIndexCheck {
         (timer as { unref?: () => void }).unref?.();
     }
 
-    /** Whether `model` is checked on `database`: no catalog names its labels, or one on `database` does. */
+    /**
+     * Whether `model` is checked on `database`: it was `used` there, or no catalog names its labels, or one on `database`
+     * does. The union keeps each warning the catalogs give, and adds the databases a fragment is used on, where its saves
+     * scan the label all the same.
+     */
     private static belongs(database: string, model: FragmentModel): boolean {
+        if (this.usedOn.get(database)?.has(model.type)) {
+            return true;
+        }
         const named = [...this.cataloguedLabels.values()];
         if (!model.labels.some((label) => named.some((it) => it.has(label)))) {
             return true;
@@ -228,6 +280,28 @@ export class NodeIdIndexCheck {
             this.logger.debug(`The check for an unindexed @NodeId could not be made: ${e}`);
         }
     }
+}
+
+/** The fragments `target` reads and writes: itself if a fragment; a view's root and the fragments of its relationships, views nested in it too. */
+function fragmentsOf(target: TargetModel): FragmentModel[] {
+    const found = new Set<FragmentModel>();
+    const views = new Set<GraphViewModel>();
+    const visit = (it: TargetModel): void => {
+        if (it.kind === 'NODE_FRAGMENT') {
+            found.add(it.model);
+            return;
+        }
+        if (views.has(it.model)) {
+            return;
+        }
+        views.add(it.model);
+        found.add(it.model.root);
+        for (const rel of it.model.relationships) {
+            visit(rel.related.kind === 'RELATIONSHIP_FRAGMENT' ? rel.related.model.target : rel.related);
+        }
+    };
+    visit(target);
+    return [...found];
 }
 
 function key(label: string, property: string): string {

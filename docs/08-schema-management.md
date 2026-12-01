@@ -183,8 +183,10 @@ the store, or, where no `SchemaManager` with a catalog is built, 30 seconds afte
 range index or uniqueness constraint over the `@NodeId` alone, not ignoring case, under one of its labels, was ensured
 by hand through `indexes` or `constraints` by then. A fragment
 some catalog was read from (with `fromFragments`, its default index on or off), or under whose labels some catalog has
-an item, is checked only on the databases those catalogs are for, and any other on every database. The check never
-reads the store in a save, and never fails one.
+an item, is checked on the databases those catalogs are for, and on each database it is saved, loaded, counted,
+searched, deleted, related (`edges`) or grouped (`groups`) through a manager of, itself or in a view that holds it, from
+its first use there; any other fragment is checked on every database. The check never reads the store in a save, and
+never fails one.
 
 A vector index in a catalog over a fragment field that has no `@VectorIndex` fails too, naming the class, the field and
 the spec. Without the decorator FalkorDB stores the field as a plain list, and `loadNearest` finds no index for the
