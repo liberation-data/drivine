@@ -307,6 +307,27 @@ tests['gives back the memory of each copy'] = () => {
     for (let i = 0; i < 200; i++) new DatabaseSync(file, { readOnly: true }).close();
     assert.equal(size(), before);
 };
+tests['a page reads by a session of its own, on a read-only connection, as Studio does on Node'] = async () => {
+    Drivine.useSqliteDriver({ DatabaseSync });
+    Drivine.useCypherCompiler(compiler);
+    const provider = new Drivine.SqliteConnectionProvider('p', Drivine.DatabaseType.SQLITE, 'session.db', { graph: 'g' });
+    const manager = new Drivine.NonTransactionalPersistenceManager(provider, 'p', Drivine.DatabaseType.SQLITE);
+    const cypher = (text) => new Drivine.QuerySpecification(Drivine.cypherStatement(text));
+    await manager.execute(cypher("CREATE (:Person {name: 'Ann', n: 9007199254740993})-[:KNOWS]->(:Person)"));
+    assert.equal(Drivine.DEFAULT_BUSY_TIMEOUT_MILLIS, 30_000);
+    const db = new DatabaseSync('session.db', { readOnly: true });
+    Drivine.SqliteFunctions.register(db);
+    const session = new Drivine.SqliteConnection(
+        db, new Drivine.PostgresResultMapper(), Drivine.DEFAULT_BUSY_TIMEOUT_MILLIS, (it) => it.close(), 'g'
+    );
+    assert.deepEqual(await session.query(cypher('MATCH (n)-[:KNOWS]->() RETURN n.name, n.n')), [['Ann', 9007199254740993n]]);
+    const { edges } = new Drivine.SqliteGraph('g');
+    assert.deepEqual(await session.query(new Drivine.QuerySpecification(`SELECT src, dst FROM ${edges}`)), [{ src: 1, dst: 2 }]);
+    await assert.rejects(session.query(cypher('CREATE (:Person)')), /readonly/);
+    await session.release();
+    assert.throws(() => db.prepare('SELECT 1').get());
+};
+
 let failures = 0;
 for (const [name, test] of Object.entries(tests)) {
     try {

@@ -12,3 +12,7 @@ export type { CypherCompilerModule } from '@/cypher/SharedCypherCompiler';
 export { wasmSqliteDriver } from '@/browser/WasmSqlite';
 export { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 export { SqliteFunctions } from '@/connection/sqlite/SqliteFunctions';
+export { SqliteConnection } from '@/connection/sqlite/SqliteConnection';
+export { PostgresResultMapper } from '@/connection/postgres/PostgresResultMapper';
+export { SqliteGraph } from '@/backend/sqlite/SqliteGraph';
+export { DEFAULT_BUSY_TIMEOUT_MILLIS } from '@/connection/sqlite/SqliteConnectionProvider';
