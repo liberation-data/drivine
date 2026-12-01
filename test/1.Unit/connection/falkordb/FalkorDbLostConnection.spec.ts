@@ -1,0 +1,128 @@
+import { AddressInfo, createServer, Server, Socket } from 'net';
+import { DatabaseType, FalkorDbConnectionProvider, QuerySpecification } from '@liberation-data/drivine';
+import { DrivineLogger } from '@/logger';
+
+/** What the server does with each statement it is sent, after the client's handshake. */
+type Answer = (socket: Socket) => void;
+
+const lost: Answer = (socket) => socket.destroy();
+// FalkorDB's answer to a write that returns nothing: its statistics alone.
+const written: Answer = (socket) => socket.write('*1\r\n*1\r\n+Nodes created: 1\r\n');
+
+/** A server that speaks enough of Redis's protocol for FalkorDB's client, and answers each statement with the next answer. */
+class FakeFalkorDb {
+    readonly sent: string[] = [];
+    private readonly sockets = new Set<Socket>();
+    private readonly server: Server = createServer((socket) => this.serve(socket));
+
+    constructor(private readonly answers: Answer[]) {}
+
+    async listen(): Promise<number> {
+        await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
+        return (this.server.address() as AddressInfo).port;
+    }
+
+    async close(): Promise<void> {
+        this.drop();
+        await new Promise((resolve) => this.server.close(resolve));
+    }
+
+    /** Ends every session, as a restart of the server does. */
+    drop(): void {
+        this.sockets.forEach((socket) => socket.destroy());
+    }
+
+    private serve(socket: Socket): void {
+        this.sockets.add(socket);
+        socket.on('close', () => this.sockets.delete(socket));
+        socket.on('error', () => undefined);
+        let held = '';
+        socket.on('data', (data) => {
+            held += data.toString();
+            for (let command = this.next(held); command; command = this.next(held)) {
+                held = held.slice(command.length);
+                this.answer(command.args, socket);
+            }
+        });
+    }
+
+    private next(held: string): { args: string[]; length: number } | undefined {
+        const head = /^\*(\d+)\r\n/.exec(held);
+        if (!head) {return undefined;}
+        const args: string[] = [];
+        let at = head[0].length;
+        for (let i = 0; i < Number(head[1]); i++) {
+            const size = /^\$(\d+)\r\n/.exec(held.slice(at));
+            if (!size || held.length < at + size[0].length + Number(size[1]) + 2) {return undefined;}
+            args.push(held.slice(at + size[0].length, at + size[0].length + Number(size[1])));
+            at += size[0].length + Number(size[1]) + 2;
+        }
+        return { args, length: at };
+    }
+
+    private answer(args: string[], socket: Socket): void {
+        if (args[0] === 'GRAPH.QUERY') {
+            this.sent.push(args[2]);
+            (this.answers.shift() ?? written)(socket);
+        } else {
+            socket.write(args[0] === 'INFO' ? '$21\r\nredis_mode:standalone\r\n' : '+OK\r\n');
+        }
+    }
+}
+
+describe('A FalkorDB connection that is lost', () => {
+    let server: FakeFalkorDb;
+    let provider: FalkorDbConnectionProvider;
+    let warned: jest.SpyInstance;
+
+    const start = async (...answers: Answer[]): Promise<void> => {
+        server = new FakeFalkorDb(answers);
+        const port = await server.listen();
+        provider = new FalkorDbConnectionProvider('graph', DatabaseType.FALKORDB, 'g', { host: '127.0.0.1', port });
+    };
+    const create = async (): Promise<any[]> =>
+        (await provider.connect()).query(new QuerySpecification().withStatement({ text: 'CREATE (n)', language: 'CYPHER' }));
+
+    beforeEach(() => {
+        warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(async () => {
+        await provider.end();
+        await server.close();
+        warned.mockRestore();
+    });
+
+    it('rejects the statement running, sent once, and says so', async () => {
+        await start(lost);
+        await expect(create()).rejects.toThrow('Socket closed unexpectedly');
+        expect(server.sent).toEqual(['CREATE (n)']);
+        expect(warned).toHaveBeenCalledWith(expect.stringMatching(/^The connection to graph was lost.*Socket closed unexpectedly/));
+    });
+
+    it('connects again for the next statement, and is heard by one listener however often it is lost', async () => {
+        await start(lost, written, lost, written);
+        await expect(create()).rejects.toThrow('Socket closed unexpectedly');
+        await expect(create()).resolves.toEqual([]);
+        await expect(create()).rejects.toThrow('Socket closed unexpectedly');
+        await expect(create()).resolves.toEqual([]);
+        expect(server.sent).toHaveLength(4);
+        expect((await (provider as any).client).listenerCount('error')).toBe(1);
+    });
+
+    it('is heard while it is idle', async () => {
+        await start();
+        await create();
+        const heard = new Promise<string>((resolve) => warned.mockImplementation(resolve));
+        server.drop();
+        expect(await heard).toContain('The connection to graph was lost');
+        await expect(create()).resolves.toEqual([]);
+    });
+
+    it('still fails the first connection where no server answers, and tries again at the next', async () => {
+        await start();
+        await server.close();
+        await expect(provider.connect()).rejects.toThrow(/ECONNREFUSED/);
+        await expect(provider.connect()).rejects.toThrow(/ECONNREFUSED/);
+    });
+});

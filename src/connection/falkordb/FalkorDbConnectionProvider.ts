@@ -7,6 +7,7 @@ import { AutoCommitTransactions } from '@/connection/AutoCommitTransactions';
 import { FalkorDbConnection } from '@/connection/falkordb/FalkorDbConnection';
 import { FalkorDbResultMapper } from '@/connection/falkordb/FalkorDbResultMapper';
 import ShortUniqueId from 'short-unique-id';
+import { DrivineLogger } from '@/logger';
 import { INSPECT, maskedProperties, printable } from '@/connection/Masking';
 
 const shortId = new ShortUniqueId({ length: 7 });
@@ -23,6 +24,7 @@ export class FalkorDbConnectionProvider implements ConnectionProvider {
     /** The options, a copy whose password is printed masked (#730). */
     readonly options: FalkorDbConnectionOptions;
     private client?: Promise<FalkorDB>;
+    private readonly logger = new DrivineLogger(FalkorDbConnectionProvider.name);
     private readonly transactions: AutoCommitTransactions;
 
     constructor(
@@ -75,6 +77,15 @@ export class FalkorDbConnectionProvider implements ConnectionProvider {
         return this.toJSON();
     }
 
+    /**
+     * The client, heard (#888). It says a connection lost, and each try to connect again that fails, as an 'error':
+     * unheard, Node would end the process for it, and the statements waiting for an answer would never be rejected.
+     */
+    private heard(client: FalkorDB): FalkorDB {
+        client.on('error', (e: Error) => this.logger.warn(`The connection to ${this.name} was lost: ${e.message}`));
+        return client;
+    }
+
     private async connectedClient(): Promise<FalkorDB> {
         if (!this.client) {
             this.client = FalkorDB.connect({
@@ -85,10 +96,13 @@ export class FalkorDbConnectionProvider implements ConnectionProvider {
                     port: this.options.port,
                     connectTimeout: this.options.connectionTimeout
                 }
-            }).catch((e) => {
-                this.client = undefined;
-                throw e;
-            });
+            }).then(
+                (client) => this.heard(client),
+                (e) => {
+                    this.client = undefined;
+                    throw e;
+                }
+            );
         }
         return this.client;
     }
