@@ -48,7 +48,7 @@ describe('DrivineTestContainers', () => {
             expect(DrivineTestContainers.image(DatabaseType.MEMGRAPH, {})).toBe('memgraph/memgraph:latest');
             expect(DrivineTestContainers.image(DatabaseType.FALKORDB, {})).toBe('falkordb/falkordb:latest');
             expect(DrivineTestContainers.image(DatabaseType.POSTGRES, {})).toBe('pgvector/pgvector:pg16');
-            // Pinned by its digest until node-oracledb reads the OSON version 2 that the republished 23-faststart writes.
+            // Pinned by its digest until the republished 23-faststart's server no longer crashes mid-statement.
             expect(DrivineTestContainers.image(DatabaseType.ORACLE, {})).toBe(
                 'gvenzl/oracle-free@sha256:33322969a450d72c507b08d7f690d9e1d9b60aebaebc35a75b7c0b8ab4baac77'
             );

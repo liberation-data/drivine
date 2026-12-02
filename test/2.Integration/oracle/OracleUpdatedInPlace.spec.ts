@@ -16,21 +16,19 @@ import { describeOnOracle, oraclePersistenceManager } from '../support/Oracle';
 
 jest.setTimeout(120_000);
 
-const Property = (): PropertyDecorator => () => undefined;
-
 @NodeFragment({ labels: ['InPlaceBag', 'InPlace'] })
 class Bagged {
     @NodeId() id: string;
-    @Property() name?: string;
-    @Property() bio?: string;
+    name?: string;
+    bio?: string;
     @PropertyBag() meta: Record<string, any> = {};
 }
 
 @NodeFragment({ labels: ['InPlaceOpen', 'InPlace'] })
 class OpenLabelled {
     @NodeId() id: string;
-    @Property() name?: string;
-    @Property() bio?: string;
+    name?: string;
+    bio?: string;
     @NodeLabels() labels: string[] = [];
 }
 
