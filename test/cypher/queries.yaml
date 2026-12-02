@@ -1006,8 +1006,7 @@ cases:
         rows: [2, 3]
       - cypher: "RETURN split('a', null)"
         rows: [null]
-      - note: "An empty separator cuts at each character. Oracle's empty text is null."
-        except: [oracle]
+      - note: "An empty separator cuts at each character."
         cypher: "RETURN [split('abc', ''), split('', ',')]"
         rows: [[["a", "b", "c"], [""]]]
 
@@ -1310,6 +1309,66 @@ cases:
         cypher: "RETURN [null =~ '', $e =~ null, $e =~ $n, $n =~ $e]"
         parameters: {e: "", n: null}
         rows: [[null, null, null, null]]
+
+  - name: "An empty separator, and an empty text replaced"
+    description: "split() by the empty text cuts at each character, and replace() of the empty text puts the replacement before each character and at the end, as Neo4j does. Oracle's split() gave null, and replace() on Oracle, Postgres and SQLite gave the text as it was (drivine4j#416). A null text, separator or replacement still makes null. A character past U+FFFF is one character."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN [replace('abc', '', 'x'), replace('a', '', 'xy'), replace('', '', 'x'), replace('abc', '', ''), replace('', '', '')]"
+        rows: [["xaxbxcx", "xyaxy", "x", "abc", ""]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [split('a😀é漢', ''), split('', ''), split(' a ', '')], replace('a😀é漢', '', '-'), replace('ab', '', '😀')"
+        rows: [[[["a", "😀", "é", "漢"], [""], [" ", "a", " "]], "-a-😀-é-漢-", "😀a😀b😀"]]
+      - only: [neo4j, sql]
+        cypher: "RETURN split($t, $e), replace($t, $e, $r), replace($t, $e, $e), replace($e, $e, $r)"
+        parameters: {t: "abc", e: "", r: "x"}
+        rows: [[["a", "b", "c"], "xaxbxcx", "abc", "x"]]
+      - note: "Worked out for each row."
+        only: [neo4j, sql]
+        cypher: "UNWIND [null, '', 'ab'] AS t UNWIND [null, '', 'b'] AS s UNWIND [null, '', 'x'] AS r RETURN t, s, r, replace(t, s, r), split(t, s)"
+        rows:
+          - [null, null, null, null, null]
+          - [null, null, "", null, null]
+          - [null, null, "x", null, null]
+          - [null, "", null, null, null]
+          - [null, "", "", null, null]
+          - [null, "", "x", null, null]
+          - [null, "b", null, null, null]
+          - [null, "b", "", null, null]
+          - [null, "b", "x", null, null]
+          - ["", null, null, null, null]
+          - ["", null, "", null, null]
+          - ["", null, "x", null, null]
+          - ["", "", null, null, [""]]
+          - ["", "", "", "", [""]]
+          - ["", "", "x", "x", [""]]
+          - ["", "b", null, null, [""]]
+          - ["", "b", "", "", [""]]
+          - ["", "b", "x", "", [""]]
+          - ["ab", null, null, null, null]
+          - ["ab", null, "", null, null]
+          - ["ab", null, "x", null, null]
+          - ["ab", "", null, null, ["a", "b"]]
+          - ["ab", "", "", "ab", ["a", "b"]]
+          - ["ab", "", "x", "xaxbx", ["a", "b"]]
+          - ["ab", "b", null, null, ["a", ""]]
+          - ["ab", "b", "", "a", ["a", ""]]
+          - ["ab", "b", "x", "ax", ["a", ""]]
+      - note: "A null beside the empty text."
+        only: [neo4j, sql]
+        cypher: "RETURN [replace('abc', '', null), replace(null, '', 'x'), replace('abc', null, ''), split(null, ''), split('abc', null), replace($t, $e, $n)]"
+        parameters: {t: "abc", e: "", n: null}
+        rows: [[null, null, null, null, null, null]]
+      - note: "What JSON escapes, and what a regular expression or its replacement reads."
+        only: [neo4j, sql]
+        cypher: "RETURN split($t, ''), replace($t, '', '-'), replace('ab', '', $t)"
+        parameters: {t: "\",\"\\1\n\t\u0001$1&.u0041"}
+        rows: [[["\"", ",", "\"", "\\", "1", "\n", "\t", "\u0001", "$", "1", "&", ".", "u", "0", "0", "4", "1"], "-\"-,-\"-\\-1-\n-\t-\u0001-$-1-&-.-u-0-0-4-1-", "\",\"\\1\n\t\u0001$1&.u0041a\",\"\\1\n\t\u0001$1&.u0041b\",\"\\1\n\t\u0001$1&.u0041"]]
+      - note: "A text past 32 KB, and one past 4,000 bytes with a character past U+FFFF across its 4,000th unit."
+        only: [neo4j, sql]
+        cypher: "RETURN size(split($long, '')), size(replace($long, '', 'yz')), split($pairs, '')[2000], replace($pairs, '', '') = $pairs"
+        parameters: {long: {$repeat: "x", times: 40000}, pairs: {$repeat: "😀a", times: 1500}}
+        rows: [[40000, 120002, "😀", true]]
 
   - name: "The empty text made"
     description: "A function that makes a text makes the empty text where Cypher does: of empty texts, or of a count of 0. Oracle's empty text is null as SQL text, so its functions gave null there (drivine4j#416). An argument that is null still makes null."
