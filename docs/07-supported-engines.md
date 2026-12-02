@@ -48,14 +48,15 @@ Oracle Database 23.9 or later, through `oracledb` in thin mode. Oracle doesn't s
 with SQL/PGQ (`GRAPH_TABLE`) and writes it as rows. Models, the DSL and the object manager are the same as on the graph
 engines.
 
-Drivine takes `oracledb` 26.1.0 or later. On Oracle 23.26.4, a save that clears what it isn't given, and `update()`, of
-a class with a property bag or open labels failed with NJS-126 on an earlier `oracledb`, once a statement had updated
-the node, and the next statement on the pool could fail with ORA-01002. If your application pins `oracledb` itself,
-raise it to 26.1.0 ([#908](https://github.com/liberation-data/drivine/issues/908)).
-
 Drivine needs 23.9 because Cypher's `randomUUID()` is Oracle's `UUID()`, a random version 4 UUID, which Oracle added
 in 23.9. A provider reads the version the driver found on its first connection, which needs no grant. On an older
 Oracle, plain SQL still runs, and a Cypher statement is refused with the version found.
+
+Drivine takes `oracledb` 26.1.0 or later. On Oracle 23.26.4, a save that clears what it isn't given, and `update()`, of
+a class with a property bag or open labels failed with NJS-126 on an earlier `oracledb`, once a statement had updated
+the node, and the next statement on the pool could fail with ORA-01002. If your application overrides the `oracledb`
+Drivine bundles, as with npm's `overrides`, keep it at 26.1.0 or later
+([#908](https://github.com/liberation-data/drivine/issues/908)).
 
 ```bash
 DATABASE_TYPE=ORACLE
