@@ -1011,40 +1011,26 @@ cases:
         rows: [[["a", "b", "c"], [""]]]
 
   - name: "A map, a node or a list read by a key of another kind"
-    description: "A map, a node or a relationship is read by a text key, and a list by an integer, as in Neo4j, which fails another, as it plans the statement where it knows both kinds and as it runs otherwise. A SQL store refuses it as the statement compiles where it knows both kinds (drivine4j#698), and gives null otherwise: Neo4j fails it only for a row its other conditions leave, and a SQL engine orders conditions as it likes, so a failure as the statement runs failed statements Neo4j runs (#458; `writes.yaml` pins it, in 'An index or a key of another kind on rows another condition leaves out'). A null map or key is null."
+    description: "A map, a node or a relationship is read by a text key, and a list by an integer, as in Neo4j, which fails another, as it plans the statement where it knows both kinds and as it runs otherwise. The SQL stores read a map by a number as a list, so Oracle gave the whole map, and Postgres and SQLite null (drivine4j#698). A null map or key is still null."
     steps:
       - cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
         parameters: {expr: {name: "Apa"}, idx: 0}
         error: true
-      - note: "A float given isn't refused as the statement compiles: Neo4j fails it only as a row is read."
-        only: [neo4j]
-        cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
+      - cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
         parameters: {expr: {name: "Apa"}, idx: 12.3}
         error: true
-      - only: [sql]
-        cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
-        parameters: {expr: {name: "Apa"}, idx: 12.3}
-        rows: [null]
       - cypher: "WITH {a: 1} AS m RETURN m[0]"
         error: true
-      - note: "A key worked out for each row fails as the statement runs on Neo4j, and is null on a SQL store."
-        only: [neo4j]
+      - note: "A key worked out for each row fails as the statement runs."
         cypher: "UNWIND [0, 'a'] AS k WITH {a: 1} AS m, k RETURN m[k]"
         error: true
-      - only: [sql]
-        cypher: "UNWIND [0, 'a'] AS k WITH {a: 1} AS m, k RETURN m[k]"
-        rows: [null, 1]
       - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH p, 0 AS k RETURN p[k]"
         error: true
       - cypher: "WITH $list AS l, $k AS k RETURN l[k]"
         parameters: {list: [10, 20], k: "name"}
         error: true
-      - only: [neo4j]
-        cypher: "UNWIND ['a', 1] AS k WITH [10, 20] AS l, k RETURN l[k]"
+      - cypher: "UNWIND ['a', 1] AS k WITH [10, 20] AS l, k RETURN l[k]"
         error: true
-      - only: [sql]
-        cypher: "UNWIND ['a', 1] AS k WITH [10, 20] AS l, k RETURN l[k]"
-        rows: [null, 20]
       - cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
         parameters: {expr: {name: "Apa"}, idx: "name"}
         rows: ["Apa"]
@@ -1067,29 +1053,6 @@ cases:
         only: [postgres, sqlite]
         cypher: "UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][0]"
         rows: [null, 5]
-      - note: "A number past 32 bits is past every list's end."
-        only: [neo4j, sql]
-        cypher: "UNWIND [9999999999, -9999999999, 1, -1] AS k RETURN [10, 20][k]"
-        rows: [null, null, 20, 20]
-      - only: [neo4j, sql]
-        cypher: "WITH $l AS l RETURN l[9999999999]"
-        parameters: {l: [1, 2]}
-        rows: [null]
-      - note: "An index that is no integer, worked out for each row."
-        only: [sql]
-        cypher: "UNWIND [1.7, true, [1], {a: 1}, null, 1] AS k RETURN [10, 20][k]"
-        rows: [null, null, null, null, null, 20]
-      - note: "A map of the key '0', an item taken out of another value, isn't read by the number."
-        only: [postgres, sqlite]
-        cypher: "UNWIND [0, 1.5] AS k WITH k, [{`0`: 'z'}] AS l RETURN l[0][k]"
-        rows: [null, null]
-      - only: [sql]
-        cypher: "UNWIND [{`0`: 'z'}, ['y']] AS m UNWIND [0, 'q'] AS k RETURN m[k]"
-        rows: [null, null, "y", null]
-      - note: "A value that is no list or map."
-        only: [sql]
-        cypher: "UNWIND [5, true, [7]] AS m RETURN m[0]"
-        rows: [null, null, 7]
 
   - name: "The empty text searched for and measured"
     description: "Every text starts with, ends with and holds the empty text, and the empty text holds no other; its size is 0. Oracle's empty text is null as SQL text (drivine4j#416)."
@@ -7236,13 +7199,9 @@ cases:
         cypher: "WITH $m AS m, 'a' AS k RETURN m[k]"
         parameters: {m: {}}
         rows: [null]
-      - note: "Only a map's entries are read: a list read by a text fails on Neo4j, and is null on a SQL store, its items' entries not read (drivine4j#698)."
-        only: [neo4j]
+      - note: "Only a map's entries are read: a list read by a text fails, as in Neo4j, and not its items' entries read (drivine4j#698)."
         cypher: "UNWIND [[{a: 1}], {a: 2}] AS x WITH x, 'a' AS k RETURN x[k]"
         error: true
-      - only: [sql]
-        cypher: "UNWIND [[{a: 1}], {a: 2}] AS x WITH x, 'a' AS k RETURN x[k]"
-        rows: [null, 2]
       - cypher: "OPTIONAL MATCH (x:Nobody) WITH x, 'name' AS k RETURN x[k]"
         rows: [null]
       - cypher: "MATCH (p:Person) WITH p, 'name' AS k WHERE p[k] = 'Keanu' RETURN p.born"

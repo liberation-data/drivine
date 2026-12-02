@@ -233,7 +233,7 @@ cases:
     rows: ["p2"]
     sql:
       postgres:
-        - "EXISTS (SELECT 1 FROM jsonb_array_elements('[]'::jsonb || ((people_.props -> 'tags'))) WITH ORDINALITY i1 (item, item_no) WHERE i1.item = CAST($_cy_t AS jsonb))"
+        - "EXISTS (SELECT 1 FROM jsonb_array_elements((people_.props -> 'tags')) WITH ORDINALITY i1 (item, item_no) WHERE i1.item = CAST($_cy_t AS jsonb))"
       oracle:
         - "EXISTS (SELECT /*+ NO_COALESCE_SQ */ 1 FROM JSON_TABLE(COALESCE(JSON_QUERY(people_.props, '$?(@.tags.type() != \"string\" || @.tags.length() <= 4000).tags' RETURNING JSON), CASE WHEN JSON_EXISTS(people_.props, '$.tags') THEN JSON(JSON_QUERY(JSON_SERIALIZE(JSON_TRANSFORM(people_.props, KEEP '$.tags') RETURNING CLOB EXTENDED), '$.tags' RETURNING CLOB) EXTENDED) END), '$[*]' COLUMNS (item_no FOR ORDINALITY, item JSON PATH '$')) i1 WHERE (CASE WHEN JSON_VALUE(i1.item, '$') IS NOT NULL AND JSON_VALUE(JSON($_cy_t), '$') IS NOT NULL THEN i1.item = JSON($_cy_t) WHEN JSON_VALUE(i1.item, '$.type()') = 'string' AND JSON_VALUE(JSON($_cy_t), '$.type()') = 'string' THEN NVL(DBMS_LOB.COMPARE(TO_CLOB(JSON_VALUE(i1.item, '$' RETURNING CLOB)), TO_CLOB(JSON_VALUE(JSON($_cy_t), '$' RETURNING CLOB))), SIGN(NVL(LENGTH(TO_CLOB(JSON_VALUE(i1.item, '$' RETURNING CLOB))), 0) - NVL(LENGTH(TO_CLOB(JSON_VALUE(JSON($_cy_t), '$' RETURNING CLOB))), 0))) = 0 WHEN JSON_VALUE(i1.item, '$.type()') IS NULL OR JSON_VALUE(JSON($_cy_t), '$.type()') IS NULL THEN NULL WHEN JSON_VALUE(i1.item, '$.type()') = 'string' OR JSON_VALUE(JSON($_cy_t), '$.type()') = 'string' THEN FALSE ELSE i1.item = JSON($_cy_t) END AND NOT ((JSON_VALUE(i1.item, '$.type()') = 'double' AND JSON_VALUE(i1.item, '$' RETURNING BINARY_DOUBLE) IS NAN) OR JSON_VALUE(i1.item, '$.type()') IN ('array', 'object') AND INSTR(JSON_SERIALIZE(i1.item RETURNING CLOB EXTENDED), '{\"$numberDouble\":\"Nan\"}') > 0)))"
       sqlite:
@@ -366,7 +366,7 @@ table:
     - form: "$t IN n.tags"
       parameters: {"t": "navy"}
       rows: [["p2"], ["p1", "p4"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["08a85603058dcd6c", "7769fe6a3b6c7040", "cd6132cca6070e40", "8522b0e5f204a53f"], "oracle": ["fe813d9d877c7b6e", "437df5b49548e4bc", "f5c6bdcf0cdeccdb", "7acf1a1be04c053f"], "sqlite": ["9083e8d6d0879af6", "62c37718e262bc1d", "3e5c540e223bd616", "33c01c833cc0f71a"]}
+      digests: {"postgres": ["8a1e98993c631c59", "bf190afc0e206dd7", "17db7891724c8a57", "eba6c92351b495a8"], "oracle": ["fe813d9d877c7b6e", "437df5b49548e4bc", "f5c6bdcf0cdeccdb", "7acf1a1be04c053f"], "sqlite": ["9083e8d6d0879af6", "62c37718e262bc1d", "3e5c540e223bd616", "33c01c833cc0f71a"]}
     - form: "n.age IS NULL"
       rows: [["p4", "p5"], ["p1", "p2", "p3"], ["p4", "p5"], []]
       digests: {"postgres": ["68bcb20536da24ec", "657c6626d9313057", "ac43a7d839756550", "cfb125e5c24db09e"], "oracle": ["aa00ff3aa40f901e", "69bcdcff866543e9", "b21d2f3209ccc740", "d850deda685b5e9e"], "sqlite": ["ceaaa2986ebaa2c6", "6dee3cc507ed9128", "d6c426e9965779df", "615bdb98bf32b13a"]}
@@ -415,11 +415,11 @@ table:
     - form: "all(x IN n.tags WHERE x <> $t)"
       parameters: {"t": "navy"}
       rows: [["p1", "p4"], ["p2"], ["p1", "p4", "p5"], ["p1"]]
-      digests: {"postgres": ["40664140ca103d9a", "3debe7ee8a52862c", "d7dc1758b502002d", "10a78b989e6d0fcf"], "oracle": ["3661e0583986b96c", "3a667165f85b242e", "f2d874907ff5e25d", "df71b6e17ef1e1fd"], "sqlite": ["a5499ff5e70cb3cf", "6b3a51e08946a65d", "c8ab2bcd8921469f", "3e830cd35ad1656c"]}
+      digests: {"postgres": ["f23c26d9b4875cc4", "1cad8406ac4364fc", "62350f4878782f67", "fc29f673949e9978"], "oracle": ["3661e0583986b96c", "3a667165f85b242e", "f2d874907ff5e25d", "df71b6e17ef1e1fd"], "sqlite": ["a5499ff5e70cb3cf", "6b3a51e08946a65d", "c8ab2bcd8921469f", "3e830cd35ad1656c"]}
     - form: "none(x IN n.tags WHERE x = $t)"
       parameters: {"t": "math"}
       rows: [["p2", "p4"], ["p1"], ["p2", "p4", "p5"], ["p2"]]
-      digests: {"postgres": ["40664140ca103d9a", "f087bfae25501b21", "d7dc1758b502002d", "10a78b989e6d0fcf"], "oracle": ["3661e0583986b96c", "5b2b5bc92e20e6e0", "f2d874907ff5e25d", "df71b6e17ef1e1fd"], "sqlite": ["a5499ff5e70cb3cf", "c832fa80150b15c0", "c8ab2bcd8921469f", "3e830cd35ad1656c"]}
+      digests: {"postgres": ["f23c26d9b4875cc4", "e2226beb5ae58b67", "62350f4878782f67", "fc29f673949e9978"], "oracle": ["3661e0583986b96c", "5b2b5bc92e20e6e0", "f2d874907ff5e25d", "df71b6e17ef1e1fd"], "sqlite": ["a5499ff5e70cb3cf", "c832fa80150b15c0", "c8ab2bcd8921469f", "3e830cd35ad1656c"]}
     - form: "coalesce(n.age, 0) * 2 > $a"
       parameters: {"a": 60}
       rows: [["p1", "p2", "p3"], ["p4", "p5"], ["p1", "p2", "p3", "p5"], ["p1", "p2", "p3"]]
