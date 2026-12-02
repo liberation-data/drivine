@@ -109,7 +109,9 @@ describeOnOracle('A node with a label set equal to a node found before it, as Or
      * Statistics feedback planned the statement again from its first run's counts: the index over labels is estimated at
      * one row, and the run found 3,000. The second and third runs of a new cursor read every node for `b` and the index
      * once for each, as before #606, and the fourth went back to reading b by its key (#614, liberation-data/drivine4j#585).
-     * So each run of one cursor, on one session, is checked by the plan of the child cursor that ran it.
+     * So each run of one cursor, on one session, is checked by the plan of the child cursor that ran it. Where that plan
+     * is lost under load (#911), `oracleLastPlan` runs the statement again and checks that run's, saying so in the plan it
+     * returns, and the runs counted here are then behind the cursor's.
      */
     it('reads a node by its key on every run of a new cursor, not planned again from what the first run found', async () => {
         const connection = await DatabaseRegistry.getInstance().connectionProvider(`${STORE.name}_${GRAPH}`)!.connect();
@@ -138,7 +140,9 @@ describeOnOracle('A node with a label set equal to a node found before it, as Or
                         await connection.query(new QuerySpecification({ text: statement, language: 'CYPHER' }))
                     ).map(Number);
                     const ms = Number(process.hrtime.bigint() - started) / 1e6;
-                    const plan = await oracleLastPlan(sid, 'BASIC +PREDICATE +NOTE');
+                    const plan = await oracleLastPlan(sid, 'BASIC +PREDICATE +NOTE', async () =>
+                        connection.query(new QuerySpecification({ text: statement, language: 'CYPHER' }))
+                    );
                     console.log(`${statement}, run ${run}: ${ms.toFixed(1)} ms\n${plan}\n`);
                     const where = `${statement}, run ${run} of one cursor:\n${plan}`;
                     expect([
