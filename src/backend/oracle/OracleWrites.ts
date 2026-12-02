@@ -100,8 +100,8 @@ export class OracleWrites {
                 "    SELECT JSON_SERIALIZE(JSON_OBJECT('id' VALUE JSON(v_ids(i) EXTENDED), 'found' VALUE v_root IS NOT NULL, " +
                     "'changed' VALUE v_changed)) INTO v_out(v_out.COUNT) FROM dual;",
                 'END LOOP;',
-                // Rows from a collection, as text: a returned result set with a JSON column gives only its prefetched rows
-                // (oracle/node-oracledb#1795).
+                // Rows from a collection, as text: a returned result set with a JSON column gave only its prefetched rows
+                // before node-oracledb 26.1.0 (oracle/node-oracledb#1795).
                 'OPEN c FOR SELECT column_value AS "result:json" FROM TABLE(v_out);'
             ]
         );

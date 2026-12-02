@@ -275,8 +275,8 @@ function withFloats(value: any): any {
 /**
  * The rows a PL/SQL block returned. A block returns JSON as text, in a column named `<name>:json`, which is parsed here,
  * where `exact` each whole number past 2^53 a `bigint` (see parseExactIntegers), and named `<name>`: in thin mode, a
- * returned result set with a JSON column gives only its prefetched rows (oracle/node-oracledb#1795, 7.0.1 and 26.0.0
- * on Oracle 23.26).
+ * returned result set with a JSON column gave only its prefetched rows before node-oracledb 26.1.0
+ * (oracle/node-oracledb#1795), and a JSON value's whole number past 2^53 loses its digits (liberation-data/drivine#908).
  */
 function implicitRows(rows: any[] | undefined, exact: boolean): any[] {
     const parse = exact ? (text: string): any => readLayoutAfter(text, withFloats) : JSON.parse;

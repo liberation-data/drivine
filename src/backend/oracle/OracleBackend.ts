@@ -264,7 +264,9 @@ END;`)
 
     /**
      * Re-encoded with JSON_TRANSFORM: a document updated in place, as every save updates one, comes back as OSON version
-     * 2, which the thin drivers can't read (oracle/node-oracledb#1796, oracle/python-oracledb#622).
+     * 2, which the thin drivers couldn't read (oracle/node-oracledb#1796, oracle/python-oracledb#622). node-oracledb
+     * reads it from 26.1.0; on Oracle 23.26.4 a document re-encoded here comes back as version 2 too, and 7.0.1 failed on
+     * it (liberation-data/drivine#908).
      */
     heldProperties(model: FragmentModel): GraphStatement {
         return IdKeyedStatement.of(

@@ -366,13 +366,16 @@ function graphJson(store: SharedStore, graph: SharedGraph): Record<string, any> 
     }
     return {
         name: graph.name,
-        // A write's rows in one row, as JSON text in the column `rows:json`, not a row each in a JSON column: in
-        // node-oracledb's thin mode, an implicit result's JSON column gives only the rows it prefetched, and some values
-        // fail with NJS-126 (oracle/node-oracledb#1795). Drop it once a release of node-oracledb reads them all.
+        // A write's rows in one row, as JSON text in the column `rows:json`, not a row each in a JSON column. Before
+        // 26.1.0, node-oracledb's thin mode gave only the rows an implicit result's JSON column prefetched
+        // (oracle/node-oracledb#1795). 26.1.0 reads them all, but reads their numbers through a JavaScript number, so a
+        // whole number past 2^53 would lose its digits, as a read's did (see oracleReadsAsText): the text keeps them
+        // (liberation-data/drivine#908).
         oracleRowsAsText: true,
         // Each value a statement returns encoded again, JSON_TRANSFORM(value, KEEP '$'): a document updated in place comes
-        // back as OSON version 2, which node-oracledb's thin mode can't read (NJS-126, oracle/node-oracledb#1796,
-        // liberation-data/drivine-cypher-spec#165). oracleRowsAsText covers a write's rows; this covers reads too.
+        // back as OSON version 2, which node-oracledb's thin mode couldn't read before 26.1.0 (NJS-126,
+        // oracle/node-oracledb#1796, liberation-data/drivine-cypher-spec#165). oracleRowsAsText covers a write's rows;
+        // this covers reads too. Kept on 26.1.0 for now (liberation-data/drivine#908).
         oracleReencodeJson: true,
         // A read's rows each as its extended JSON text, a CLOB, not JSON: node-oracledb's thin mode reads a JSON value's
         // numbers through a JavaScript number, so a whole number past 2^53 lost its digits (#737,
