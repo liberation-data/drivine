@@ -55,7 +55,7 @@ const SITE = 'https://drivine.org/';
 const VIDEO_SHARE = new URL('#watch', SITE).href;
 const SHARE_TEXT = 'Drivine: graph RAG on any database. Build AI apps on the database you already run.';
 
-import { CLI_REPO_URL, REPOS, STUDIO, STUDIO_GET, cliRelease, formatStars, releasedTrain, repoUrl, stars, starsOf, studioRelease, studioUrl, trainUrl } from '../lib/github';
+import { CLI_REPO_URL, REPOS, STUDIO, STUDIO_GET, cliRelease, formatStars, releasedTrain, repoUrl, stars, starsOf, studioRelease, studioUrl } from '../lib/github';
 const tsStars = await stars('ts');
 const pyStars = await stars('py');
 const jvmStars = await stars('jvm');
@@ -64,6 +64,10 @@ const starLabel = (count: number | undefined) => (count === undefined ? '' : for
 // The newest released train, named under the installs and versioning them: without one, neither, and the installs take
 // the latest of each.
 const train = await releasedTrain();
+// The Drivine major generation shown in the hero (e.g. "Drivine 9") — not the train's calendar name (drivine#906).
+// Lockstep keeps the libraries' majors equal; the max guards against a skipped library lagging a generation. The
+// exact per-library versions live in the Download section; the calendar train id stays internal to the manifest.
+const generation = train ? Math.max(...Object.values(train.libraries).map((v) => Number(v.split('.')[0]))) : undefined;
 // Drivine Studio's latest release and the installers it attached, and the drivine CLI's native binaries, for the
 // buttons in the Download section. None, and that section falls back to building from source.
 const studio = await studioRelease();
@@ -590,7 +594,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                     <span class="copied-status" role="status"></span>
                 </div>
                 <p class="train">
-                    {train && <Fragment><a href={trainUrl(train.train)}>Drivine {train.train}</a> · </Fragment>}
+                    {Number.isFinite(generation) && <Fragment>Drivine {generation} · </Fragment>}
                     <a href={downloadHref} class="get">Download Studio &amp; the CLI ↓</a>
                 </p>
             </div>
