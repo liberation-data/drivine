@@ -15,7 +15,7 @@
 #                        a mirror with the same layout, <releases>/latest/download/<file> and
 #                        <releases>/download/v<version>/<file>
 #
-# Native binaries are built for macOS on Apple silicon and Linux on x64. On any other machine, run the CLI's JVM build
+# Native binaries are built for macOS on Apple silicon and Linux on x64 and arm64. On any other machine, run the CLI's JVM build
 # with JBang instead, which needs nothing else installed: https://www.jbang.dev
 set -eu
 
@@ -28,7 +28,11 @@ say() { printf 'drivine: %s\n' "$*" >&2; }
 fail() { say "$*"; exit 1; }
 
 no_binary() {
-    say "there's no native drivine binary for $1 yet: they're built for macOS on Apple silicon and Linux on x64."
+    say "there's no native drivine binary for $1 yet: they're built for macOS on Apple silicon and Linux on x64 and arm64."
+    jbang_hint
+}
+
+jbang_hint() {
     say "Run the CLI with JBang instead, which needs nothing else installed (https://www.jbang.dev):"
     say "    jbang drivine@liberation-data/drivine4j --help"
     exit 1
@@ -50,6 +54,7 @@ case "$os" in
     Linux)
         case "$arch" in
             x86_64 | amd64) asset=drivine-linux-x64.tar.gz ;;
+            aarch64 | arm64) asset=drivine-linux-arm64.tar.gz ;;
             *) no_binary "Linux on $arch" ;;
         esac
         ;;
@@ -83,7 +88,12 @@ trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 
 say "downloading $url"
-fetch "$url" "$tmp/$asset" || fail "couldn't download $url${version:+: is $version a drivine4j release with the CLI attached?}"
+if ! fetch "$url" "$tmp/$asset"; then
+    say "couldn't download $url${version:+: is $version a drivine4j release with the CLI attached?}"
+    # drivine4j#941 added the linux arm64 binary: a release from before it has none.
+    [ "$asset" = drivine-linux-arm64.tar.gz ] && say "A release from before linux arm64 binaries were built has none for this machine." && jbang_hint
+    exit 1
+fi
 fetch "$url.sha256" "$tmp/$asset.sha256" || fail "couldn't download $url.sha256, the checksum to check the binary against."
 
 # The .sha256 is as sha256sum writes it: the digest, two spaces, the file's name.
