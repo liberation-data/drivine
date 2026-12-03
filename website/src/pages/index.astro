@@ -594,7 +594,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                     <span class="copied-status" role="status"></span>
                 </div>
                 <p class="train">
-                    {generation != null && <Fragment>Drivine {generation} · </Fragment>}
+                    {Number.isFinite(generation) && <Fragment>Drivine {generation} · </Fragment>}
                     <a href={downloadHref} class="get">Download Studio &amp; the CLI ↓</a>
                 </p>
             </div>
