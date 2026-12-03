@@ -15,8 +15,8 @@
 #                        a mirror with the same layout, <releases>/latest/download/<file> and
 #                        <releases>/download/v<version>/<file>
 #
-# Native binaries are built for macOS on Apple silicon and Linux on x64 and arm64. On any other machine, run the CLI's JVM build
-# with JBang instead, which needs nothing else installed: https://www.jbang.dev
+# Native binaries are built for macOS on Apple silicon and Linux on x64 and arm64. On any other machine, run the CLI's
+# JVM build with JBang instead, which needs nothing else installed: https://www.jbang.dev
 set -eu
 
 releases=${DRIVINE_RELEASES:-https://github.com/liberation-data/drivine4j/releases}
@@ -91,7 +91,7 @@ say "downloading $url"
 if ! fetch "$url" "$tmp/$asset"; then
     say "couldn't download $url${version:+: is $version a drivine4j release with the CLI attached?}"
     # drivine4j#941 added the linux arm64 binary: a release from before it has none.
-    [ "$asset" = drivine-linux-arm64.tar.gz ] && say "A release from before linux arm64 binaries were built has none for this machine." && jbang_hint
+    [ "$asset" = drivine-linux-arm64.tar.gz ] && say "If it's a release from before linux arm64 binaries were built, it has none for this machine." && jbang_hint
     exit 1
 fi
 fetch "$url.sha256" "$tmp/$asset.sha256" || fail "couldn't download $url.sha256, the checksum to check the binary against."

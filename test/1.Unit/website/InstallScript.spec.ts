@@ -122,6 +122,8 @@ describe('install.sh', () => {
         expect(run.status).toBe(1);
         expect(run.stderr).toContain("couldn't download");
         expect(run.stderr).toContain('download/v0.0.1/drivine-linux-x64.tar.gz');
+        // Only linux arm64 has releases from before its binary was built.
+        expect(run.stderr).not.toContain('jbang');
         expect(fs.existsSync(installed())).toBe(false);
     });
 
@@ -143,6 +145,28 @@ describe('install.sh', () => {
         expect(run.stderr).toContain("couldn't download");
         expect(run.stderr).toContain('has none for this machine');
         expect(run.stderr).toContain('jbang drivine@liberation-data/drivine4j');
+        expect(fs.existsSync(installed())).toBe(false);
+    });
+
+    it('points linux arm64 to JBang when the DRIVINE_VERSION it names has no arm64 binary', () => {
+        release('download/v0.1.0', 'drivine-linux-x64.tar.gz', '0.1.0');
+        const run = install('Linux', 'arm64', { DRIVINE_VERSION: '0.1.0' });
+        expect(run.status).toBe(1);
+        expect(run.stderr).toContain('download/v0.1.0/drivine-linux-arm64.tar.gz');
+        expect(run.stderr).toContain('is 0.1.0 a drivine4j release with the CLI attached?');
+        expect(run.stderr).toContain('has none for this machine');
+        expect(run.stderr).toContain('jbang drivine@liberation-data/drivine4j');
+        expect(fs.existsSync(installed())).toBe(false);
+    });
+
+    it('refuses a linux arm64 binary with no .sha256 beside it, and installs nothing', () => {
+        release('latest/download', 'drivine-linux-arm64.tar.gz', '9.9.9');
+        fs.rmSync(path.join(releases, 'latest/download/drivine-linux-arm64.tar.gz.sha256'));
+        const run = install('Linux', 'aarch64');
+        expect(run.status).toBe(1);
+        expect(run.stderr).toContain("couldn't download");
+        expect(run.stderr).toContain('drivine-linux-arm64.tar.gz.sha256');
+        expect(run.stderr).not.toContain('jbang');
         expect(fs.existsSync(installed())).toBe(false);
     });
 
