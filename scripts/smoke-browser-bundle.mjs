@@ -129,6 +129,7 @@ function uses(Database, path) {
     db.function('kinds', { varargs: true, useBigIntArguments: true }, (...a) => a.map(kindOf).join(', '));
     db.function('give', {}, (k) => ({ null: null, none: undefined, big: 5n, bytes: new Uint8Array([7]) })[k]);
     db.function('same', { deterministic: true }, (a) => a);
+    db.function('chars', {}, (a) => [...a].map((c) => c.codePointAt(0)).join(' '));
     const WHOLE = [0n, -1n, 2147483647n, 2147483648n, -2147483648n, -2147483649n, 9007199254740993n, -315575999999n,
         2n ** 63n - 1n, -(2n ** 63n), 2n ** 63n, -(2n ** 63n) - 1n, 2n ** 64n, 2n ** 64n + 5n, -(2n ** 70n)];
     db.function('wholeOf', {}, (i) => WHOLE[i]);
@@ -171,6 +172,12 @@ function uses(Database, path) {
         ],
         bigInts: big.get(),
         blobs: db.prepare("SELECT x'' AS e, x'0102' AS b").get(),
+        // A text is read whole: a byte-order mark it begins with, and a NUL inside it, are its characters, and bytes
+        // that aren't UTF-8 are read as node:sqlite reads them (#901).
+        texts: db.prepare("SELECT char(65279) || 'x' AS bom, 'a' || char(0) || 'b' AS nul, char(65279) AS alone, ? AS bound, CAST(x'ff41efbbbf' AS TEXT) AS bad").get('\uFEFFy'),
+        // A column's name too: a row is an object by its columns' names.
+        names: Object.keys(db.prepare('SELECT 1 AS "\uFEFFk", 2 AS "a\uFEFF"').get()).map((k) => [...k].map((c) => c.codePointAt(0))),
+        textArgs: db.prepare("SELECT chars(char(65279) || 'x') AS bom, chars('a' || char(0) || 'b') AS nul, chars(?) AS bound").get('\uFEFF\u0000z'),
         arity: tried(() => db.prepare('SELECT kind(1, 2)').get()),
         all: db.prepare('SELECT a FROM t ORDER BY a').all(),
         run: db.prepare('UPDATE t SET b = b + 1').run().changes,
