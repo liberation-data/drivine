@@ -48,7 +48,8 @@ case "$os" in
         fi
         case "$arch" in
             arm64 | aarch64) asset=drivine-macos-arm64.zip ;;
-            *) no_binary "macOS on $arch" ;;
+            # An Intel Mac: GraalVM Community, which builds the binary, has no Intel macOS build (drivine4j#706).
+            *) say "drivine's native binary for macOS is built for Apple silicon only, so there's none for $arch."; jbang_hint ;;
         esac
         ;;
     Linux)

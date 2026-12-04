@@ -263,7 +263,6 @@ describe('install.sh', () => {
 
     it.each([
         ['Linux', 'riscv64', 'Linux on riscv64'],
-        ['Darwin', 'x86_64', 'macOS on x86_64'],
         ['FreeBSD', 'amd64', 'FreeBSD on amd64']
     ])('points %s on %s, which has no native binary, to JBang', (os, arch, named) => {
         // Not under Rosetta, whatever the machine running the test is.
@@ -272,6 +271,18 @@ describe('install.sh', () => {
         expect(run.status).toBe(1);
         expect(run.stderr).toContain(`there's no native drivine binary for ${named} yet`);
         expect(run.stderr).toContain('jbang drivine@liberation-data/drivine4j');
+    });
+
+    it('points an Intel Mac to JBang, as the macOS binary is built for Apple silicon alone', () => {
+        // Not under Rosetta: a real Intel Mac.
+        fake('sysctl', 'echo 0');
+        const run = install('Darwin', 'x86_64');
+        expect(run.status).toBe(1);
+        expect(run.stderr).toContain(
+            "drivine's native binary for macOS is built for Apple silicon only, so there's none for x86_64."
+        );
+        expect(run.stderr).toContain('jbang drivine@liberation-data/drivine4j');
+        expect(fs.existsSync(installed())).toBe(false);
     });
 
     (hasTool('zip') && (hasTool('unzip') || hasTool('ditto')) ? it : it.skip)(
