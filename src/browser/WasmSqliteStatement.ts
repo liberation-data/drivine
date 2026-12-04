@@ -145,15 +145,16 @@ export class WasmSqliteStatement implements SqliteStatement {
 
     /** The current row: an array of its columns where setReturnArrays, else an object by the columns' names. */
     private row(): any {
-        const capi = this.sqlite3.capi;
+        const { capi, wasm }: { capi: any; wasm: any } = this.sqlite3;
         const p = this.stmt.pointer;
         const cells: SqliteValue[] = [];
         for (let i = 0; i < this.stmt.columnCount; i++) {
             const read = {
                 int64: () => BigInt(capi.sqlite3_column_int64(p, i)),
                 double: () => capi.sqlite3_column_double(p, i),
-                // Its bytes, then how many: SQLite's order, as asking the length first may convert the text.
-                text: () => wasmText(this.sqlite3.wasm, capi.sqlite3_column_blob(p, i), capi.sqlite3_column_bytes(p, i)),
+                // Its UTF-8, then its length in bytes, as SQLite asks, by the wasm build's raw exports, as its own reads.
+                text: () =>
+                    wasmText(wasm, wasm.exports.sqlite3_column_text(p, i), wasm.exports.sqlite3_column_bytes(p, i)),
                 blob: () => this.stmt.get(i, capi.SQLITE_BLOB)
             };
             cells.push(wasmSqliteValue(capi, capi.sqlite3_column_type(p, i), read, this.big));
@@ -161,7 +162,11 @@ export class WasmSqliteStatement implements SqliteStatement {
         if (this.arrays) {
             return cells;
         }
-        const names: string[] = this.stmt.getColumnNames();
+        // Read as its values are: the wasm build's own names drop a byte-order mark one begins with (#901).
+        const names = cells.map((_, i) => {
+            const at: number = wasm.exports.sqlite3_column_name(p, i);
+            return at === 0 ? '' : wasmText(wasm, at, wasm.cstrlen(at));
+        });
         return Object.fromEntries(names.map((name, i) => [name, cells[i]]));
     }
 }

@@ -40,10 +40,15 @@ const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true });
 
 /**
  * The text of `n` bytes at `at` in the wasm build's memory, `wasm`, as node:sqlite reads it: every character, a
- * byte-order mark it begins with too. Copied first, as a decoder takes no view of shared memory.
+ * byte-order mark it begins with too. Read in place, or copied where the memory is shared, as a decoder takes no view
+ * of shared memory.
  */
 export function wasmText(wasm: any, at: number, n: number): string {
-    return n === 0 ? '' : UTF8.decode(wasm.heap8u().slice(at, at + n));
+    if (n === 0) {
+        return '';
+    }
+    const heap: Uint8Array = wasm.heap8u();
+    return UTF8.decode(heap.buffer instanceof ArrayBuffer ? heap.subarray(at, at + n) : heap.slice(at, at + n));
 }
 
 /** A value as SQLite binds it: a boolean as 1 or 0, as node:sqlite binds one. */

@@ -172,8 +172,11 @@ function uses(Database, path) {
         ],
         bigInts: big.get(),
         blobs: db.prepare("SELECT x'' AS e, x'0102' AS b").get(),
-        // A text is read whole: a byte-order mark it begins with, and a NUL inside it, are its characters (#901).
-        texts: db.prepare("SELECT char(65279) || 'x' AS bom, 'a' || char(0) || 'b' AS nul, char(65279) AS alone, ? AS bound").get('\uFEFFy'),
+        // A text is read whole: a byte-order mark it begins with, and a NUL inside it, are its characters, and bytes
+        // that aren't UTF-8 are read as node:sqlite reads them (#901).
+        texts: db.prepare("SELECT char(65279) || 'x' AS bom, 'a' || char(0) || 'b' AS nul, char(65279) AS alone, ? AS bound, CAST(x'ff41efbbbf' AS TEXT) AS bad").get('\uFEFFy'),
+        // A column's name too: a row is an object by its columns' names.
+        names: Object.keys(db.prepare('SELECT 1 AS "\uFEFFk", 2 AS "a\uFEFF"').get()).map((k) => [...k].map((c) => c.codePointAt(0))),
         textArgs: db.prepare("SELECT chars(char(65279) || 'x') AS bom, chars('a' || char(0) || 'b') AS nul, chars(?) AS bound").get('\uFEFF\u0000z'),
         arity: tried(() => db.prepare('SELECT kind(1, 2)').get()),
         all: db.prepare('SELECT a FROM t ORDER BY a').all(),

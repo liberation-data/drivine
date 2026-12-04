@@ -113,7 +113,8 @@ export class WasmSqliteDatabase implements SqliteDatabase {
                     const read = {
                         int64: () => BigInt(capi.sqlite3_value_int64(pv)),
                         double: () => capi.sqlite3_value_double(pv),
-                        text: () => wasmText(wasm, capi.sqlite3_value_blob(pv), capi.sqlite3_value_bytes(pv)),
+                        text: () =>
+                            wasmText(wasm, wasm.exports.sqlite3_value_text(pv), wasm.exports.sqlite3_value_bytes(pv)),
                         // The wasm build gives an empty blob as null; node:sqlite gives it as no bytes.
                         blob: () => capi.sqlite3_value_to_js(pv) ?? new Uint8Array(0)
                     };
