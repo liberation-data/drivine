@@ -3,31 +3,10 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightSidebarTopics from 'starlight-sidebar-topics';
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Written by scripts/import-readmes.mjs, which `npm run dev` and `npm run build` run first.
 const sidebar = JSON.parse(readFileSync(new URL('./src/generated/sidebar.json', import.meta.url), 'utf8'));
-
-/**
- * On the dev server, the playground's bundle (public/playground) served as it is, as the built site serves it. The page
- * imports engine.mjs itself, and Vite's dev server refuses a module from public/ ("should not be imported from source
- * code"), with a 403 for `engine.mjs?import`. Its middleware is added before Vite's own, so the request never reaches it.
- */
-const playgroundOnDevServer = {
-    name: 'drivine-playground-on-dev-server',
-    configureServer(server) {
-        const dir = fileURLToPath(new URL('./public/playground/', import.meta.url));
-        const types = { '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
-        server.middlewares.use('/playground/', (req, res, next) => {
-            const file = join(dir, basename((req.url ?? '').split('?')[0]));
-            const type = types[file.slice(file.lastIndexOf('.'))];
-            if (!type || !existsSync(file)) return next();
-            res.setHeader('Content-Type', type);
-            createReadStream(file).pipe(res);
-        });
-    }
-};
 
 /** On the dev server, Drivine Studio in the browser (public/studio) at its folder's address, as Pages serves a folder's index.html. */
 const studioOnDevServer = {
@@ -53,9 +32,11 @@ export default defineConfig({
         '/ts/loading-and-speed/': '/ts/upgrading-to-4-0/#loading-and-speed',
         '/ts/nan-and-the-infinities/': '/ts/upgrading-to-4-0/#nan-and-the-infinities',
         '/ts/oracle/': '/ts/upgrading-to-4-0/#oracle',
-        '/ts/whole-numbers-past-2-53/': '/ts/upgrading-to-4-0/#whole-numbers-past-253'
+        '/ts/whole-numbers-past-2-53/': '/ts/upgrading-to-4-0/#whole-numbers-past-253',
+        // The Cypher playground, which Drivine Studio in the browser took the place of.
+        '/playground/': '/studio/'
     },
-    vite: { plugins: [playgroundOnDevServer, studioOnDevServer] },
+    vite: { plugins: [studioOnDevServer] },
     integrations: [
         starlight({
             title: 'Drivine',
@@ -93,11 +74,7 @@ export default defineConfig({
                     { label: 'TypeScript', link: '/ts/', items: sidebar.ts },
                     { label: 'Python', link: '/py/', items: sidebar.py },
                     { label: 'Kotlin & Java', link: '/jvm/', items: sidebar.jvm }
-                ], {
-                    // The playground is for every library's readers, so it sits in none of their sidebars, and shows none
-                    // (hasSidebar in src/pages/playground.astro).
-                    exclude: ['/playground']
-                })
+                ])
             ]
         })
     ]

@@ -39,24 +39,13 @@ The site at [drivine.org](https://drivine.org/), built with
   at the root runs it against a release laid out on disk.
 - `src/components/Share.astro`: the Share buttons under the video, on its end card, in the footer, and beside each docs
   page's title (`src/components/PageTitle.astro`).
-- `src/components/Playground.astro`: the Cypher playground, Drivine running in the page on SQLite's wasm build, with a
-  small movies graph and example queries (`src/playground/movies.ts`), at `/playground/` (`src/pages/playground.astro`).
-  The landing page's "Try it in your browser" opens it in a tab of its own (`TRY_IN_BROWSER` in `src/pages/index.astro`),
-  until a release of Drivine Studio has a build for the browser.
-  Under it, `src/components/StudioPanel.astro` says what Drivine Studio adds, each claim from Studio's README; it links
-  to the landing page's download buttons, which `studioRelease()` in `src/lib/github.ts` fills from the latest Studio
-  release each build (falling back, like Windows, to `STUDIO_GET`, the steps to build from source). Its engine,
-  `src/playground/engine.ts`, is bundled into `public/playground/` with Drivine from this repository's `src/`, and with
-  SQLite's and the shared Cypher compiler's .wasm files from the root's `node_modules`, by
-  `scripts/bundle-playground.mjs`, which `npm run dev` and `npm run build` run (so `npm ci` at the root first). The
-  result's column names are read from the query's RETURN (`src/playground/columns.ts`). The graph and the examples are
-  run on SQLite by `test/2.Integration/website/PlaygroundExamples.spec.ts` at the root. Vite's dev server refuses a
-  module from `public/`, so `astro.config.mjs` serves the bundle on it as it is; `npm run check:dev` (run by CI) checks
-  that it does.
-- `public/studio/`: Drivine Studio in the browser, at `/studio/`, which "Try it in your browser" then opens. It isn't
+- `public/studio/`: Drivine Studio in the browser, at `/studio/`, which "Try it in your browser" opens in a tab of its
+  own (`TRY_IN_BROWSER` in `src/pages/index.astro`); where no release has it, there is no button. The Cypher playground
+  it took the place of is gone, and its address, `/playground/`, goes to it (`astro.config.mjs`). It isn't
   built here: `scripts/fetch-studio.mjs`, which `npm run dev` and `npm run build` run, unpacks
   `drivine-studio-page.tgz` from Studio's latest release, or the newest that has one, and fails where GitHub can't be
-  reached or the archive isn't what it says. `npm run check:studio` (run by CI) tests it.
+  reached or the archive isn't what it says. `npm run check:studio` (run by CI) tests it, and `npm run check:dev` (run
+  by CI too) that the dev server serves it, and the old address, as the built site does.
 - The docs are generated, not written here: `scripts/import-readmes.mjs` turns this repository's `docs/` into the
   TypeScript docs (`/ts/`), drivine-python's into the Python docs (`/py/`) and drivine4j's into the Kotlin & Java docs
   (`/jvm/`). Each library's `docs/` holds its guide a file to each `##` section (or to a `#` title), after
@@ -68,7 +57,6 @@ The site at [drivine.org](https://drivine.org/), built with
   sitemap and linking each result to its page and heading.
 
 ```bash
-(cd .. && npm ci)  # the playground is bundled from Drivine's source and the root's packages
 npm install
 npm run dev        # imports the docs, then serves the site at localhost:4321
 npm run build      # the same, into dist/

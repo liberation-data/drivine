@@ -36,10 +36,9 @@ const photoVars = `--photo: ${photoLarge.css}; --photo-small: ${photoSmall.css};
 const ts = `${base}ts/`;
 const py = `${base}py/`;
 const jvm = `${base}jvm/`;
-const playground = `${base}playground/`;
 // What "Try it in your browser" opens, in a tab of its own: Drivine Studio, where a release of it has a build for the
-// browser (scripts/fetch-studio.mjs), and else the playground.
-const TRY_IN_BROWSER = studioPage.release ? `${base}studio/` : playground;
+// browser (scripts/fetch-studio.mjs). Where none has, there is nothing to try, and no button.
+const TRY_IN_BROWSER = studioPage.release ? `${base}studio/` : undefined;
 const image = (name: string) => `${base}images/${name}`;
 // The explainer. The section and the hero's tip show while VIDEO is set. It is on YouTube too (VIDEO_ID).
 const VIDEO = `${base}video/drivine-explainer.mp4`;
@@ -541,7 +540,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                     <a href={ts}>TypeScript docs</a>
                     <a href={py}>Python docs</a>
                     <a href={jvm}>Kotlin &amp; Java docs</a>
-                    <a href={playground}>Playground</a>
+                    {TRY_IN_BROWSER && <a href={TRY_IN_BROWSER}>Try Studio</a>}
                     <a href="#cli">CLI</a>
                     <details class="repo-menu">
                         <summary>GitHub</summary>
@@ -607,10 +606,12 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                         and the relationships between them, and Drivine writes the statement. When you would rather write the
                         Cypher yourself, the persistence manager is still there.
                     </p>
-                    <p class="try">
-                        <a href={TRY_IN_BROWSER} target="_blank" rel="noopener" aria-describedby="try-note">Try it in your browser ↗</a>
-                        <span id="try-note">Opens in a new tab, and takes a few seconds to load.</span>
-                    </p>
+                    {TRY_IN_BROWSER && (
+                        <p class="try">
+                            <a href={TRY_IN_BROWSER} target="_blank" rel="noopener" aria-describedby="try-note">Try it in your browser ↗</a>
+                            <span id="try-note">Opens in a new tab, and takes a few seconds to load.</span>
+                        </p>
+                    )}
                 </div>
             </section>
 
