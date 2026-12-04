@@ -40,9 +40,9 @@ The site at [drivine.org](https://drivine.org/), built with
 - `src/components/Share.astro`: the Share buttons under the video, on its end card, in the footer, and beside each docs
   page's title (`src/components/PageTitle.astro`).
 - `public/studio/`: Drivine Studio in the browser, at `/studio/`, which "Try it in your browser" opens in a tab of its
-  own (`TRY_IN_BROWSER` in `src/pages/index.astro`); where no release has it, there is no button. The Cypher playground
-  it took the place of is gone, and its address, `/playground/`, goes to it (`astro.config.mjs`). It isn't
-  built here: `scripts/fetch-studio.mjs`, which `npm run dev` and `npm run build` run, unpacks
+  own, and the footer's "Try Studio" links to (`TRY_IN_BROWSER` in `src/pages/index.astro`); where no release has it,
+  there is neither. The Cypher playground it took the place of is gone, and its address, `/playground/`, goes to it
+  (`astro.config.mjs`). It isn't built here: `scripts/fetch-studio.mjs`, which `npm run dev` and `npm run build` run, unpacks
   `drivine-studio-page.tgz` from Studio's latest release, or the newest that has one, and fails where GitHub can't be
   reached or the archive isn't what it says. `npm run check:studio` (run by CI) tests it, and `npm run check:dev` (run
   by CI too) that the dev server serves it, and the old address, as the built site does.
