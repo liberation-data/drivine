@@ -35,6 +35,17 @@ export function wasmSqliteValue(capi: any, type: number, read: WasmSqliteReaders
     }
 }
 
+// Keeps a byte-order mark a text begins with, as node:sqlite does: the wasm build's own reads drop one (#901).
+const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true });
+
+/**
+ * The text of `n` bytes at `at` in the wasm build's memory, `wasm`, as node:sqlite reads it: every character, a
+ * byte-order mark it begins with too. Copied first, as a decoder takes no view of shared memory.
+ */
+export function wasmText(wasm: any, at: number, n: number): string {
+    return n === 0 ? '' : UTF8.decode(wasm.heap8u().slice(at, at + n));
+}
+
 /** A value as SQLite binds it: a boolean as 1 or 0, as node:sqlite binds one. */
 export function bindable(v: unknown): unknown {
     return typeof v === 'boolean' ? (v ? 1 : 0) : v;

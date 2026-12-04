@@ -1,5 +1,5 @@
 import type { SqliteStatement, SqliteValue } from '@/connection/sqlite/SqliteDriver';
-import { bindable, nodeSqliteError, wasmSqliteValue } from '@/browser/WasmSqliteValues';
+import { bindable, nodeSqliteError, wasmSqliteValue, wasmText } from '@/browser/WasmSqliteValues';
 
 /**
  * Finalizes a wasm statement once its WasmSqliteStatement is collected, as node:sqlite's statements are: the wasm
@@ -152,7 +152,8 @@ export class WasmSqliteStatement implements SqliteStatement {
             const read = {
                 int64: () => BigInt(capi.sqlite3_column_int64(p, i)),
                 double: () => capi.sqlite3_column_double(p, i),
-                text: () => capi.sqlite3_column_text(p, i),
+                // Its bytes, then how many: SQLite's order, as asking the length first may convert the text.
+                text: () => wasmText(this.sqlite3.wasm, capi.sqlite3_column_blob(p, i), capi.sqlite3_column_bytes(p, i)),
                 blob: () => this.stmt.get(i, capi.SQLITE_BLOB)
             };
             cells.push(wasmSqliteValue(capi, capi.sqlite3_column_type(p, i), read, this.big));
