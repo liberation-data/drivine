@@ -17,6 +17,7 @@ import studioCypher from '../assets/studio-cypher.png';
 import videoPoster from '../assets/video-poster.jpg';
 import videoEnd from '../assets/video-end.jpg';
 import Share from '../components/Share.astro';
+import studioPage from '../generated/studio.json';
 import video from '../generated/video.json';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
@@ -36,9 +37,9 @@ const ts = `${base}ts/`;
 const py = `${base}py/`;
 const jvm = `${base}jvm/`;
 const playground = `${base}playground/`;
-// What "Try it in your browser" opens, in a tab of its own: the playground until Drivine Studio runs in the browser
-// (drivine-studio#78), when it opens Studio.
-const TRY_IN_BROWSER = playground;
+// What "Try it in your browser" opens, in a tab of its own: Drivine Studio, where a release of it has a build for the
+// browser (scripts/fetch-studio.mjs), and else the playground.
+const TRY_IN_BROWSER = studioPage.release ? `${base}studio/` : playground;
 const image = (name: string) => `${base}images/${name}`;
 // The explainer. The section and the hero's tip show while VIDEO is set. It is on YouTube too (VIDEO_ID).
 const VIDEO = `${base}video/drivine-explainer.mp4`;

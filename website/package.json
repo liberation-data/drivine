@@ -6,8 +6,10 @@
         "import-readmes": "node scripts/import-readmes.mjs",
         "segment-video": "node scripts/segment-video.mjs",
         "bundle-playground": "node scripts/bundle-playground.mjs",
-        "dev": "npm run import-readmes && npm run segment-video && npm run bundle-playground && astro dev",
-        "build": "npm run import-readmes && npm run segment-video && npm run bundle-playground && astro build",
+        "check:studio": "node scripts/check-fetch-studio.mjs",
+        "fetch-studio": "node scripts/fetch-studio.mjs",
+        "dev": "npm run import-readmes && npm run segment-video && npm run bundle-playground && npm run fetch-studio && astro dev",
+        "build": "npm run import-readmes && npm run segment-video && npm run bundle-playground && npm run fetch-studio && astro build",
         "preview": "astro preview",
         "check:dev": "node scripts/check-dev-playground.mjs"
     },
