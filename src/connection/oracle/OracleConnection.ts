@@ -233,10 +233,18 @@ function readRow(row: Record<string, unknown>): Record<string, unknown> {
 
 /**
  * A row of the object manager's own statement (#741): each column the driver read, a JSON column as the object it
- * holds, read in the store layout (see readLayoutOf), as Postgres and SQLite read it. A user's own SQL is not.
+ * holds, read in the store layout (see readLayoutOf), as Postgres and SQLite read it; a column `<name>:json`, JSON as its
+ * text in Oracle's extended JSON, read so too, its floats as a write's rows' are (see withFloats), and named `<name>`.
+ * A user's own SQL is not.
  */
 function ownRow(row: Record<string, unknown>): Record<string, unknown> {
-    return Object.fromEntries(Object.entries(row).map(([key, value]) => [key, readLayoutOf(value)]));
+    return Object.fromEntries(
+        Object.entries(row).map(([key, value]) =>
+            key.endsWith(':json')
+                ? [key.slice(0, -':json'.length), value == null ? value : readLayoutAfter(String(value), withFloats)]
+                : [key, readLayoutOf(value)]
+        )
+    );
 }
 
 /** Oracle's names in its extended JSON for NaN and the infinities, and the numbers they are. */

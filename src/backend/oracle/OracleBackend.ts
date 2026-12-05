@@ -263,16 +263,17 @@ END;`)
     }
 
     /**
-     * Re-encoded with JSON_TRANSFORM: a document updated in place, as every save updates one, comes back as OSON version
-     * 2, which the thin drivers couldn't read (oracle/node-oracledb#1796, oracle/python-oracledb#622). node-oracledb
-     * reads it from 26.1.0; on Oracle 23.26.4 a document re-encoded here comes back as version 2 too, and 7.0.1 failed on
-     * it (liberation-data/drivine#908).
+     * As its text in Oracle's extended JSON, read in the store layout (see OracleConnection's ownRow): a document updated
+     * in place, as every save updates one, is held as OSON version 2. node-oracledb reads it from 26.1.0, but
+     * python-oracledb's thin mode can't (oracle/python-oracledb#622), and encoded again with JSON_TRANSFORM it still came
+     * back so on Oracle 23.26.4 (#908, liberation-data/drivine-python#609). Text, no driver decodes it; the statement is
+     * the one drivine-python writes.
      */
     heldProperties(model: FragmentModel): GraphStatement {
         return IdKeyedStatement.of(
             new GraphStatement(
                 [
-                    `SELECT JSON_TRANSFORM(${NODE_ROW}.props, KEEP '$') AS "props"`,
+                    `SELECT JSON_SERIALIZE(${NODE_ROW}.props RETURNING CLOB EXTENDED) AS "props:json"`,
                     this.foundById(model, this.idPredicate(model, NODE_ROW), NODE_ROW)
                 ].join('\n')
             )
