@@ -679,6 +679,18 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
                     `${LowerCopies.PREFIX}$mail`
                 ]);
             }
+            // A node an earlier version saved, its copy under the held name, which no lookup reads: missed, until an
+            // ensure of the item already there fills its copy in again.
+            await bypassing(pm, engine, DOLLAR, {
+                id: 'd2',
+                $$mail: 'Cid@X.com',
+                [`${LowerCopies.PREFIX}$$mail`]: 'cid@x.com'
+            });
+            expect(await found('cid@x.COM')).toEqual([]);
+            expect((await gom.indexes.ensure(rangeIndex(DOLLAR, '$mail', { ignoreCase: true }))).status).toEqual(
+                'ALREADY_MATCHING'
+            );
+            expect(await found('CID@x.com')).toEqual(['d2']);
         }
     });
 });
