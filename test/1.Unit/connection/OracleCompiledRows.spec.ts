@@ -163,6 +163,15 @@ describe("The object manager's own rows on Oracle", () => {
         ).toEqual([{ props: { ...read, $k: { $j: ['2026-11-02T10:30:00.123Z', 0, 2.5] } } }]);
     });
 
+    it('should read a <name>:json column of a row from its extended JSON text, as the held properties are', async () => {
+        const text = `{"at":${JSON.stringify(
+            tag
+        )},"f":{"$numberDouble":2},"x":{"$numberDouble":"Nan"},"$$k":{"$$numberDouble":1},"n":2}`;
+        const [held] = (await connection(session({ rows: [{ 'props:json': text }] })).query(own('SELECT 1'))) as any[];
+        expect(held).toEqual({ at: '2026-11-02T10:30:00.123Z', f: 2, x: NaN, $k: { $numberDouble: 1 }, n: 2 });
+        expect(await connection(session({ rows: [{ 'props:json': null }] })).query(own('SELECT 1'))).toEqual([null]);
+    });
+
     it("should hand back a user's own SQL as the driver gives it", async () => {
         const rows = [{ result: { at: tag, $$k: 1 } }];
         expect(await connection(session({ rows })).query(new QuerySpecification('SELECT 1'))).toEqual([
