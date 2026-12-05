@@ -572,6 +572,20 @@ describe('@CaseInsensitive', () => {
             expect(
                 await fills(CYPHER_LOWER_COPIES, [{ e: '["CiDollar","$mail"]' }, { e: '["CiDollar","email"]' }])
             ).toEqual(0);
+            // The schema planner fills in only what the read leaves out: a $-named record is left out on a SQL store.
+            const read = async (statements: any, rows: any[]): Promise<[string, string][]> =>
+                new LowerCopyCatalog(
+                    async () => Promise.resolve(rows),
+                    statements,
+                    async () => Promise.resolve()
+                ).storedCopies();
+            expect(await read(postgres, recorded)).toEqual([['CiDollar', 'email']]);
+            expect(
+                await read(CYPHER_LOWER_COPIES, [{ e: '["CiDollar","$mail"]' }, { e: '["CiDollar","email"]' }])
+            ).toEqual([
+                ['CiDollar', '$mail'],
+                ['CiDollar', 'email']
+            ]);
         });
 
         it("should keep a SQL store's record in its catalog, as drivine4j does", () => {

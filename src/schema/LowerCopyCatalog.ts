@@ -204,11 +204,7 @@ export class LowerCopyCatalog implements LowerCopyFiller {
             return;
         }
         const stored = again ? new Set<string>() : await this.stored();
-        // On a SQL store a $-named property is filled in again though recorded: one saved before drivine-cypher-spec#355
-        // held its copy under the escaped name, which no lookup reads, or held none. The fill writes only the nodes whose
-        // copy is out of step. The graph engines always named it right.
-        const healed = (it: string): boolean => this.statements !== CYPHER_LOWER_COPIES && it.startsWith('$');
-        for (const property of properties.filter((it) => again || healed(it) || !stored.has(keyOf(label, it)))) {
+        for (const property of properties.filter((it) => again || this.healed(it) || !stored.has(keyOf(label, it)))) {
             let filled = 0;
             let written: number;
             do {
@@ -229,9 +225,24 @@ export class LowerCopyCatalog implements LowerCopyFiller {
     }
 
     /** What the store records, read now. */
-    /** Each label and property whose lowercased copy is recorded as filled in, as the store's record holds them. */
+    /**
+     * Each label and property whose lowercased copy is recorded as filled in, as the store's record holds them, but for
+     * those to fill in again though recorded (see healed): the schema planner's `readLowerCopies`.
+     */
     async storedCopies(): Promise<[string, string][]> {
-        return this.statements.entries(await this.run(this.statements.read));
+        // The schema planner fills in only what this leaves out, so a $-named property to heal is left out of it.
+        return this.statements
+            .entries(await this.run(this.statements.read))
+            .filter(([, property]) => !this.healed(property));
+    }
+
+    /**
+     * Whether `property` is filled in again though recorded: on a SQL store, one named with a `$`. One saved before
+     * drivine-cypher-spec#355 held its copy under the escaped name, which no lookup reads, or held none; the fill writes
+     * only the nodes whose copy is out of step. The graph engines always named it right.
+     */
+    private healed(property: string): boolean {
+        return this.statements !== CYPHER_LOWER_COPIES && property.startsWith('$');
     }
 
     private async stored(): Promise<Set<string>> {
