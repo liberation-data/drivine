@@ -47,6 +47,7 @@ const REDONE = `CiRedone${run}`;
 const LONG = `CiLong${run}`;
 const LONG_LATE = `CiLongLate${run}`;
 const DOLLAR = `CiDollar${run}`;
+const DOLLAR_UNIQUE = `CiDollarUnique${run}`;
 
 /** An account looked up by email whatever its case, its display name kept under another name, a flat bag beside them. */
 @NodeFragment({ labels: ['CiAccount'] })
@@ -62,6 +63,13 @@ class CiAccount {
 /** A property whose name begins with `$`, held as `$$mail` on a SQL store (drivine-cypher-spec#355). */
 @NodeFragment({ labels: [DOLLAR] })
 class CiDollar {
+    @NodeId() id: string;
+    @CaseInsensitive() @GraphProperty('$mail') mail?: string;
+}
+
+/** The same, under an ignore-case uniqueness constraint (drivine-cypher-spec#355). */
+@NodeFragment({ labels: [DOLLAR_UNIQUE] })
+class CiDollarUnique {
     @NodeId() id: string;
     @CaseInsensitive() @GraphProperty('$mail') mail?: string;
 }
@@ -265,6 +273,7 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
         await gom.indexes.drop(rangeIndex(LONG, 'email', { ignoreCase: true }));
         await gom.indexes.drop(rangeIndex(LONG_LATE, 'email', { ignoreCase: true }));
         await gom.indexes.drop(rangeIndex(DOLLAR, '$mail', { ignoreCase: true }));
+        await gom.constraints.drop(uniquenessConstraint(DOLLAR_UNIQUE, '$mail', { ignoreCase: true }));
         await clearLabels(
             pm,
             engine,
@@ -277,7 +286,8 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
             REDONE,
             LONG,
             LONG_LATE,
-            DOLLAR
+            DOLLAR,
+            DOLLAR_UNIQUE
         );
         // This run's marker, and no other suite's.
         await pm.execute(
@@ -634,6 +644,23 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
         await gom.delete(CiMember, 'm2');
         expect((await gom.constraints.ensure(constraint)).status).toEqual('CREATED');
         await expect(gom.save(member('m3', 'A@X.COM'))).rejects.toThrow();
+        expect((await gom.constraints.ensure(constraint)).status).toEqual('ALREADY_MATCHING');
+    });
+
+    it('should refuse two $-named values that differ only in case under a constraint that ignores case', async () => {
+        // FalkorDB takes no map key that begins with `$`, and no constraint that ignores case.
+        if (falkor) {
+            return;
+        }
+        const constraint = uniquenessConstraint(DOLLAR_UNIQUE, '$mail', { ignoreCase: true });
+        const member = (id: string, mail: string): CiDollarUnique => Object.assign(new CiDollarUnique(), { id, mail });
+        await gom.save(member('u1', 'a@x.com'));
+        await gom.save(member('u2', 'A@X.com'));
+        // Over the copy each node holds under the user's name: the two are one value ignoring case.
+        expect((await gom.constraints.ensure(constraint)).status).toEqual('VIOLATION');
+        await gom.delete(CiDollarUnique, 'u2');
+        expect((await gom.constraints.ensure(constraint)).status).toEqual('CREATED');
+        await expect(gom.save(member('u3', 'A@X.COM'))).rejects.toThrow();
         expect((await gom.constraints.ensure(constraint)).status).toEqual('ALREADY_MATCHING');
     });
 
