@@ -204,9 +204,11 @@ export class LowerCopyCatalog implements LowerCopyFiller {
             return;
         }
         const stored = again ? new Set<string>() : await this.stored();
-        // A $-named property is filled in again though recorded: a store saved before drivine-cypher-spec#355 held its copy
-        // under the escaped name, which no lookup reads, or held none.
-        for (const property of properties.filter((it) => again || it.startsWith('$') || !stored.has(keyOf(label, it)))) {
+        // On a SQL store a $-named property is filled in again though recorded: one saved before drivine-cypher-spec#355
+        // held its copy under the escaped name, which no lookup reads, or held none. The fill writes only the nodes whose
+        // copy is out of step. The graph engines always named it right.
+        const healed = (it: string): boolean => this.statements !== CYPHER_LOWER_COPIES && it.startsWith('$');
+        for (const property of properties.filter((it) => again || healed(it) || !stored.has(keyOf(label, it)))) {
             let filled = 0;
             let written: number;
             do {

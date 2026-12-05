@@ -58,6 +58,13 @@ class CiMember {
     @CaseInsensitive() @RangeIndex({ ignoreCase: true }) @GraphProperty('handle_name') handle?: string;
 }
 
+/** A property whose name begins with `$`, which a SQL store holds as `$$mail` (drivine-cypher-spec#355). */
+@NodeFragment({ labels: ['CiDollar'] })
+class CiDollar {
+    @NodeId() id: string;
+    @CaseInsensitive() @GraphProperty('$mail') mail?: string;
+}
+
 @GraphView()
 class CiAccountView {
     @Root() account: CiAccount;
@@ -216,6 +223,24 @@ describe('@CaseInsensitive', () => {
             expect(Object.values(save.bindings)).toContain('["display_name","email"]');
             const patch = oracle.patchOne(account.model as any);
             expect(patch.text).toMatch(/IF v_changed THEN lower_node\(v_root, \$x_lower\d+\); END IF;/);
+        });
+
+        it("should have Oracle's block name a $-named property as the node holds it, and its copy for the user's name", () => {
+            const oracle = new OracleBackend(new OracleGraph());
+            const dollar: TargetModel = { kind: 'NODE_FRAGMENT', model: registry.fragment(CiDollar) };
+            const save = oracle.save(
+                dollar,
+                Object.assign(new CiDollar(), { id: 'd1', mail: 'A@X' }),
+                {},
+                false,
+                registry
+            );
+            expect(Object.values(save.bindings)).toContain('["$$mail"]');
+            expect(save.text).toContain(
+                "c := '__drivine.lower.' || CASE WHEN SUBSTR(k, 1, 2) = '$$' THEN SUBSTR(k, 2) ELSE k END;"
+            );
+            const patch = oracle.patchOne(dollar.model as any).spec({ id: 'd1', set: { $mail: 'B@X' }, vectors: {} });
+            expect(Object.values(patch.parameters)).toContain('["$$mail"]');
         });
 
         it("should have Oracle's block read and write the copy as a CLOB, so a text past 32 KB has its copy too", () => {
@@ -500,6 +525,53 @@ describe('@CaseInsensitive', () => {
                 `AND DBMS_LOB.COMPARE(JSON_VALUE(n.props, '$."__drivine.lower.email"' RETURNING CLOB) || ' ', LOWER(JSON_VALUE(n.props, '$.email' RETURNING CLOB)) || ' ') <> 0`
             );
             expect(fill).toContain('AND ROWNUM <= 10000');
+        });
+
+        it("should have each SQL store's fill read a $-named property where the node holds it, and name its copy for the user's name", () => {
+            const fill = (type: DatabaseType, graph: any): string =>
+                schemaGrammarFor(type, graph).lowerCopies!.fill('CiDollar', '$mail', 100);
+            const oracle = fill(DatabaseType.ORACLE, new OracleGraph());
+            expect(oracle).toContain(
+                `SET '$."__drivine.lower.$mail"' = LOWER(JSON_VALUE(n.props, '$."$$mail"' RETURNING CLOB))`
+            );
+            const postgres = fill(DatabaseType.POSTGRES, new PostgresGraph());
+            expect(postgres).toContain(`jsonb_build_object('__drivine.lower.$mail', lower(n.props ->> '$$mail'))`);
+            expect(postgres).toContain(`IS DISTINCT FROM lower((m.props ->> '$$mail'))`);
+        });
+
+        it('should fill a $-named property in again on a SQL store though recorded, to heal its copy, and not on a graph engine', async () => {
+            const fills = async (statements: any, read: any[]): Promise<number> => {
+                let count = 0;
+                const run = async (statement: string): Promise<any[]> => {
+                    if (statement === statements.read) {
+                        return Promise.resolve(read);
+                    }
+                    if (
+                        statement === statements.fill('CiDollar', '$mail', 3) ||
+                        statement === statements.fill('CiDollar', 'email', 3)
+                    ) {
+                        count++;
+                        return Promise.resolve([{ written: 0 }]);
+                    }
+                    return Promise.resolve([]);
+                };
+                const none = async (): Promise<void> => Promise.resolve();
+                await new LowerCopyCatalog(run, statements, none, 60_000, Date.now, 3).fillIn(
+                    'CiDollar',
+                    ['$mail', 'email'],
+                    false
+                );
+                return count;
+            };
+            const postgres = schemaGrammarFor(DatabaseType.POSTGRES, new PostgresGraph()).lowerCopies!;
+            const recorded = [
+                { label: 'CiDollar', properties: '["$mail"]' },
+                { label: 'CiDollar', properties: '["email"]' }
+            ];
+            expect(await fills(postgres, recorded)).toEqual(1);
+            expect(
+                await fills(CYPHER_LOWER_COPIES, [{ e: '["CiDollar","$mail"]' }, { e: '["CiDollar","email"]' }])
+            ).toEqual(0);
         });
 
         it("should keep a SQL store's record in its catalog, as drivine4j does", () => {

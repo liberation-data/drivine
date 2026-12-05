@@ -562,7 +562,8 @@ await gom.loadAll(Account, (q) => ({ where: q.email.eqIgnoreCase('Ada@Example.co
 
 - **The copy.** Every save, create, update, `saveAll`, `patch` and `patchAll`, and the save of a view's related nodes,
   writes a lowercased copy of the property beside it, under `__drivine.lower.<property>` (the name it is stored under,
-  after `@GraphProperty`). The database lowercases it, as it lowercases the value a lookup compares with, so Drivine,
+  after `@GraphProperty`); on a SQL store, which holds a property named `$mail` as `$$mail`, the copy is still
+  `__drivine.lower.$mail`. The database lowercases it, as it lowercases the value a lookup compares with, so Drivine,
   drivine4j and drivine-python store and match the same thing. A property with no value has no copy. A load doesn't
   read it, and a flat `@PropertyBag` never holds it. The copy is no part of whether a save changed the node, so a save
   that only fills one in keeps the node's stamp. Cypher you send yourself writes no copy: see
