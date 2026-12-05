@@ -336,7 +336,8 @@ END;`;
             return [];
         }
         this.lowers = true;
-        return [`lower_node(${variable}, ${this.bind(JSON.stringify(write.lower))});`];
+        // The properties as the node holds them, `$$mail` for `$mail` (drivine-cypher-spec#355).
+        return [`lower_node(${variable}, ${this.bind(JSON.stringify(write.lower.map(heldKey)))});`];
     }
 
     private nodeParams(write: NodeWrite): Record<string, string> {
@@ -577,17 +578,20 @@ function lowerNode(nodes: string): string {
         o JSON_OBJECT_T;
         lowered JSON_ARRAY_T := JSON_ARRAY_T.parse(p_keys);
         k VARCHAR2(4000);
+        c VARCHAR2(4000);
         v CLOB;
     BEGIN
         SELECT props INTO held FROM ${nodes} WHERE nid = p;
         o := JSON_OBJECT_T(held);
         FOR i IN 0 .. lowered.get_size - 1 LOOP
             k := lowered.get_string(i);
+            -- k is the property as the node holds it; its copy is named for the user's name, $mail for $$mail.
+            c := '${LowerCopies.PREFIX}' || CASE WHEN SUBSTR(k, 1, 2) = '$$' THEN SUBSTR(k, 2) ELSE k END;
             v := NULL;
             IF o.has(k) AND NOT o.get(k).is_null THEN v := LOWER(o.get_clob(k)); END IF;
             -- Oracle keeps an empty text as null, so an empty property has no copy.
-            IF v IS NULL OR LENGTH(v) = 0 THEN o.remove('${LowerCopies.PREFIX}' || k);
-            ELSE o.put('${LowerCopies.PREFIX}' || k, v); END IF;
+            IF v IS NULL OR LENGTH(v) = 0 THEN o.remove(c);
+            ELSE o.put(c, v); END IF;
         END LOOP;
         -- An object type's methods are PL/SQL's: called in SQL, they are refused (ORA-40573).
         held := o.to_json;

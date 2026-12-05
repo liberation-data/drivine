@@ -1,3 +1,4 @@
+import { heldKey } from '@/cypher/ValueLayout';
 import { hasLabels, PostgresGraph, textOf } from '@/backend/postgres/PostgresGraph';
 import { embedding, holds, searchedText } from '@/backend/postgres/PostgresSearch';
 import { aliasesJson, CATALOG_KINDS, catalogProperties, catalogRecord, withAliases } from '@/backend/sql/SqlCatalog';
@@ -47,20 +48,23 @@ export class PostgresSchemaGrammar implements SchemaGrammar {
         const graph = this.graph;
         return {
             fill(label: string, property: string, batch: number): string {
+                // The copy is named for the user's name, and the value read where the node holds it, $$mail for $mail
+                // (drivine-cypher-spec#355).
                 const copyKey = sqlText(LowerCopies.of(property));
+                const held = heldKey(property);
                 return [
                     'WITH written AS (',
                     `    UPDATE ${graph.nodes} n`,
-                    `    SET props = CASE WHEN n.props ->> ${sqlText(property)} IS NULL THEN n.props - ${copyKey}`,
+                    `    SET props = CASE WHEN n.props ->> ${sqlText(held)} IS NULL THEN n.props - ${copyKey}`,
                     `                     ELSE n.props || jsonb_build_object(${copyKey}, lower(n.props ->> ${sqlText(
-                        property
+                        held
                     )})) END`,
                     '    WHERE n.nid IN (',
                     `        SELECT m.nid FROM ${graph.nodes} m`,
                     `        WHERE ${hasLabels('m', [label])} AND ${textOf(
                         'm',
                         LowerCopies.of(property)
-                    )} IS DISTINCT FROM lower(${textOf('m', property)})`,
+                    )} IS DISTINCT FROM lower(${textOf('m', held)})`,
                     `        LIMIT ${batch})`,
                     '    RETURNING 1)',
                     'SELECT count(*) AS "written" FROM written'

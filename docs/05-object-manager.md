@@ -562,7 +562,8 @@ await gom.loadAll(Account, (q) => ({ where: q.email.eqIgnoreCase('Ada@Example.co
 
 - **The copy.** Every save, create, update, `saveAll`, `patch` and `patchAll`, and the save of a view's related nodes,
   writes a lowercased copy of the property beside it, under `__drivine.lower.<property>` (the name it is stored under,
-  after `@GraphProperty`). The database lowercases it, as it lowercases the value a lookup compares with, so Drivine,
+  after `@GraphProperty`); on a SQL store, which holds a property named `$mail` as `$$mail`, the copy is still
+  `__drivine.lower.$mail`. The database lowercases it, as it lowercases the value a lookup compares with, so Drivine,
   drivine4j and drivine-python store and match the same thing. A property with no value has no copy. A load doesn't
   read it, and a flat `@PropertyBag` never holds it. The copy is no part of whether a save changed the node, so a save
   that only fills one in keeps the node's stamp. Cypher you send yourself writes no copy: see
@@ -576,6 +577,9 @@ await gom.loadAll(Account, (q) => ({ where: q.email.eqIgnoreCase('Ada@Example.co
 - **Filling it in.** Ensuring an item that ignores case first fills the copy in on every node of the label that lacks
   it, 10,000 nodes a statement, and records that every node has it: on the store's `DrivineStore` node on the graph
   engines, in the graph's catalog on Oracle and Postgres. An item made anew, or recreated, fills the copies in again.
+  On Oracle, Postgres and SQLite every ensure also fills in again the copy of a property named with a `$`, though
+  recorded: an earlier version wrote none, or wrote it under the held name, `__drivine.lower.$$mail`, which no lookup
+  reads, so a node it saved is missed by a lookup until an ensure has run.
 - **The lookup.** Once the copy is recorded, `eqIgnoreCase` and `containsIgnoreCase` on the field compare with the copy:
   in a load, a count, a `deleteAll`, a grouped read and a patch's condition, on the root's own fields. Until then, and
   for an empty value or a related node's field, they lowercase the property, as for any field: the same answer, without

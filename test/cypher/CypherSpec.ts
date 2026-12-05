@@ -162,6 +162,10 @@ export const HELD: Record<string, Record<string, Hold[]>> = {
         'A regular expression with a backreference': [
             { issue: 'drivine-cypher-spec#240', steps: [1, 3, 4], on: ['sqlite'] }
         ],
+        // The module's regexp on wasm refuses \R, a line break of any kind, where Neo4j answers it.
+        "A regular expression's escapes and classes": [
+            { issue: 'drivine-cypher-spec#352', steps: [6, 17], on: ['sqlite'] }
+        ],
         // The module's regexp on wasm overflows the stack on a group repeated 2,500 times.
         'A text past 4000 bytes': [
             {

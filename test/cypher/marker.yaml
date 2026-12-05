@@ -452,7 +452,7 @@ storeStamp:
         FROM dual
         WHERE NOT EXISTS (SELECT 1 FROM drivine_node n WHERE JSON_EXISTS(n.labels, '$[*]?(@ == "DrivineStore")') AND JSON_VALUE(n.props, '$.key') = $key)
       readStamps: |-
-        SELECT JSON_OBJECT('id' VALUE JSON_VALUE(n.props, '$.storeId'), 'assignedAt' VALUE JSON_VALUE(n.props, '$.assignedAt'), 'layout' VALUE JSON_VALUE(n.props, '$.layout' RETURNING NUMBER) RETURNING JSON)
+        SELECT JSON_OBJECT('id' VALUE JSON_VALUE(n.props, '$.storeId'), 'assignedAt' VALUE JSON_VALUE(n.props, '$.assignedAt'), 'layout' VALUE JSON_QUERY(n.props, '$.layout' RETURNING JSON) RETURNING JSON)
         FROM drivine_node n WHERE JSON_EXISTS(n.labels, '$[*]?(@ == "DrivineStore")')
         ORDER BY JSON_VALUE(n.props, '$.assignedAt'), JSON_VALUE(n.props, '$.storeId')
       foreignNodes: "SELECT 1 FROM drivine_node n WHERE NOT (INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(n.labels), ']'), '[') || ',\"', ',\"DrivineStore\",\"') > 0 OR INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(n.labels), ']'), '[') || ',\"', ',\"_DrivineSchema\",\"') > 0) FETCH FIRST 1 ROWS ONLY"
@@ -543,7 +543,7 @@ storeStamp:
         WHERE NOT EXISTS (SELECT 1 FROM drivine_node n WHERE instr(n.labels, '"DrivineStore"') > 0 AND (CASE json_type(n.props, '$."key"') WHEN 'text' THEN n.props ->> '$."key"' WHEN 'null' THEN NULL ELSE n.props -> '$."key"' END) = CAST($key AS TEXT))
       readStamps: |-
         /* drivine:json */
-        SELECT json_object('id', (CASE json_type(n.props, '$."storeId"') WHEN 'text' THEN n.props ->> '$."storeId"' WHEN 'null' THEN NULL ELSE n.props -> '$."storeId"' END), 'assignedAt', (CASE json_type(n.props, '$."assignedAt"') WHEN 'text' THEN n.props ->> '$."assignedAt"' WHEN 'null' THEN NULL ELSE n.props -> '$."assignedAt"' END), 'layout', (CASE WHEN json_type(n.props, '$."layout"') IN ('integer', 'real') THEN n.props ->> '$."layout"' END))
+        SELECT json_object('id', (CASE json_type(n.props, '$."storeId"') WHEN 'text' THEN n.props ->> '$."storeId"' WHEN 'null' THEN NULL ELSE n.props -> '$."storeId"' END), 'assignedAt', (CASE json_type(n.props, '$."assignedAt"') WHEN 'text' THEN n.props ->> '$."assignedAt"' WHEN 'null' THEN NULL ELSE n.props -> '$."assignedAt"' END), 'layout', (n.props -> '$."layout"'))
         FROM drivine_node n WHERE instr(n.labels, '"DrivineStore"') > 0
         ORDER BY (CASE json_type(n.props, '$."assignedAt"') WHEN 'text' THEN n.props ->> '$."assignedAt"' WHEN 'null' THEN NULL ELSE n.props -> '$."assignedAt"' END), (CASE json_type(n.props, '$."storeId"') WHEN 'text' THEN n.props ->> '$."storeId"' WHEN 'null' THEN NULL ELSE n.props -> '$."storeId"' END)
       foreignNodes: "SELECT 1 FROM drivine_node n WHERE NOT (instr(n.labels, '\"DrivineStore\"') > 0 OR instr(n.labels, '\"_DrivineSchema\"') > 0) LIMIT 1"
@@ -589,6 +589,41 @@ storeLayout:
       stamps: [{layout: 2}]
       foreignNodes: false
       verdict: {refuse: "The graph 'drivine' on Memgraph was written in store layout 2 by a later version of Drivine, and this version reads layout 1 only: upgrade Drivine to use it."}
+    - name: "A stamp whose layout is past an Int's range, not read as its low 32 bits (#479)"
+      store: "postgres"
+      stamps: [{layout: 4294967298}]
+      foreignNodes: false
+      verdict: {refuse: "The graph 'drivine' on Postgres has a store stamp whose layout is 4294967298, which is no layout Drivine writes: a layout is a whole number from 1, and something other than Drivine wrote this one. This version of Drivine reads layout 2. Correct the stamp's layout to the one the graph was written in, or reload the graph; see the upgrade notes."}
+    - name: "A stamp whose layout is a fraction, not cut to a layout (#479)"
+      store: "oracle"
+      stamps: [{layout: 2.5}]
+      foreignNodes: false
+      verdict: {refuse: "The graph 'drivine' on Oracle has a store stamp whose layout is 2.5, which is no layout Drivine writes: a layout is a whole number from 1, and something other than Drivine wrote this one. This version of Drivine reads layout 2. Correct the stamp's layout to the one the graph was written in, or reload the graph; see the upgrade notes."}
+    - name: "A stamp whose layout is 0, not read as an earlier layout (#479)"
+      store: "sqlite"
+      stamps: [{layout: 0}]
+      foreignNodes: false
+      verdict: {refuse: "The graph 'drivine' on SQLite has a store stamp whose layout is 0, which is no layout Drivine writes: a layout is a whole number from 1, and something other than Drivine wrote this one. This version of Drivine reads layout 2. Correct the stamp's layout to the one the graph was written in, or reload the graph; see the upgrade notes."}
+    - name: "A stamp whose layout is no number, not read as layout 1 (#479)"
+      store: "postgres"
+      stamps: [{layout: "two"}]
+      foreignNodes: false
+      verdict: {refuse: "The graph 'drivine' on Postgres has a store stamp whose layout is 'two', which is no layout Drivine writes: a layout is a whole number from 1, and something other than Drivine wrote this one. This version of Drivine reads layout 2. Correct the stamp's layout to the one the graph was written in, or reload the graph; see the upgrade notes."}
+    - name: "A stamp whose layout is a whole number's text past an Int's range (#479)"
+      store: "oracle"
+      stamps: [{layout: "4294967298"}]
+      foreignNodes: true
+      verdict: {refuse: "The graph 'drivine' on Oracle has a store stamp whose layout is '4294967298', which is no layout Drivine writes: a layout is a whole number from 1, and something other than Drivine wrote this one. This version of Drivine reads layout 2. Correct the stamp's layout to the one the graph was written in, or reload the graph; see the upgrade notes."}
+    - name: "A graph engine's stamp whose layout is no number, not read as its own (#479)"
+      store: "neo4j"
+      stamps: [{layout: "two"}]
+      foreignNodes: true
+      verdict: {refuse: "The graph 'drivine' on Neo4j has a store stamp whose layout is 'two', which is no layout Drivine writes: a layout is a whole number from 1, and something other than Drivine wrote this one. This version of Drivine reads layout 1. Correct the stamp's layout to the one the graph was written in, or reload the graph; see the upgrade notes."}
+    - name: "This layout as text"
+      store: "sqlite"
+      stamps: [{layout: "2"}]
+      foreignNodes: true
+      verdict: "current"
     - name: "No layout, empty, with an earlier layout's indexes"
       store: "postgres"
       stamps: [{layout: null}]

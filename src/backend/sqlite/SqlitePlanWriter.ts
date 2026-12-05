@@ -1,3 +1,4 @@
+import { userKey } from '@/cypher/ValueLayout';
 import { hasLabels, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { idSql } from '@/cypher/SharedCypherCompiler';
 import { byCodePoints, ExactJson } from '@/backend/sqlite/ExactJson';
@@ -700,11 +701,12 @@ function lowered(o: Record<string, any>, keys: unknown): Record<string, any> {
     }
     const copied = { ...o };
     for (const key of names) {
+        // Each key is the property as the node holds it; its copy is named for the user's name (drivine-cypher-spec#355).
         const value = copied[key];
         if (value == null) {
-            delete copied[LowerCopies.of(key)];
+            delete copied[LowerCopies.of(userKey(key))];
         } else {
-            copied[LowerCopies.of(key)] = asText(value).toLowerCase();
+            copied[LowerCopies.of(userKey(key))] = asText(value).toLowerCase();
         }
     }
     return copied;

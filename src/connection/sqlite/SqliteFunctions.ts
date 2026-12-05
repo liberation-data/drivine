@@ -1,3 +1,4 @@
+import { heldKey } from '@/cypher/ValueLayout';
 import { SqliteGraph, hasLabels, path, textOf } from '@/backend/sqlite/SqliteGraph';
 import { Stopped } from '@/backend/sqlite/PlanStopped';
 import { SqlitePlanWriter } from '@/backend/sqlite/SqlitePlanWriter';
@@ -143,12 +144,15 @@ function lowerCopies(
     batch: number
 ): number {
     const graph = new SqliteGraph(name);
+    // The copy is named for the user's name, and the value read where the node holds it, $$mail for $mail
+    // (drivine-cypher-spec#355).
+    const held = heldKey(property);
     const copy = path(LowerCopies.of(property));
-    const lowered = (alias: string): string => `${SqliteFunctions.LOWER}(${textOf(alias, property)})`;
+    const lowered = (alias: string): string => `${SqliteFunctions.LOWER}(${textOf(alias, held)})`;
     return statements.update(
         [
             `UPDATE ${graph.nodes} AS n`,
-            `SET props = CASE WHEN ${textOf('n', property)} IS NULL THEN json_remove(n.props, ${copy}) ` +
+            `SET props = CASE WHEN ${textOf('n', held)} IS NULL THEN json_remove(n.props, ${copy}) ` +
                 `ELSE json_set(n.props, ${copy}, ${lowered('n')}) END`,
             `WHERE n.nid IN (`,
             `    SELECT m.nid FROM ${graph.nodes} m`,

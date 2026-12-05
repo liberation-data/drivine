@@ -46,6 +46,8 @@ const RACE = `CiRace${run}`;
 const REDONE = `CiRedone${run}`;
 const LONG = `CiLong${run}`;
 const LONG_LATE = `CiLongLate${run}`;
+const DOLLAR = `CiDollar${run}`;
+const DOLLAR_UNIQUE = `CiDollarUnique${run}`;
 
 /** An account looked up by email whatever its case, its display name kept under another name, a flat bag beside them. */
 @NodeFragment({ labels: ['CiAccount'] })
@@ -56,6 +58,20 @@ class CiAccount {
     name?: string = undefined;
     @PropertyBag({ flat: true }) extra: Record<string, any> = {};
     @NodeStamp() stamp?: string;
+}
+
+/** A property whose name begins with `$`, held as `$$mail` on a SQL store (drivine-cypher-spec#355). */
+@NodeFragment({ labels: [DOLLAR] })
+class CiDollar {
+    @NodeId() id: string;
+    @CaseInsensitive() @GraphProperty('$mail') mail?: string;
+}
+
+/** The same, under an ignore-case uniqueness constraint (drivine-cypher-spec#355). */
+@NodeFragment({ labels: [DOLLAR_UNIQUE] })
+class CiDollarUnique {
+    @NodeId() id: string;
+    @CaseInsensitive() @GraphProperty('$mail') mail?: string;
 }
 
 /** One saveAll writes as a row of a batch: no bag. */
@@ -256,7 +272,23 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
         await gom.indexes.drop(rangeIndex(REDONE, 'email', { ignoreCase: true }));
         await gom.indexes.drop(rangeIndex(LONG, 'email', { ignoreCase: true }));
         await gom.indexes.drop(rangeIndex(LONG_LATE, 'email', { ignoreCase: true }));
-        await clearLabels(pm, engine, 'CiAccount', 'CiPlain', LATE, MEMBER, MARKED, ANEW, REDONE, LONG, LONG_LATE);
+        await gom.indexes.drop(rangeIndex(DOLLAR, '$mail', { ignoreCase: true }));
+        await gom.constraints.drop(uniquenessConstraint(DOLLAR_UNIQUE, '$mail', { ignoreCase: true }));
+        await clearLabels(
+            pm,
+            engine,
+            'CiAccount',
+            'CiPlain',
+            LATE,
+            MEMBER,
+            MARKED,
+            ANEW,
+            REDONE,
+            LONG,
+            LONG_LATE,
+            DOLLAR,
+            DOLLAR_UNIQUE
+        );
         // This run's marker, and no other suite's.
         await pm.execute(
             new QuerySpecification(
@@ -615,6 +647,23 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
         expect((await gom.constraints.ensure(constraint)).status).toEqual('ALREADY_MATCHING');
     });
 
+    it('should refuse two $-named values that differ only in case under a constraint that ignores case', async () => {
+        // FalkorDB takes no map key that begins with `$`, and no constraint that ignores case.
+        if (falkor) {
+            return;
+        }
+        const constraint = uniquenessConstraint(DOLLAR_UNIQUE, '$mail', { ignoreCase: true });
+        const member = (id: string, mail: string): CiDollarUnique => Object.assign(new CiDollarUnique(), { id, mail });
+        await gom.save(member('u1', 'a@x.com'));
+        await gom.save(member('u2', 'A@X.com'));
+        // Over the copy each node holds under the user's name: the two are one value ignoring case.
+        expect((await gom.constraints.ensure(constraint)).status).toEqual('VIOLATION');
+        await gom.delete(CiDollarUnique, 'u2');
+        expect((await gom.constraints.ensure(constraint)).status).toEqual('CREATED');
+        await expect(gom.save(member('u3', 'A@X.COM'))).rejects.toThrow();
+        expect((await gom.constraints.ensure(constraint)).status).toEqual('ALREADY_MATCHING');
+    });
+
     it("should record an item that ignores case in its owner's inventory as drivine4j does: over the copy, by its own name", async () => {
         persistenceManagerFor(engine);
         const factory = new GraphObjectManagerFactory(
@@ -631,5 +680,44 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
         );
         expect(items).toEqual([`RANGE_INDEX:${MARKED}:__drivine.lower.email:${MARKED}_email_ci_range`]);
         expect(await recordOf(pm, engine, MARKED)).toHaveLength(1);
+    });
+
+    it("should find a $-named property ignoring case through its copy, named for the user's name, saved before the index and after", async () => {
+        // FalkorDB takes no map key that begins with `$`.
+        if (falkor) {
+            return;
+        }
+        const dollar = (id: string, mail: string): CiDollar => Object.assign(new CiDollar(), { id, mail });
+        const found = async (mail: string): Promise<string[]> =>
+            (await gom.loadAll(CiDollar, (q) => ({ where: q.mail.eqIgnoreCase(mail), orderBy: q.id.asc() }))).map(
+                (it) => it.id
+            );
+        await gom.save(dollar('d0', 'Before@X.com'));
+        expect(await found('before@x.COM')).toEqual(['d0']);
+        expect((await gom.indexes.ensure(rangeIndex(DOLLAR, '$mail', { ignoreCase: true }))).status).toEqual('CREATED');
+        await gom.save(dollar('d1', 'Ann@X.com'));
+        // The node saved before the index has its copy filled in; the one saved after, written with it.
+        expect(await found('BEFORE@x.com')).toEqual(['d0']);
+        expect(await found('ann@x.COM')).toEqual(['d1']);
+        if (sql) {
+            for (const id of ['d0', 'd1']) {
+                const props = await stored(pm, engine, DOLLAR, id);
+                expect(Object.keys(props).filter((it) => it.startsWith(LowerCopies.PREFIX))).toEqual([
+                    `${LowerCopies.PREFIX}$mail`
+                ]);
+            }
+            // A node an earlier version saved, its copy under the held name, which no lookup reads: missed, until an
+            // ensure of the item already there fills its copy in again.
+            await bypassing(pm, engine, DOLLAR, {
+                id: 'd2',
+                $$mail: 'Cid@X.com',
+                [`${LowerCopies.PREFIX}$$mail`]: 'cid@x.com'
+            });
+            expect(await found('cid@x.COM')).toEqual([]);
+            expect((await gom.indexes.ensure(rangeIndex(DOLLAR, '$mail', { ignoreCase: true }))).status).toEqual(
+                'ALREADY_MATCHING'
+            );
+            expect(await found('CID@x.com')).toEqual(['d2']);
+        }
     });
 });

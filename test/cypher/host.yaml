@@ -894,9 +894,9 @@ cases:
         result: "10000019320221210245447000000092160"
 
   - name: "drivine_temporal"
-    description: "drivine_temporal(operation, …) works out what SQLite can't of a timestamp, the text of a wall clock to the microsecond (2024-03-15T10:30:00.000000), by its operation: add_time(timestamp, days, seconds, nanos) so many days, seconds and nanoseconds later, whole numbers each, the nanoseconds any number of them (a second or more is carried, as Java's plusNanos carries it); seconds_between(from, to) the whole seconds from one to the other, floored, as Cypher holds a duration's seconds, and nanos_between(from, to) the nanoseconds past them, from 0 to 999999999, so the seconds times a billion plus the nanoseconds is the exact difference over the whole range of years, which nanoseconds alone in a 64-bit integer cover for only 292 years either way; extract(timestamp, 'NANOSECOND_OF_MINUTE') its nanoseconds into the minute; local(text, kind) and utc(text, kind) the wall clock an ISO text of a temporal kind reads, its offset left out or moved to UTC. A timestamp keeps the microsecond: a finer part is cut, never rounded. Null where an argument is. The steps here pin what drivine4j#418, #421 and #424 fix; a step noted drivine4j#421 (layout 2) needs a timestamp of nine digits, and is held until it is the store's."
+    description: "drivine_temporal(operation, …) works out what SQLite can't of a timestamp, the text of a wall clock to the microsecond (2024-03-15T10:30:00.000000), by its operation: add_time(timestamp, days, seconds, nanos) so many days, seconds and nanoseconds later, whole numbers each, the nanoseconds any number of them (a second or more is carried, as Java's plusNanos carries it); seconds_between(from, to) the whole seconds from one to the other, floored, as Cypher holds a duration's seconds, and nanos_between(from, to) the nanoseconds past them, from 0 to 999999999, so the seconds times a billion plus the nanoseconds is the exact difference over the whole range of years, which nanoseconds alone in a 64-bit integer cover for only 292 years either way; extract(timestamp, 'NANOSECOND_OF_MINUTE') its nanoseconds into the minute; local(text, kind) and utc(text, kind) the wall clock an ISO text of a temporal kind reads, its offset left out or moved to UTC. duration(field, number, …), each field named as Cypher's map names it (years, quarters, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds), the canonical text of the duration a map of them makes, worked out exactly in decimals, failing by name where its length passes a 64-bit integer's seconds, a month as 2629746 of them and a day as 86400, as Neo4j fails it (#498): only the duration made is checked, never a sum of some of its fields on the way; a name of no field, one named twice and a number that is a text, NaN or an infinity fail. A timestamp keeps the microsecond: a finer part is cut, never rounded. Null where an argument is. The steps here pin what drivine4j#418, #421 and #424 fix; a step noted drivine4j#421 (layout 2) needs a timestamp of nine digits, and is held until it is the store's."
     pairs:
-      temporal.yaml: ["Adding durations", "duration.between", "Fields of a date, time and moment"]
+      temporal.yaml: ["Adding durations", "duration.between", "Fields of a date, time and moment", "A duration made, worked out or scaled past the ends of its range"]
     steps:
       - function: "drivine_temporal"
         args: ["add_time", "2024-03-15T10:30:00.000000", 1, 1, 500000000]
@@ -1021,6 +1021,34 @@ cases:
         function: "drivine_temporal"
         args: ["extract", "2024-03-15T10:30:22.142000", "SECOND"]
         error: "A timestamp has no field SECOND."
+      - note: "duration(field, number, …), each field named as Cypher's map names it, is the canonical text of the duration of the fields, worked out exactly, so seconds at either end of a 64-bit integer are taken, with a day the other way beside them (#498)."
+        function: "drivine_temporal"
+        args: ["duration", "days", -1, "seconds", 9223372036854775807]
+        result: "P-1DT2562047788015215H30M7S"
+      - function: "drivine_temporal"
+        args: ["duration", "months", 0.5, "days", 1, "milliseconds", 1500]
+        result: "P16DT5H14M34.5S"
+      - note: "Only the duration made is checked, never a sum of some of its fields on the way: an hour of hours past a 64-bit integer's seconds, taken back by the seconds, is taken (#498)."
+        function: "drivine_temporal"
+        args: ["duration", "hours", 2562047788015216, "seconds", -3600]
+        result: "PT2562047788015215H"
+      - note: "A duration whose length passes a 64-bit integer's seconds fails by name, as Neo4j fails it as it makes the duration (#498)."
+        function: "drivine_temporal"
+        args: ["duration", "seconds", 9223372036854775807, "nanoseconds", 1000000000]
+        error: "A duration whose length in seconds, a month as 2629746 of them and a day as 86400, passes a 64-bit integer is no duration"
+      - function: "drivine_temporal"
+        args: ["duration", "days", null]
+        result: null
+      - note: "A name of no field of a duration's map, a field named twice, and a number given as a text fail, naming it: no map the compiled SQL passes has them."
+        function: "drivine_temporal"
+        args: ["duration", "fortnights", 1]
+        error: "drivine_temporal('duration', …) has no field fortnights."
+      - function: "drivine_temporal"
+        args: ["duration", "days", 1, "days", 2]
+        error: "drivine_temporal('duration', …) names days twice."
+      - function: "drivine_temporal"
+        args: ["duration", "days", "5"]
+        error: "drivine_temporal('duration', …) takes a number of days."
 
   - name: "drivine_trunc"
     description: "drivine_trunc(number) cuts the number's fraction off, as Postgres's and Oracle's TRUNC do, and gives a whole number where one holds it, where SQLite's own trunc gives a float, which JSON writes 2.0. A float within two units of its last place of a whole number is that whole number: SQLite works out a fraction of a second in binary, which misses it by that much (33.001 seconds times a million is 33000999.999999996, and those microseconds are 33001000). A float past a whole number's range, an infinity among them, is the float. Null of null."
@@ -1210,4 +1238,4 @@ cases:
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 2
+        result: 3

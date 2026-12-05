@@ -9604,6 +9604,56 @@ cases:
                 - ["INFO", "SchemaManager", "Applying schema for owner 'schema' on 'default': 1 items (forceRecreate=false, versionChanged=false, version=null)"]
                 - ["INFO", "ConstraintManager", "Dropped {engine} index drivine_uq2_Personemail_5482a751_r beside drivine_uq2_Personemail_5482a751 for UNIQUENESS_CONSTRAINT on Person[email]: a recreate built it first and never swapped it in, and left standing it would go on refusing writes"]
                 - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 0 created, 1 already matching, 0 recreated, 0 needing attention"]
+  - case: "31z"
+    name: "A constraint left invalid, recorded over its properties in another order than declared"
+    description: "Made as Person[first, last], with an alias, its index then left invalid, and declared now as Person[last, first]: found by its record, as identity is a set. Its index is under its own order's name, so it is dropped by that, where it is still invalid; the constraint is made under the declared order's name, and the record, whose index is gone, is forgotten, its alias given to the one made (liberation-data/drivine-cypher-spec#394). An ensure dropped by the declared order's name, which stood for nothing, and, where the invalid record was listed first, read it in place of the one just made, and failed."
+    stores: ["postgres"]
+    catalogs:
+      - {owner: null, version: null, items: ["Uniqueness constraint over two properties, declared in the other order"]}
+    steps:
+      - operation: {enforce: "all"}
+        runs:
+          - stores: ["postgres"]
+            rounds:
+              - now: 1000000
+                actions:
+                  - {execute: {marker: "prepare"}}
+                  - {query: {marker: "read.items", scope: "schema"}, rows: []}
+                  - {query: {listing: "constraints"}, rows: [{"kind": "UNIQUENESS_CONSTRAINT", "name": "Person_first_last_unique", "label": "Person", "status": "INVALID", "details": {"form": 2, "aliases": ["person_full_name"]}, "properties": ["first", "last"]}, {"type": "i", "table": "drivine_node", "where": "labels @> '[\"Person\"]'::jsonb", "method": "btree", "object": "drivine_uq2_personfirstlast_58499b51", "unique": true, "status": "INVALID", "columns": ["(props -> 'first'::text)", "(props -> 'last'::text)"], "opclasses": ["jsonb_ops", "jsonb_ops"]}]}
+              - now: 1000000
+                actions:
+                  - {query: {claim: "Uniqueness constraint over two properties, declared in the other order"}, rows: ["t1"]}
+              - now: 1000000
+                actions:
+                  - {query: {listing: "constraints"}, rows: [{"kind": "UNIQUENESS_CONSTRAINT", "name": "Person_first_last_unique", "label": "Person", "status": "INVALID", "details": {"form": 2, "aliases": ["person_full_name"]}, "properties": ["first", "last"]}, {"type": "i", "table": "drivine_node", "where": "labels @> '[\"Person\"]'::jsonb", "method": "btree", "object": "drivine_uq2_personfirstlast_58499b51", "unique": true, "status": "INVALID", "columns": ["(props -> 'first'::text)", "(props -> 'last'::text)"], "opclasses": ["jsonb_ops", "jsonb_ops"]}]}
+              - now: 1000000
+                actions:
+                  - {query: {listing: "onlineBuilds"}, rows: []}
+              - now: 1000000
+                actions:
+                  - {execute: {statement: "DO $incomplete$\nDECLARE\n    v_table regclass;\nBEGIN\n    SELECT x.indrelid::regclass INTO v_table FROM pg_index x WHERE x.indexrelid = to_regclass('drivine_uq2_Personfirstlast_58499b51') AND CASE WHEN x.indisvalid THEN NULL WHEN EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = x.indexrelid OR (p.index_relid IS NULL AND p.datname = current_database())) THEN 'BUILDING' ELSE 'INVALID' END = 'INVALID';\n    IF v_table IS NOT NULL THEN\n        EXECUTE 'LOCK TABLE ' || v_table || ' IN ACCESS EXCLUSIVE MODE';\n        IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('drivine_uq2_Personfirstlast_58499b51') AND NOT indisvalid) THEN\n            DROP INDEX drivine_uq2_Personfirstlast_58499b51;\n        END IF;\n    END IF;\nEND\n$incomplete$"}}
+                  - {query: {listing: "constraints"}, rows: []}
+              - now: 1000000
+                actions:
+                  - {execute: {create: "Uniqueness constraint over two properties, declared in the other order"}}
+                  - {query: {listing: "constraints"}, rows: [{"kind": "UNIQUENESS_CONSTRAINT", "name": "Person_last_first_unique", "label": "Person", "details": {"form": 2}, "properties": ["last", "first"]}, {"type": "i", "table": "drivine_node", "where": "labels @> '[\"Person\"]'::jsonb", "method": "btree", "object": "drivine_uq2_personlastfirst_4c504a31", "unique": true, "columns": ["(props -> 'last'::text)", "(props -> 'first'::text)"], "opclasses": ["jsonb_ops", "jsonb_ops"]}]}
+              - now: 1000000
+                actions:
+                  - {execute: {statement: "DELETE FROM drivine_schema WHERE kind = 'UNIQUENESS_CONSTRAINT' AND label = 'Person' AND properties = '[\"first\",\"last\"]' AND to_regclass(object_name) IS NULL", purpose: "ALIASES"}}
+                  - {execute: {statement: "UPDATE drivine_schema SET details = jsonb_set(details, '{aliases}', '[\"person_full_name\"]'::jsonb) WHERE kind = 'UNIQUENESS_CONSTRAINT' AND label = 'Person' AND properties = '[\"last\",\"first\"]'", purpose: "ALIASES"}}
+                  - {query: {release: "Uniqueness constraint over two properties, declared in the other order", at: "t1"}, rows: []}
+              - now: 1000000
+                actions:
+                  - {writeMarker: {scope: "schema", version: null, items: "UNIQUENESS_CONSTRAINT:Person:last,first:Person_last_first_unique"}}
+            done: 1000000
+            report:
+              owners:
+                - {"owner": null, "results": [{"spec": "Uniqueness constraint over two properties, declared in the other order", "created": {"kind": "UNIQUENESS_CONSTRAINT", "label": "Person", "properties": ["last", "first"], "name": "Person_last_first_unique"}}], "marker": {"version": null, "items": "UNIQUENESS_CONSTRAINT:Person:last,first:Person_last_first_unique"}}
+              log:
+                - ["INFO", "SchemaManager", "Applying schema for owner 'schema' on 'default': 1 items (forceRecreate=false, versionChanged=false, version=null)"]
+                - ["INFO", "ConstraintManager", "Dropped {engine} UNIQUENESS_CONSTRAINT on Person[first, last], recorded over its properties in another order than declared: an online build of it had been cut short or had failed, which left it invalid. It is kept as Person[last, first]"]
+                - ["INFO", "ConstraintManager", "Created {engine} UNIQUENESS_CONSTRAINT on Person[last, first]"]
+                - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 1 created, 0 already matching, 0 recreated, 0 needing attention"]
   - case: "item"
     name: "The public IndexManager and ConstraintManager calls"
     description: "Each on one item, with no marker: a constraint ensured and recreated, an index recreated where there is none, and dropped, where it is there and where it is not."
