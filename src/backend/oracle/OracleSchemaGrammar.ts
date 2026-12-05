@@ -1,3 +1,4 @@
+import { heldKey } from '@/cypher/ValueLayout';
 import { drivine4jStep, hasLabels, jsonKey, labelledValue, OracleGraph, sqlText } from '@/backend/oracle/OracleGraph';
 import { OracleSideTable } from '@/backend/oracle/OracleSideTable';
 import { aliasesJson, CATALOG_KINDS, catalogProperties, catalogRecord, withAliases } from '@/backend/sql/SqlCatalog';
@@ -144,8 +145,10 @@ export class OracleSchemaGrammar implements SchemaGrammar {
         const graph = this.graph;
         return {
             fill(label: string, property: string, batch: number): string {
+                // The copy is named for the user's name, and the value read where the node holds it, $$mail for $mail
+                // (drivine-cypher-spec#355).
                 const path = `'$.${drivine4jStep(LowerCopies.of(property))}'`;
-                const value = `JSON_VALUE(n.props, '$.${drivine4jStep(property)}' RETURNING CLOB)`;
+                const value = `JSON_VALUE(n.props, '$.${drivine4jStep(heldKey(property))}' RETURNING CLOB)`;
                 const copy = `JSON_VALUE(n.props, ${path} RETURNING CLOB)`;
                 return `DECLARE
     v_written NUMBER;

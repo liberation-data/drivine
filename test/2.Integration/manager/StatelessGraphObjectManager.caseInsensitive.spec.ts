@@ -46,6 +46,7 @@ const RACE = `CiRace${run}`;
 const REDONE = `CiRedone${run}`;
 const LONG = `CiLong${run}`;
 const LONG_LATE = `CiLongLate${run}`;
+const DOLLAR = `CiDollar${run}`;
 
 /** An account looked up by email whatever its case, its display name kept under another name, a flat bag beside them. */
 @NodeFragment({ labels: ['CiAccount'] })
@@ -56,6 +57,13 @@ class CiAccount {
     name?: string = undefined;
     @PropertyBag({ flat: true }) extra: Record<string, any> = {};
     @NodeStamp() stamp?: string;
+}
+
+/** A property whose name begins with `$`, held as `$$mail` on a SQL store (drivine-cypher-spec#355). */
+@NodeFragment({ labels: [DOLLAR] })
+class CiDollar {
+    @NodeId() id: string;
+    @CaseInsensitive() @GraphProperty('$mail') mail?: string;
 }
 
 /** One saveAll writes as a row of a batch: no bag. */
@@ -256,6 +264,7 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
         await gom.indexes.drop(rangeIndex(REDONE, 'email', { ignoreCase: true }));
         await gom.indexes.drop(rangeIndex(LONG, 'email', { ignoreCase: true }));
         await gom.indexes.drop(rangeIndex(LONG_LATE, 'email', { ignoreCase: true }));
+        await gom.indexes.drop(rangeIndex(DOLLAR, '$mail', { ignoreCase: true }));
         await clearLabels(pm, engine, 'CiAccount', 'CiPlain', LATE, MEMBER, MARKED, ANEW, REDONE, LONG, LONG_LATE);
         // This run's marker, and no other suite's.
         await pm.execute(
@@ -631,5 +640,31 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
         );
         expect(items).toEqual([`RANGE_INDEX:${MARKED}:__drivine.lower.email:${MARKED}_email_ci_range`]);
         expect(await recordOf(pm, engine, MARKED)).toHaveLength(1);
+    });
+    it("should find a $-named property ignoring case through its copy, named for the user's name, saved before the index and after", async () => {
+        // FalkorDB takes no map key that begins with `$`.
+        if (falkor) {
+            return;
+        }
+        const dollar = (id: string, mail: string): CiDollar => Object.assign(new CiDollar(), { id, mail });
+        const found = async (mail: string): Promise<string[]> =>
+            (await gom.loadAll(CiDollar, (q) => ({ where: q.mail.eqIgnoreCase(mail), orderBy: q.id.asc() }))).map(
+                (it) => it.id
+            );
+        await gom.save(dollar('d0', 'Before@X.com'));
+        expect(await found('before@x.COM')).toEqual(['d0']);
+        expect((await gom.indexes.ensure(rangeIndex(DOLLAR, '$mail', { ignoreCase: true }))).status).toEqual('CREATED');
+        await gom.save(dollar('d1', 'Ann@X.com'));
+        // The node saved before the index has its copy filled in; the one saved after, written with it.
+        expect(await found('BEFORE@x.com')).toEqual(['d0']);
+        expect(await found('ann@x.COM')).toEqual(['d1']);
+        if (sql) {
+            for (const id of ['d0', 'd1']) {
+                const props = await stored(pm, engine, DOLLAR, id);
+                expect(Object.keys(props).filter((it) => it.startsWith(LowerCopies.PREFIX))).toEqual([
+                    `${LowerCopies.PREFIX}$mail`
+                ]);
+            }
+        }
     });
 });

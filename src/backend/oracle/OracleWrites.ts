@@ -328,7 +328,8 @@ export class OracleWrites {
             return [];
         }
         this.lowers = true;
-        return [`${before}lower_node(v_root, ${this.pend(JSON.stringify(model.lowerCopied))});${after}`];
+        // The properties as the node holds them, `$$mail` for `$mail` (drivine-cypher-spec#355).
+        return [`${before}lower_node(v_root, ${this.pend(JSON.stringify(model.lowerCopied.map(heldKey)))});${after}`];
     }
 
     /** Binds the value for the next block, under a name of its own. */

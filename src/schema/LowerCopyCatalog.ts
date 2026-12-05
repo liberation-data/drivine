@@ -204,7 +204,9 @@ export class LowerCopyCatalog implements LowerCopyFiller {
             return;
         }
         const stored = again ? new Set<string>() : await this.stored();
-        for (const property of properties.filter((it) => again || !stored.has(keyOf(label, it)))) {
+        // A $-named property is filled in again though recorded: a store saved before drivine-cypher-spec#355 held its copy
+        // under the escaped name, which no lookup reads, or held none.
+        for (const property of properties.filter((it) => again || it.startsWith('$') || !stored.has(keyOf(label, it)))) {
             let filled = 0;
             let written: number;
             do {

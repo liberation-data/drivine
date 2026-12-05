@@ -285,6 +285,16 @@ export function heldKey(name: string): string {
 }
 
 /**
+ * The user's name of a property the store holds as `held`, undoing {@link heldKey}: `$mail` for `$$mail`. A name held
+ * with a `$` begins with `$$`; one that begins with a single `$` is no held name, and is given back as it is. The
+ * lowercased copy of a property is named for the user's name (`LowerCopies.of`), as each lookup and the ignore-case index
+ * read it (liberation-data/drivine-cypher-spec#355).
+ */
+export function userKey(held: string): string {
+    return held.startsWith('$$') ? held.slice(1) : held;
+}
+
+/**
  * Whether `value`, settled, holds what the module writes otherwise than JSON text, at any depth: a `Date`, a map key that
  * begins with `$`, bytes, a {@link CypherFloat}, or a number that is not a safe integer (a float with a fraction, NaN, an
  * infinity, -0, a whole number past 2^53). Asked of each float on every store: JSON text writes `1e-7` where the module
