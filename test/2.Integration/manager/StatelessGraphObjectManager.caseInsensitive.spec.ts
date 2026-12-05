@@ -265,7 +265,20 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
         await gom.indexes.drop(rangeIndex(LONG, 'email', { ignoreCase: true }));
         await gom.indexes.drop(rangeIndex(LONG_LATE, 'email', { ignoreCase: true }));
         await gom.indexes.drop(rangeIndex(DOLLAR, '$mail', { ignoreCase: true }));
-        await clearLabels(pm, engine, 'CiAccount', 'CiPlain', LATE, MEMBER, MARKED, ANEW, REDONE, LONG, LONG_LATE);
+        await clearLabels(
+            pm,
+            engine,
+            'CiAccount',
+            'CiPlain',
+            LATE,
+            MEMBER,
+            MARKED,
+            ANEW,
+            REDONE,
+            LONG,
+            LONG_LATE,
+            DOLLAR
+        );
         // This run's marker, and no other suite's.
         await pm.execute(
             new QuerySpecification(
@@ -641,6 +654,7 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
         expect(items).toEqual([`RANGE_INDEX:${MARKED}:__drivine.lower.email:${MARKED}_email_ci_range`]);
         expect(await recordOf(pm, engine, MARKED)).toHaveLength(1);
     });
+
     it("should find a $-named property ignoring case through its copy, named for the user's name, saved before the index and after", async () => {
         // FalkorDB takes no map key that begins with `$`.
         if (falkor) {
