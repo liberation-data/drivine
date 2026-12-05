@@ -163,6 +163,32 @@ describe("The object manager's own rows on Oracle", () => {
         ).toEqual([{ props: { ...read, $k: { $j: ['2026-11-02T10:30:00.123Z', 0, 2.5] } } }]);
     });
 
+    it('should read a <name>:json column of a row from its extended JSON text, as the held properties are', async () => {
+        const text = `{"at":${JSON.stringify(
+            tag
+        )},"f":{"$numberDouble":2},"d":{"$numberDouble":2.5},"x":{"$numberDouble":"Nan"},"big":9007199254740993,"$$k":{"$$numberDouble":1},"n":2}`;
+        const [held] = (await connection(session({ rows: [{ 'props:json': text }] })).query(own('SELECT 1'))) as any[];
+        // A whole number past 2^53 keeps its digits as a bigint, the precision #908 lost when the driver decoded it.
+        expect(held).toEqual({
+            at: '2026-11-02T10:30:00.123Z',
+            f: 2,
+            d: 2.5,
+            x: NaN,
+            big: BigInt('9007199254740993'),
+            $k: { $numberDouble: 1 },
+            n: 2
+        });
+        expect(await connection(session({ rows: [{ 'props:json': null }] })).query(own('SELECT 1'))).toEqual([null]);
+    });
+
+    it('should name a <name>:json column <name>, beside a column read as the object the driver gives', async () => {
+        // Two columns, so the row is kept as a record: the :json one named without its suffix, the other read as it is.
+        const rows = [{ 'props:json': '{"big":9007199254740993}', labels: ['T'] }];
+        expect(await connection(session({ rows })).query(own('SELECT 1'))).toEqual([
+            { props: { big: BigInt('9007199254740993') }, labels: ['T'] }
+        ]);
+    });
+
     it("should hand back a user's own SQL as the driver gives it", async () => {
         const rows = [{ result: { at: tag, $$k: 1 } }];
         expect(await connection(session({ rows })).query(new QuerySpecification('SELECT 1'))).toEqual([
