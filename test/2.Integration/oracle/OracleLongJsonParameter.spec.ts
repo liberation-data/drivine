@@ -50,7 +50,8 @@ const SIZES = [4_000, 4_001, 32_767, 32_768, 100 * 1024, 1024 * 1024];
  * A statement that reads a long JSON text bound as a parameter, as the shared compiler will bind a large list or map
  * literal (`_cyl_<n>`, read as `JSON(:p)`, or `JSON(:p EXTENDED)` where it holds doubles): the text binds and is read
  * whole on a statement that only reads, at each size around a `VARCHAR2`'s limits, in SQL (4,000 bytes) and PL/SQL
- * (32,767), and well past them.
+ * (32,767), and well past them. The compiler is to bind such literals, not write them into the SQL, so that batches of
+ * one shape share one cursor (liberation-data/drivine4j#955); a text past 32,767 bytes binds only as a CLOB.
  */
 describeOnOracle('a JSON text parameter past 32 KB read on Oracle', () => {
     let connection: Connection;
