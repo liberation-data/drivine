@@ -37,6 +37,7 @@ import {
     Unique,
     uniquenessConstraint
 } from '@liberation-data/drivine';
+import { DrivineLogger } from '@/logger/DrivineLogger';
 import { loweredEntry } from '@/schema/LowerCopyCatalog';
 import { planningOn } from '../schema/Planning';
 import { loweredQuery, loweredWhere } from '@/dsl/LowerCopyLookups';
@@ -568,7 +569,17 @@ describe('@CaseInsensitive', () => {
                 { label: 'CiDollar', properties: '["$mail"]' },
                 { label: 'CiDollar', properties: '["email"]' }
             ];
-            expect(await fills(postgres, recorded)).toEqual(1);
+            // A heal that writes nothing, as on every ensure after the first, is logged at verbose, not INFO.
+            const info = jest.spyOn(DrivineLogger.prototype, 'log').mockImplementation(() => undefined);
+            const verbose = jest.spyOn(DrivineLogger.prototype, 'verbose').mockImplementation(() => undefined);
+            try {
+                expect(await fills(postgres, recorded)).toEqual(1);
+                expect(verbose).toHaveBeenCalledWith(expect.stringContaining('CiDollar.$mail on 0 node(s)'));
+                expect(info).not.toHaveBeenCalledWith(expect.stringContaining('$mail'));
+            } finally {
+                info.mockRestore();
+                verbose.mockRestore();
+            }
             expect(
                 await fills(CYPHER_LOWER_COPIES, [{ e: '["CiDollar","$mail"]' }, { e: '["CiDollar","email"]' }])
             ).toEqual(0);

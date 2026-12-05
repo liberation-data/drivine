@@ -218,9 +218,13 @@ export class LowerCopyCatalog implements LowerCopyFiller {
             const record = this.statements.record(label, property);
             await this.run(record.statement, record.bindings);
             this.recorded.add(keyOf(label, property));
-            this.logger.log(
-                `Filled in the lowercased copy of ${label}.${property} on ${filled} node(s), and recorded that every node has it`
-            );
+            const message = `Filled in the lowercased copy of ${label}.${property} on ${filled} node(s), and recorded that every node has it`;
+            // A $-named property is filled in again on every ensure (see healed): one that wrote nothing is no news.
+            if (filled === 0 && this.healed(property)) {
+                this.logger.verbose(message);
+            } else {
+                this.logger.log(message);
+            }
         }
     }
 
