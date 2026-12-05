@@ -37,6 +37,87 @@ cases:
       - cypher: "WITH duration({days: 1, hours: 12}) AS d RETURN {days: d.days, hours: d.hours}"
         rows: [{days: 1, hours: 12}]
 
+  - name: "A duration at the ends of its range, and to the nanosecond"
+    description: "A duration holds its seconds to the nanosecond, and a fraction of a larger unit is worked out to the seconds it is; its length in seconds, a month as 2629746 of them and a day as 86400, runs to a 64-bit integer's ends, as Neo4j holds one (#491). Past either, a duration text the statement writes is refused: see refusals.yaml."
+    steps:
+      - cypher: "RETURN [toString(duration('PT1.123456789S')), toString(duration('P0.0000000001D')), toString(duration('P106751991167300D')), toString(duration('PT9223372036854775807S')), toString(duration('PT-9223372036854775808S'))]"
+        rows: [["PT1.123456789S", "PT0.00000864S", "P106751991167300D", "PT2562047788015215H30M7S", "PT-2562047788015215H-30M-8S"]]
+      - note: "The seconds count toward its length too: a day short of the end, and the seconds that reach it exactly, either way."
+        cypher: "RETURN [toString(duration('P106751991167300DT55807S')), toString(duration('P-106751991167300DT-55808S'))]"
+        rows: [["P106751991167300DT15H30M7S", "P-106751991167300DT-15H-30M-8S"]]
+      - note: "The whole seconds count and the nanoseconds don't, and a month counts beside negative seconds, as Neo4j works the length out."
+        cypher: "RETURN [toString(duration('PT9223372036854775807.999999999S')), toString(duration('P1MT-2629746S'))]"
+        rows: [["PT2562047788015215H30M7.999999999S", "P1MT-730H-29M-6S"]]
+      - note: "The days are added to the months before the seconds, so days that pass the end with the months are brought back by negative months, not by seconds."
+        cypher: "RETURN toString(duration('P-1M106751991167300DT55808S'))"
+        rows: ["P-1M106751991167300DT15H30M8S"]
+      - note: "A text the statement works out, past the nanosecond, fails as it runs, as Neo4j fails to parse it (#491); a literal is refused, in refusals.yaml."
+        cypher: "WITH ['PT0.0000000001S'] AS l UNWIND l AS s RETURN duration(s)"
+        error: true
+
+  - name: "A duration made, worked out or scaled past the ends of its range"
+    description: "A duration made from a map, of a text the statement works out, or by arithmetic, whose length in seconds, a month as 2629746 of them and a day as 86400, passes a 64-bit integer either way, fails as the statement runs, as Neo4j fails it as it makes the duration (22N28, an overflow): each step of the length checked, as for a text the statement writes, and each part of a duration scaled on its own (#498). Neo4j 2026.10.1's answers, recorded with cypher-shell. A map of numbers the statement writes is refused as it compiles: see refusals.yaml."
+    steps:
+      - note: "Within the range, to either end: made from a map, of a text worked out, added and scaled."
+        cypher: "WITH 106751991167300 AS d, 'PT-9223372036854775808S' AS s RETURN [toString(duration({days: d})), toString(duration(s)), toString(duration('PT9223372036854775806S') + duration('PT1S')), toString(duration('P53375995583650D') * 2), toString(duration('PT1S') * 9223372036854775807), toString(duration('P106751991167300D') / 2)]"
+        rows: [["P106751991167300D", "PT-2562047788015215H-30M-8S", "PT2562047788015215H30M7S", "P106751991167300D", "PT2562047788015215H30M7S", "P53375995583650D"]]
+      - note: "A map of fields the statement works out."
+        cypher: "WITH 106751991167301 AS d RETURN duration({days: d})"
+        error: true
+      - cypher: "UNWIND [106751991167300, 106751991167301] AS d RETURN duration({days: d}).days"
+        error: true
+      - cypher: "WITH 106751991167300 AS d RETURN duration({days: d, seconds: 55808})"
+        error: true
+      - note: "Seconds the statement works out at either end of a 64-bit integer are taken exactly, with nanoseconds or a day the other way beside them; a nanosecond or a day further fails."
+        cypher: "WITH 9223372036854775807 AS a, -9223372036854775808 AS b RETURN [toString(duration({seconds: a})), toString(duration({seconds: b})), toString(duration({seconds: a, nanoseconds: 999999999})), toString(duration({seconds: a, milliseconds: -1})), toString(duration({days: -1, seconds: a}))]"
+        rows: [["PT2562047788015215H30M7S", "PT-2562047788015215H-30M-8S", "PT2562047788015215H30M7.999999999S", "PT2562047788015215H30M6.999S", "P-1DT2562047788015215H30M7S"]]
+      - cypher: "WITH 9223372036854775807 AS s RETURN duration({seconds: s, nanoseconds: 1000000000})"
+        error: true
+      - cypher: "WITH -9223372036854775808 AS s RETURN duration({days: -1, seconds: s})"
+        error: true
+      - note: "Only the duration made is checked, never a sum of some of its fields on the way: the seconds and an hour, or the hours alone, pass a 64-bit integer here, and each duration is taken, from a map the statement works out or writes."
+        cypher: "WITH 9223372036854775807 AS a, -9223372036854775808 AS b, 2562047788015216 AS h RETURN [toString(duration({seconds: a, hours: 1, minutes: -60})), toString(duration({seconds: b, hours: -1, minutes: 60})), toString(duration({seconds: a, days: 1, hours: -24})), toString(duration({hours: h, seconds: -3600}))]"
+        rows: [["PT2562047788015215H30M7S", "PT-2562047788015215H-30M-8S", "P1DT2562047788015191H30M7S", "PT2562047788015215H"]]
+      - cypher: "RETURN [toString(duration({seconds: 9223372036854775807, hours: 1, minutes: -60})), toString(duration({seconds: -9223372036854775808, hours: -1, minutes: 60})), toString(duration({hours: 2562047788015216, seconds: -3600}))]"
+        rows: [["PT2562047788015215H30M7S", "PT-2562047788015215H-30M-8S", "PT2562047788015215H"]]
+      - note: "Hours, minutes and seconds the statement works out whose sum passes a 64-bit integer: Neo4j 2026.10.1 wraps the seconds and takes these (PT-2562047788015215H-30M-8S and PT-2562047788015215H-29M-9S); a wrapped duration is no answer, so the SQL stores fail them, as a map the statement writes is refused (refusals.yaml)."
+        cypher: "WITH 2562047788015215 AS h RETURN duration({hours: h, seconds: 1808})"
+        only: [sql]
+        error: true
+      - cypher: "WITH 9223372036854775807 AS s RETURN duration({seconds: s, minutes: 1})"
+        only: [sql]
+        error: true
+      - note: "A text the statement works out: past either end, by its days and its seconds together, and past a 64-bit integer's digits."
+        cypher: "WITH 'P106751991167301D' AS s RETURN duration(s)"
+        error: true
+      - cypher: "WITH ['PT-9223372036854775809S'] AS l UNWIND l AS s RETURN duration(s)"
+        error: true
+      - cypher: "WITH ['P-106751991167300DT-55809S'] AS l UNWIND l AS s RETURN duration(s)"
+        error: true
+      - cypher: "WITH ['PT99999999999999999999S'] AS l UNWIND l AS s RETURN duration(s)"
+        error: true
+      - note: "Two durations added or taken one from the other, a step on the way past the end among them."
+        cypher: "RETURN duration('PT2562047788015215H') + duration('PT1H')"
+        error: true
+      - cypher: "RETURN duration('PT-9223372036854775808S') - duration('PT1S')"
+        error: true
+      - cypher: "RETURN duration('P106751991167300D') + duration('P1D') - duration('P1D')"
+        error: true
+      - cypher: "UNWIND [duration('P106751991167300D')] AS d RETURN d + duration('P1D')"
+        error: true
+      - note: "A duration times or divided by a number; and its nanoseconds of the second, which Neo4j scales on their own, past a 64-bit integer though the duration is within its range."
+        cypher: "RETURN duration('P53375995583651D') * 2"
+        error: true
+      - cypher: "RETURN duration('P106751991167300D') / 0.5"
+        error: true
+      - cypher: "RETURN duration('PT0.5S') * 20000000000"
+        error: true
+      - note: "And its whole seconds, floored, which Neo4j scales on their own too: -2 of them times this passes a 64-bit integer, though the duration times it, -1.999999999 seconds, doesn't; a factor one less is taken."
+        cypher: "RETURN duration('PT-1.999999999S') * 4611686018427387905"
+        error: true
+      - cypher: "RETURN toString(duration('PT-1.999999999S') * 4611686018427387904)"
+        rows: ["PT-2562047786734191H-36M-29.572612096S"]
+
   - name: "Adding durations"
     description: "A duration added to a moment lands on the month's last day if the day doesn't exist; durations add to each other."
     steps:
@@ -2113,3 +2194,27 @@ cases:
         only: [sql]
         cypher: "WITH CASE WHEN false THEN 1 END AS n RETURN date(n)"
         rows: [null]
+
+  - name: "Stored moments moved by a duration, taken least, greatest, in order and summed up"
+    description: "A stored moment moved by a duration, or a duration between it and another, given or bound, in min, max, ORDER BY, collect and a write. On Postgres each such value is a call of the store's function of temporal arithmetic, worked out once for each row: inline, its planner costed the SQL high enough to compile it with JIT, at a cost of minutes and gigabytes over a thousand nodes, and could end the backend (#448, #511). On Oracle such a value is kept apart where a min(), a max() or a sort reads it: merged into it, its SQL was written out at each read and Oracle took minutes to plan the copies over three nodes (#514). The answers are as they were."
+    steps:
+      - cypher: "CREATE (:CyTemporal {id: 'a', born: localdatetime('2024-03-05T10:11:12.123456')}), (:CyTemporal {id: 'b', born: localdatetime('2024-01-31T23:00:00')}), (:CyTemporal {id: 'c', born: localdatetime('2024-02-29T12:00:00')})"
+        only: [neo4j, sql]
+      - cypher: "MATCH (n:CyTemporal) WITH n.born + duration('P1DT2H') AS x RETURN [toString(min(x)), toString(max(x))]"
+        only: [neo4j, sql]
+        rows: [["2024-02-02T01:00:00", "2024-03-06T12:11:12.123456"]]
+      - cypher: "MATCH (n:CyTemporal) WITH n, n.born - duration('P1M') AS x RETURN n.id ORDER BY x DESC"
+        only: [neo4j, sql]
+        rows: ["a", "c", "b"]
+      - cypher: "MATCH (n:CyTemporal) WHERE n.id <> $skip WITH n.born + duration($d) AS x ORDER BY x RETURN collect(toString(x))"
+        parameters: {skip: "b", d: "PT30M"}
+        only: [neo4j, sql]
+        rows: [["2024-02-29T12:30:00", "2024-03-05T10:41:12.123456"]]
+      - cypher: "MATCH (n:CyTemporal) RETURN duration.inDays(localdatetime('2024-01-01T00:00'), n.born).days AS d ORDER BY d"
+        only: [neo4j, sql]
+        rows: [30, 59, 64]
+      - cypher: "MATCH (n:CyTemporal) SET n.later = n.born + duration('P1D')"
+        only: [neo4j, sql]
+      - cypher: "MATCH (n:CyTemporal) RETURN toString(n.later) ORDER BY n.later"
+        only: [neo4j, sql]
+        rows: ["2024-02-01T23:00:00", "2024-03-01T12:00:00", "2024-03-06T10:11:12.123456"]

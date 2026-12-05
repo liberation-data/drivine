@@ -155,6 +155,8 @@ describe('The Cypher compiler refuses', () => {
                     ['RETURN NOT $p', { p: 1 }, 'NOT takes a truth value, not an integer, as in Neo4j.'],
                     ['RETURN 1 IN $p', { p: 1 }, 'IN takes a list, not an integer, as in Neo4j.'],
                     ['RETURN $p.num', { p: 1 }, 'An integer has no properties, as in Neo4j.'],
+                    // A parameter given a map, read as a condition, through a WITH too (drivine-cypher-spec#532).
+                    ['WITH $p AS x RETURN x AND true', { p: { a: 1 } }, 'A map is not a condition, as in Neo4j.'],
                     // A value carried across a write is of the kind the statement made it.
                     ['WITH 1 AS x CREATE (n) RETURN x.num', {}, 'An integer has no properties.']
                 ] as const
@@ -188,7 +190,7 @@ describe('The Cypher compiler refuses', () => {
                         {}
                     ],
                     ["RETURN [{a: 1}][0].a, [true][0] AND true, {a: true}.a AND true, {a: [1]}['a'][0]", {}],
-                    ['WITH $p AS x RETURN x.a, x AND true, x[0], 1 IN x, properties(x)', { p: { a: 1 } }],
+                    ['WITH $p AS x RETURN x.a, x[0], 1 IN x, properties(x)', { p: { a: 1 } }],
                     ['WITH [1] AS l, {a: 1} AS m RETURN l[$i], m[$k]', { i: 0, k: 'a' }],
                     ['WITH {a: 1} AS m CREATE (n) RETURN m.a', {}],
                     // A name a WITH or an UNWIND binds again after a write is of the kind that one makes it.

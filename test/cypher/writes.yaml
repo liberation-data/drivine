@@ -3076,120 +3076,728 @@ cases:
         rows: [[1, null]]
 
   - name: "A node, its properties or a map read as a list deletes and overwrites nothing"
-    description: "Neo4j refuses a node, its properties() or a map given as the list of an IN, a quantifier or a comprehension, when it plans the statement. Postgres fails it as it runs; 0.54.3 answered there, and so deleted and overwrote by it (#487). Oracle and SQLite answer, as they did in 0.54.2, and are left out until that is fixed (#493)."
+    description: "Neo4j refuses a node, its properties() or a map given as the list of an IN, a quantifier or a comprehension, when it plans the statement. Postgres fails it as it runs; 0.54.3 answered there, and so deleted and overwrote by it (#487). Oracle and SQLite answered in 0.54.4 and before, and deleted and overwrote by it; a statement that writes fails it now, as it runs (#493)."
     steps:
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 0.5, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WHERE NOT ('x' IN n) DETACH DELETE n"
         error: true
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
         rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
         rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
         rows: [[1, null]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WHERE NOT ('x' IN properties(n)) DETACH DELETE n"
         error: true
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
         rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
         rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
         rows: [[1, null]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WHERE NOT any(x IN n WHERE x = 'q') DETACH DELETE n"
         error: true
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
         rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
         rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
         rows: [[1, null]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WHERE none(x IN properties(n) WHERE x = 'q') DETACH DELETE n"
         error: true
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
         rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
         rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
         rows: [[1, null]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WHERE size([x IN properties(n) WHERE x = 'q']) = 0 DETACH DELETE n"
         error: true
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
         rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
         rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
         rows: [[1, null]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = ('x' IN properties(n))"
         error: true
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
         rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
         rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
         rows: [[1, null]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = CASE WHEN 'x' IN properties(n) THEN 'yes' ELSE 'no' END"
         error: true
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
         rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
         rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
         rows: [[1, null]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WHERE none(x IN $m WHERE x = 'x') DETACH DELETE n"
         parameters: {m: {a: 1}}
         error: true
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
         rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
         rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
         rows: [[1, null]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = any(x IN $m WHERE x = 'x')"
         parameters: {m: {a: 1}}
         error: true
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
         rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
         rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
+      - only: [neo4j, sql]
         cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
         rows: [[1, null]]
+
+  - name: "A list of nodes or a map indexed by another kind deletes nothing"
+    description: "A statement that fails leaves the node, the relationship and the other node as they were, which each is read back for. Compiler 0.54.3 gave null for a list of nodes indexed by a text and for a map written in the statement indexed by an integer, and a WHERE that asked of it deleted (#487). Neo4j fails each. The case An index of another kind deletes nothing reaches neither: it indexes a node, a stored list and a list written in the statement."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 0.5, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - note: "A list of nodes indexed by a text."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH collect(n) AS ns MATCH (m:CyWrite) WHERE ns[m.s] IS NULL DETACH DELETE m"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - note: "A map written in the statement, indexed by an integer."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE {a: 1}[n.k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+
+  - name: "A float index or a relationship read as a list deletes and overwrites nothing"
+    description: "A statement that fails leaves the node, the relationship and the other node as they were, which each is read back for. Compiler 0.54.3 gave null for a list indexed by a float, stored, written in the statement or given, and read a relationship as a list of one on Postgres, and a WHERE that asked of it deleted or overwrote (#487). Oracle ran them, and SQLite ran the float indexes, in 0.54.4 and before; a statement that writes fails them now, as it runs (#493). Neo4j fails each. The case A number or a text read by an index, or a list by a fraction, writes nothing reaches a stored float index only under =, and a given one only as a key of a row."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 0.5, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - note: "A list indexed by a stored float."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.l[n.f] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - note: "A list indexed by a float written in the statement."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.l[1.5] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - note: "A list indexed by a stored float, by a SET."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.l[n.f] IS NULL SET n.z = 'changed'"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - note: "A list indexed by a float parameter, by a SET."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.l[$f] IS NULL SET n.z = 'changed'"
+        parameters: {f: 0.5}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - note: "A relationship read as a list, by IN."
+        only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) WHERE NOT ('x' IN r) DELETE r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+
+  - name: "A condition of another kind, which only the row tells, writes nothing"
+    description: "Neo4j fails a condition that turns out a number, a text or a temporal value as the statement runs, and a statement that fails leaves the node, the relationship and the other node as they were, which each is read back for. A read gives null for it, as a SQL engine orders conditions as it likes (#453); compiler 0.54.4 and before wrote by that null too, so a WHERE that asks whether it is null deleted the node, and a SET wrote null over the property (#493)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (NOT n.k) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = (NOT n.s)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = CASE WHEN n.k THEN 'y' ELSE 'n' END"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE coalesce(n.k XOR true, true) DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (NOT n.d) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (n.k AND n.b) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+
+  - name: "A condition joined by AND that is false keeps a row of another kind from failing a write"
+    description: "Each condition a WHERE joins by AND at its top keeps the row only where it holds: where one is false, Neo4j fails the statement for no other's kind, whichever is written first, as for a read (#458). The statement runs and leaves the node as it was (#493)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.s AND n.i = 2 DETACH DELETE n"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.i = 2 AND n.s DETACH DELETE n"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.k0 AND n.s DETACH DELETE n"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.s AND n.k0 DETACH DELETE n"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+
+  - name: "A number or a text read by an index, or a list by a fraction, writes nothing"
+    description: "Neo4j fails an index of a number or a text, and an index of a list that is no whole number, as the statement runs. A statement that fails leaves the node, the relationship and the other node as they were, which each is read back for; compiler 0.54.4 and before read null there in a statement that writes too, and deleted, overwrote or made by it, in a WHERE, a SET, a MERGE, an OPTIONAL MATCH, an EXISTS, a CALL, an ORDER BY and a FOREACH alike (#493)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.k[0]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT (n.k[0] = 9) DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = (n.l[n.f] = 'q')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (n.l[n.f] = 'q') IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND $rows AS row MATCH (n:CyWrite) SET n.z = n.l[row.key]"
+        parameters: {rows: [{key: 1.7}]}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) MERGE (m:CyWriteT {id: coalesce(n.k[0], 'x')})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r:CY_HAS]->(m) WHERE n.k[0] IS NULL DELETE r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE EXISTS { (n)-[:CY_HAS]->(m) WHERE n.k[0] IS NULL } DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) CALL { WITH n RETURN n.k[0] AS v } WITH n, v WHERE v IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k[0] LIMIT 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) FOREACH (i IN CASE WHEN n.k[0] IS NULL THEN [1] ELSE [] END | DETACH DELETE n)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+
+  - name: "A map given and read as a list writes nothing"
+    description: "Neo4j fails a map read as the list of a quantifier or a comprehension as the statement runs, and a statement that fails leaves the node, the relationship and the other node as they were, which each is read back for. Oracle and SQLite read its values as the list's items in 0.54.4 and before, and deleted and overwrote by them (#493)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT (any(x IN $m WHERE x = 'x')) DETACH DELETE n"
+        parameters: {m: {a: 1}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE none(x IN $m WHERE x = 'x') DETACH DELETE n"
+        parameters: {m: {a: 1}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = (size([x IN $m | x]) = 1)"
+        parameters: {m: {a: 1}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = [x IN $m | x]"
+        parameters: {m: {a: 1}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+
+  - name: "A row another condition leaves out fails no write, whichever is written first"
+    description: "A WHERE's condition of another kind than it takes is tested only for the rows its other conditions joined by AND keep, as Neo4j tests it, whichever is written first: the node of kind t has a text where the other has an index and a truth value, and is left out (#458, #493)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {kind: 'l', k: 0, s: true, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1}), (:CyWrite {kind: 't', k: 'z', s: 'a', z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.kind IN ['l'] AND [1, 2, 3][n.k] = 1 SET n.z = 'set'"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE [1, 2, 3][n.k] = 1 AND n.kind IN ['l'] SET n.z = 'again'"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.s AND n.kind = 'l' SET n.y = 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.kind, n.z, n.y] ORDER BY n.kind"
+        rows: [["l", "again", 1], ["t", "kept", null]]
+
+  - name: "A key the row reads of a temporal value writes only its fields"
+    description: "Where only the row tells that a value is temporal, Neo4j reads a field of it by a key written in the statement, as `d.days` reads it, and fails any other key, its stored layout's v and s among them, and any key the row gives, as the statement runs (#484), written `d['v']` or `d.v`; a key of a value the row tells is no map fails alike. A statement that fails leaves the node, the relationship and the other node as they were; compiler 0.54.4 and before wrote the layout's text, or null over the property (#493)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 MATCH (n:CyWrite) SET n.z = d['v']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 UNWIND ['days'] AS k MATCH (n:CyWrite) SET n.z = d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 MATCH (n:CyWrite) SET n.z = d.v"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1, {a: 1}] AS x WITH x LIMIT 1 MATCH (n:CyWrite) SET n.z = x.a"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+
+  - name: "A field of a temporal value the row tells, and an entry of a map, by a key written, are written"
+    description: "Neo4j reads a field of a value only the row tells is temporal by a key written in the statement, and an entry of a map by any key, its v among them (#484, #493)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 MATCH (n:CyWrite) SET n.z = d['days'] RETURN n.z"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "WITH coalesce(null, duration('P2DT3S')) AS d MATCH (n:CyWrite) SET n.z = d['days'] RETURN n.z"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [{v: 7}, 1] AS x WITH x LIMIT 1 MATCH (n:CyWrite) SET n.z = x['v'] RETURN n.z"
+        rows: [7]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 MATCH (n:CyWrite) SET n.z = d.days RETURN n.z"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [{v: 7}, 1] AS x WITH x LIMIT 1 MATCH (n:CyWrite) SET n.z = x.v RETURN n.z"
+        rows: [7]
+      - only: [neo4j, sql]
+        cypher: "UNWIND $rows AS r CREATE (m:CyWriteT {m: r.n, v: r.d.v}) RETURN [m.m, m.v] AS mv ORDER BY mv"
+        parameters: {rows: [{n: 1, d: {v: 'a'}}, {n: 2, d: {v: 'b'}}]}
+        rows: [[1, "a"], [2, "b"]]
+
+  - name: "A condition of another kind beside one that decides fails a write, whichever is written first"
+    description: "Within an expression, Neo4j reads AND, OR and XOR in the order its plan gives, so a condition of another kind beside one that would decide fails the statement or not by its plan: `n.s OR n.b` deleted the node on one Neo4j and failed on another. A statement that writes fails wherever such a condition is read, so it writes nothing Neo4j might fail; (#493). Neo4j is left out."
+    steps:
+      - only: [sql]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = (n.b OR n.s)"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = (n.s OR n.b)"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = (n.k0 AND n.s)"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.s OR n.b DETACH DELETE n"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT (n.k0 AND n.s) DETACH DELETE n"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+
+  - name: "A list read as a condition in a write is true where it holds an item"
+    description: "Neo4j reads a list as a condition as true where it holds an item, and false where it is empty; a statement that writes reads it so, where a read gives null (#445, #493)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = (NOT n.l) RETURN n.z"
+        rows: [false]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = CASE WHEN n.l THEN 'y' ELSE 'n' END RETURN n.z"
+        rows: ["y"]
 
   - name: "An index of its subject's kind writes and deletes"
     description: "The control of the cases before it."
@@ -3364,8 +3972,20 @@ cases:
         parameters: {g: 1}
         rows: [0]
 
+  - name: "toInteger() of a stored truth value"
+    description: "toInteger() of a property that is true is 1, of one that is false 0, and of one that isn't there null."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {t: true, f: false, s: 'true'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [toInteger(n.t), toInteger(n.f), toInteger(n.none), toInteger(n.s)]"
+        rows: [[1, 0, null, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toInteger(n.t) = 1 AND toInteger(n.f) = 0 RETURN sum(toInteger(n.t))"
+        rows: [1]
+
   - name: "A value read as the statement runs, of another kind than a predicate or a property takes"
-    description: "A value whose kind the statement leaves open, a stored property or an item, read as a predicate (NOT, XOR, a WHERE) is null on a SQL store where it turns out no truth value. Neo4j fails where it is a number, a text or a temporal value (Don't know how to treat that as a predicate), but only for a row its other conditions leave, so a SQL store, which orders conditions as it likes, doesn't (#453; the next case pins it). A parameter given a value of another kind than AND, OR, IN or a property takes is refused as the statement compiles, as Neo4j refuses it when it plans the statement (drivine4j#420). Null stays null, and a truth value is read as it is. Four of Neo4j's answers aren't pinned: a list or a map read as a predicate, which a SQL store reads as null, where Neo4j reads a list as true where it holds an item and false where it is empty, and a map as true (#445); a property of a value of open kind that turns out no map fails on Neo4j (Type mismatch: expected a map), where a SQL store gives null (#446); a side of AND or OR that turns out no truth value, null on a SQL store, which Neo4j reads as any other predicate unless the other side is a literal, or is false and joined by AND (an OR whose other side is true still fails) (#451); and its IN reads a list of open kind that is none as a list of it alone ('x' IN n.s of 'x' is true, where a SQL store gives false)."
+    description: "A value whose kind the statement leaves open, a stored property or an item, read as a predicate (NOT, XOR, a WHERE) is null on a SQL store where it turns out no truth value. Neo4j fails where it is a number, a text or a temporal value (Don't know how to treat that as a predicate), but only for a row its other conditions leave, so a SQL store, which orders conditions as it likes, doesn't (#453; the next case pins it). A parameter given a value of another kind than AND, OR, IN or a property takes is refused as the statement compiles, as Neo4j refuses it when it plans the statement (drivine4j#420). Null stays null, and a truth value is read as it is. Four of Neo4j's answers aren't pinned: a list or a map read as a predicate, which a SQL store reads as null in a statement that only reads, where Neo4j reads a list as true where it holds an item and false where it is empty, and a map as true (#445), as a statement that writes reads them (#493); a property of a value of open kind that turns out no map fails on Neo4j (Type mismatch: expected a map), where a SQL store gives null (#446); a side of AND or OR that turns out no truth value, null on a SQL store, which Neo4j reads as any other predicate unless the other side is a literal, or is false and joined by AND (an OR whose other side is true still fails) (#451); and its IN reads a value of open kind that is no list as a list of it alone, as each SQL store does ('x' IN n.s of 'x' is true; Postgres failed it before #457)."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {i: 1, v: 123, s: 'x', flag: true, tags: ['a', 'b']})"
@@ -3526,3 +4146,1658 @@ cases:
         error: true
       - cypher: "MATCH (n:CyWrite {i: 3}) MERGE (n)-[r:DB {w: n.flag + 1}]->(n) RETURN r.w"
         error: true
+
+  - name: "A text key of a stored duration writes and deletes nothing"
+    description: "A property of a node or a relationship is a list or a single value, never a map, and Neo4j refuses a text key of it when it plans the statement, whatever it holds, so a SET by it and a DETACH DELETE it filters write and delete nothing. The SQL stores read the duration's stored layout: a SET stored its text or removed the property, and a WHERE deleted the node (#484). Each statement is refused, and the node, its relationship and the other node are read back unchanged."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {d: duration('P2DT3S'), x: 1})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['days']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['days'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['days'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['days'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "days"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "days"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "days"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "days"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['days'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['days'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['days'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['days'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['v']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['v'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['v'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['v'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['s']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['s'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['s'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['s'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['nope']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['nope'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['nope'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['nope'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+
+  - name: "A text key of a stored date writes and deletes nothing"
+    description: "A property of a node or a relationship is a list or a single value, never a map, and Neo4j refuses a text key of it when it plans the statement, whatever it holds, so a SET by it and a DETACH DELETE it filters write and delete nothing. The SQL stores read the date's stored layout: a SET stored its text or removed the property, and a WHERE deleted the node (#484). Each statement is refused, and the node, its relationship and the other node are read back unchanged."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {d: date('2024-02-29'), x: 1})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['year']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['year'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['year'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['year'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "year"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "year"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "year"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "year"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['year'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['year'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['year'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['year'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['v']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['v'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['v'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['v'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['s']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['s'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['s'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['s'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['nope']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['nope'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['nope'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['nope'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+
+  - name: "A text key of a stored datetime writes and deletes nothing"
+    description: "A property of a node or a relationship is a list or a single value, never a map, and Neo4j refuses a text key of it when it plans the statement, whatever it holds, so a SET by it and a DETACH DELETE it filters write and delete nothing. The SQL stores read the datetime's stored layout: a SET stored its text or removed the property, and a WHERE deleted the node (#484). Each statement is refused, and the node, its relationship and the other node are read back unchanged."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {d: datetime('2024-02-29T10:11:12Z'), x: 1})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['year']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['year'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['year'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['year'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "year"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "year"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "year"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "year"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['year'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['year'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['year'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['year'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['v']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['v'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['v'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['v'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['s']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['s'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['s'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['s'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['nope']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['nope'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['nope'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['nope'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+
+  - name: "A text key of a stored time writes and deletes nothing"
+    description: "A property of a node or a relationship is a list or a single value, never a map, and Neo4j refuses a text key of it when it plans the statement, whatever it holds, so a SET by it and a DETACH DELETE it filters write and delete nothing. The SQL stores read the time's stored layout: a SET stored its text or removed the property, and a WHERE deleted the node (#484). Each statement is refused, and the node, its relationship and the other node are read back unchanged."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {d: time('10:11:12Z'), x: 1})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['hour']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['hour'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['hour'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['hour'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "hour"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "hour"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "hour"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "hour"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['hour'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['hour'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['hour'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['hour'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['v']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['v'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['v'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['v'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "v"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['s']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['s'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['s'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['s'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "s"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['s'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d['nope']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d['nope'], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d['nope'] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d['nope'] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = n.d[$k]"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.d[$k] IS NULL DETACH DELETE n"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.d[$k] = 1 DETACH DELETE n"
+        parameters: {k: "nope"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k SET n.x = n.d[k]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k SET n.x = coalesce(n.d[k], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k WHERE n.d[k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['nope'] AS k WITH n, k WHERE NOT n.d[k] = 1 DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.x, n.d IS NULL, r.w, m.v]"
+        rows: [[1, false, 1, 1]]
+
+  - name: "A key of a node, a relationship or a map is read, beside a property's text key refused"
+    description: "What #484's refusal leaves as it was: a node's or a relationship's property read by name with a key, its properties() and a map read by a text, a map's entry read by a text, a property read by an integer, a temporal value's part read by name, and a key of a value only the row tells is temporal (#484)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {days: 9, v: 7, l: [1, 2], d: duration('P2DT3S')})-[:CY_HAS {v: 7}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n['days'], n['v']]"
+        rows: [[9, 7]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k RETURN [n[k]]"
+        rows: [[7]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->() RETURN [r['v']]"
+        rows: [[7]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [properties(n)['days']]"
+        rows: [[9]]
+      - only: [neo4j, sql]
+        cypher: "WITH {v: 7, days: 9} AS m UNWIND ['v'] AS k RETURN [m['days'], m[k]]"
+        rows: [[9, 7]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [$m[$k]]"
+        parameters: {m: {v: 7}, k: "v"}
+        rows: [[7]]
+      - only: [neo4j, sql]
+        cypher: "WITH {a: {b: 1}} AS n RETURN [n.a['b']]"
+        rows: [[1]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [{a: {b: 1}}] AS n RETURN [n.a['b']]"
+        rows: [[1]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND $rows AS r RETURN [r.a['b']]"
+        parameters: {rows: [{a: {b: 1}}]}
+        rows: [[1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.l[0], n.l[$i]]"
+        parameters: {i: 1}
+        rows: [[1, 2]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.d.days]"
+        rows: [[2]]
+      - only: [neo4j, sql]
+        cypher: "WITH coalesce(null, duration('P2DT3S')) AS d RETURN [d['days']]"
+        rows: [[2]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 RETURN [d['days']]"
+        rows: [[2]]
+      - note: "A text unwound is a key of a map, a node and properties(), and a text as any other."
+        only: [neo4j, sql]
+        cypher: "UNWIND ['a'] AS k WITH {a: 1} AS m, k RETURN [m[k]]"
+        rows: [[1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND ['v'] AS k RETURN [n[k], properties(n)[k]]"
+        rows: [[7, 7]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['a'] AS k RETURN [k + 'b', size(k)]"
+        rows: [["ab", 1]]
+      - note: "A temporal value unwound, in a CASE or of a coalesce() keeps its parts and its order."
+        only: [neo4j, sql]
+        cypher: "UNWIND [date('2024-01-01')] AS d RETURN [d.year, d < date('2025-01-01')]"
+        rows: [[2024, true]]
+      - only: [neo4j, sql]
+        cypher: "WITH CASE WHEN true THEN date('2024-01-01') END AS c, coalesce(null, date('2024-01-01')) AS k RETURN [c.year, k.year]"
+        rows: [[2024, 2024]]
+      - note: "A temporal value a CALL returns, or a WITH names again, is refused a text key, as Neo4j refuses it."
+        only: [neo4j, sql]
+        cypher: "CALL () { RETURN date('2024-02-29') AS d } RETURN d['year']"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH duration('P2DT3S') AS d WITH d AS e RETURN e['days']"
+        error: true
+
+  - name: "IN reads a stored value that is no list as a list of it alone"
+    description: "x IN a stored text, number or truth value reads it as a list of it alone, as Neo4j does, and a statement that writes by it writes as Neo4j writes. Postgres failed it (cannot extract elements from a scalar), so a property that holds a list on some nodes and one value on others failed the statement there (#457). Null stays null."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 1, v: 123, s: 'x', b: true, z: 'kept'})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN ['x' IN n.s, 1 IN n.s, 1 IN n.v, 123 IN n.v, true IN n.b, 'x' IN n.none]"
+        rows: [[true, false, false, true, true, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE 'x' IN n.s RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.s AS s RETURN 'x' IN s"
+        rows: [true]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.v AS s WHERE 123 IN s RETURN s"
+        rows: [123]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT ('y' IN n.s) SET n.z = 'set'"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.y = CASE WHEN 1 IN n.v THEN 'one' ELSE 'none' END"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.s, n.z, n.y]"
+        rows: [["x", "set", "none"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE 'x' IN n.s DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN m.v"
+        rows: [1]
+
+  - name: "IN of a list given, over a stored text past 32 KB"
+    description: "x IN a list given of texts, numbers and null, where x is a stored text past 32 KB, read from the node or as a WITH binds it, is null beside the null and else false, as for any text in none of the items. Oracle 23.26.4 unnested the EXISTS of an IN over a value a WITH binds into a join it sorted by the value as JSON, and failed the statement (ORA-40180, #512)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "UNWIND range(0, 5) AS i CREATE (:CyWrite {i: i, t: [$long, $long, $other, 'abc', null, 5][i]})"
+        parameters: {long: {$repeat: "x", times: 40000}, other: {$repeat: "y", times: 40000}}
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.t AS t WHERE t IN $list RETURN count(*)"
+        parameters: {list: ["abc", 5, null]}
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.t IN $list RETURN count(*)"
+        parameters: {list: ["abc", 5, null]}
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.i AS i, n.t AS t RETURN i, t IN $list ORDER BY i"
+        parameters: {list: ["abc", 5, null]}
+        rows: [[0, null], [1, null], [2, null], [3, true], [4, null], [5, true]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.i AS i, n.t AS t WHERE t IN $list RETURN i ORDER BY i"
+        parameters: {list: ["abc", "xyz", 5, 1.5]}
+        rows: [3, 5]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.i AS i, n.t AS t WHERE NOT t IN $list RETURN i ORDER BY i"
+        parameters: {list: ["abc", "xyz", 5, 1.5]}
+        rows: [0, 1, 2]
+
+  - name: "SET n = x and SET n += x of a value the statement makes no map write nothing"
+    description: "All the properties of a node or a relationship are set from a map, a node or a relationship. Neo4j refuses a value the statement or a parameter makes of another kind when it plans the statement, where no row reaches the SET too; the SQL stores set the properties to it, so every one was lost, or read as a date (#485). Each is refused, and the node, its relationship and the node at its other end read back as they were."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, t: date('2024-02-29'), l: [1, 2]})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = 'text'"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n += 'text'"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n += n.k"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = n.t"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n += n.t"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n += date('2024-02-29')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, date('2024-02-29') AS t SET n += t"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.k, toString(n.t), n.l, properties(r), properties(m)]"
+        rows: [[1, "2024-02-29", [1, 2], {w: 1}, {v: 1}]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = n.l"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = [1]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = toUpper('a')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = size(n.l)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = n.k + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n += n.k = 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = coalesce(null, 'text')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = CASE WHEN n.k = 1 THEN 'a' ELSE 'b' END"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n WHERE n.k = 5 SET n = 'text'"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) FOREACH (x IN ['text'] | SET n = x)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->() SET r = 'text'"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MERGE (n:CyWrite {k: 1}) ON MATCH SET n += 'text'"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.k, toString(n.t), n.l, properties(r), properties(m)]"
+        rows: [[1, "2024-02-29", [1, 2], {w: 1}, {v: 1}]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = $p"
+        parameters: {p: "text"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n += $p"
+        parameters: {p: 1}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = $p"
+        parameters: {p: 1.5}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n += $p"
+        parameters: {p: true}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = $p"
+        parameters: {p: []}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = $p"
+        parameters: {p: [{a: 1}]}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n WHERE n.k = 5 SET n = $p"
+        parameters: {p: "text"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->() SET r += $p"
+        parameters: {p: 1}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.k, toString(n.t), n.l, properties(r), properties(m)]"
+        rows: [[1, "2024-02-29", [1, 2], {w: 1}, {v: 1}]]
+
+      - note: "Where no row reaches the SET, as Neo4j refuses each when it plans the statement."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) SET n += n.k"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH ()-[r:CY_NONE]->() SET r = r.w"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) SET n = CASE WHEN n.k = 1 THEN 'a' ELSE 'b' END"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) SET n = toUpper('a')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) WITH n, 1 AS x SET n += x"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) UNWIND ['a'] AS x SET n = x"
+        error: true
+      - note: "But a value one of whose values is null written is any value, as Neo4j types it: of no row, nothing fails."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) SET n = coalesce(null, 'text')"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) SET n = CASE WHEN n.k = 1 THEN 'a' ELSE null END"
+        rows: []
+
+  - name: "SET n = x and SET n += x of a value only the row tells is no map write nothing"
+    description: "A value that only the row tells is no map, as a row given, an item unwound or a missing property, fails the statement as that row is written, as Neo4j fails it, and the node, its relationship and the node at its other end read back as they were (#485)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, t: date('2024-02-29'), l: [1, 2]})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, $p AS x SET n = x"
+        parameters: {p: "text"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, $p AS x SET n += x"
+        parameters: {p: 1}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND $rows AS row SET n = row"
+        parameters: {rows: ["text"]}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND $rows AS row SET n = row.p"
+        parameters: {rows: [{p: {a: 2}}, {p: 1}]}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND $rows AS row SET n += row.p"
+        parameters: {rows: [{p: {a: 2}}, {p: "text"}]}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND [{a: 2}, 'text'] AS x SET n = x"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND [{a: 2}, 1] AS x SET n += x"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = n.nope"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->() UNWIND ['text'] AS x SET r = x"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.k, toString(n.t), n.l, properties(r), properties(m)]"
+        rows: [[1, "2024-02-29", [1, 2], {w: 1}, {v: 1}]]
+
+  - name: "SET n = null and SET n += null write nothing"
+    description: "Neo4j fails SET n = null and SET n += null, written, given or a row's, where the SQL stores removed every property, and changed nothing (#485). Each fails as the row is written, and the node reads back as it was."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, t: date('2024-02-29'), l: [1, 2]})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = null"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n += null"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = $p"
+        parameters: {p: null}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n += $p"
+        parameters: {p: null}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, null AS x SET n = x"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND $rows AS row SET n += row.p"
+        parameters: {rows: [{q: 1}]}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.k, toString(n.t), n.l, properties(r), properties(m)]"
+        rows: [[1, "2024-02-29", [1, 2], {w: 1}, {v: 1}]]
+
+  - name: "SET n = x and SET n += x of a map or properties(), beside a row that is no map left out"
+    description: "A map written, given or a row's, and properties() of a node or a relationship, are set as before (#485). A row that a WHERE leaves out, which is no map, fails nothing, as in Neo4j."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, t: date('2024-02-29'), l: [1, 2]})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "UNWIND $rows AS row MATCH (n:CyWrite) WHERE row.ok SET n += row.p"
+        parameters: {rows: [{ok: false, p: "text"}, {ok: true, p: {a: 2}}, {ok: false, p: null}]}
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.a]"
+        rows: [[1, 2]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.k = 5 SET n = $p"
+        parameters: {p: null}
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n = $p"
+        parameters: {p: {k: 1, b: 3}}
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN properties(n)"
+        rows: [{k: 1, b: 3}]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) SET m += properties(r) SET n = properties(m)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [properties(n), properties(r), properties(m)]"
+        rows: [[{v: 1, w: 1}, {w: 1}, {v: 1, w: 1}]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND [{c: 4}] AS x SET n = x"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN properties(n)"
+        rows: [{c: 4}]
+
+  - name: "A temporal value or a parameter of another kind as a condition writes nothing"
+    description: "Neo4j refuses a temporal value the statement makes, and a parameter given an integer, a text or a map, read as a condition, when it plans the statement, so a SET of it writes nothing. The SQL stores wrote null over the property (#451). Each statement is refused, and the node, its relationship and the other node are read back unchanged."
+    steps:
+      - cypher: "CREATE (:CyWrite {z: 'kept', s: '2024-01-01'})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+        only: [neo4j, sql]
+      - cypher: "MATCH (n:CyWrite) SET n.z = (date('2024-01-01') AND true)"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["kept", 1, 1]]
+      - cypher: "MATCH (n:CyWrite) SET n.z = NOT date(n.s)"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["kept", 1, 1]]
+      - cypher: "MATCH (n:CyWrite) SET n.z = CASE WHEN $x THEN 'yes' ELSE 'no' END"
+        only: [neo4j, sql]
+        parameters: {x: "a"}
+        error: true
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["kept", 1, 1]]
+      - cypher: "MATCH (n:CyWrite) WHERE $x DETACH DELETE n"
+        only: [neo4j, sql]
+        parameters: {x: 123}
+        error: true
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["kept", 1, 1]]
+      - cypher: "MATCH (n:CyWrite) WITH n, date('2024-01-01') AS d WHERE NOT d DETACH DELETE n"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["kept", 1, 1]]
+      - cypher: "MATCH (n:CyWrite) SET n.z = CASE WHEN $x THEN 'yes' ELSE 'no' END"
+        only: [neo4j, sql]
+        parameters: {x: false}
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["no", 1, 1]]
+
+  - name: "Numbers past a decimal number's range, compared with a given number and with each other"
+    description: "A double nearer 0 than 1e-130, or past 1e126, which a decimal NUMBER does not hold, compares as the double it is: with a given float or whole number, by each operator, and with another such property (drivine-cypher-spec#309)."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: 1.0e-200}), (:CyWrite {i: 2, k: 1.0e-140}), (:CyWrite {i: 3, k: -1.0e-200}), (:CyWrite {i: 4, k: 0.0}), (:CyWrite {i: 5, k: 0}), (:CyWrite {i: 6, k: 1.0e200}), (:CyWrite {i: 7, k: -1.0e200}), (:CyWrite {i: 8, k: 1}), (:CyWrite {i: 9, k: 1.0e-120})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k = $g ORDER BY n.i"
+        note: "= 1.0e-140."
+        parameters: {g: 1.0e-140}
+        rows: [[1, false], [2, true], [3, false], [4, false], [5, false], [6, false], [7, false], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <> $g ORDER BY n.i"
+        note: "<> 1.0e-140."
+        parameters: {g: 1.0e-140}
+        rows: [[1, true], [2, false], [3, true], [4, true], [5, true], [6, true], [7, true], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k < $g ORDER BY n.i"
+        note: "< 1.0e-140."
+        parameters: {g: 1.0e-140}
+        rows: [[1, true], [2, false], [3, true], [4, true], [5, true], [6, false], [7, true], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <= $g ORDER BY n.i"
+        note: "<= 1.0e-140."
+        parameters: {g: 1.0e-140}
+        rows: [[1, true], [2, true], [3, true], [4, true], [5, true], [6, false], [7, true], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k > $g ORDER BY n.i"
+        note: "> 1.0e-140."
+        parameters: {g: 1.0e-140}
+        rows: [[1, false], [2, false], [3, false], [4, false], [5, false], [6, true], [7, false], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k >= $g ORDER BY n.i"
+        note: ">= 1.0e-140."
+        parameters: {g: 1.0e-140}
+        rows: [[1, false], [2, true], [3, false], [4, false], [5, false], [6, true], [7, false], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k = $g ORDER BY n.i"
+        note: "= 0.0."
+        parameters: {g: 0.0}
+        rows: [[1, false], [2, false], [3, false], [4, true], [5, true], [6, false], [7, false], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <> $g ORDER BY n.i"
+        note: "<> 0.0."
+        parameters: {g: 0.0}
+        rows: [[1, true], [2, true], [3, true], [4, false], [5, false], [6, true], [7, true], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k < $g ORDER BY n.i"
+        note: "< 0.0."
+        parameters: {g: 0.0}
+        rows: [[1, false], [2, false], [3, true], [4, false], [5, false], [6, false], [7, true], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <= $g ORDER BY n.i"
+        note: "<= 0.0."
+        parameters: {g: 0.0}
+        rows: [[1, false], [2, false], [3, true], [4, true], [5, true], [6, false], [7, true], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k > $g ORDER BY n.i"
+        note: "> 0.0."
+        parameters: {g: 0.0}
+        rows: [[1, true], [2, true], [3, false], [4, false], [5, false], [6, true], [7, false], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k >= $g ORDER BY n.i"
+        note: ">= 0.0."
+        parameters: {g: 0.0}
+        rows: [[1, true], [2, true], [3, false], [4, true], [5, true], [6, true], [7, false], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k = $g ORDER BY n.i"
+        note: "= 0."
+        parameters: {g: 0}
+        rows: [[1, false], [2, false], [3, false], [4, true], [5, true], [6, false], [7, false], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <> $g ORDER BY n.i"
+        note: "<> 0."
+        parameters: {g: 0}
+        rows: [[1, true], [2, true], [3, true], [4, false], [5, false], [6, true], [7, true], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k < $g ORDER BY n.i"
+        note: "< 0."
+        parameters: {g: 0}
+        rows: [[1, false], [2, false], [3, true], [4, false], [5, false], [6, false], [7, true], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <= $g ORDER BY n.i"
+        note: "<= 0."
+        parameters: {g: 0}
+        rows: [[1, false], [2, false], [3, true], [4, true], [5, true], [6, false], [7, true], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k > $g ORDER BY n.i"
+        note: "> 0."
+        parameters: {g: 0}
+        rows: [[1, true], [2, true], [3, false], [4, false], [5, false], [6, true], [7, false], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k >= $g ORDER BY n.i"
+        note: ">= 0."
+        parameters: {g: 0}
+        rows: [[1, true], [2, true], [3, false], [4, true], [5, true], [6, true], [7, false], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k = $g ORDER BY n.i"
+        note: "= 1.0e200."
+        parameters: {g: 1.0e+200}
+        rows: [[1, false], [2, false], [3, false], [4, false], [5, false], [6, true], [7, false], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <> $g ORDER BY n.i"
+        note: "<> 1.0e200."
+        parameters: {g: 1.0e+200}
+        rows: [[1, true], [2, true], [3, true], [4, true], [5, true], [6, false], [7, true], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k < $g ORDER BY n.i"
+        note: "< 1.0e200."
+        parameters: {g: 1.0e+200}
+        rows: [[1, true], [2, true], [3, true], [4, true], [5, true], [6, false], [7, true], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <= $g ORDER BY n.i"
+        note: "<= 1.0e200."
+        parameters: {g: 1.0e+200}
+        rows: [[1, true], [2, true], [3, true], [4, true], [5, true], [6, true], [7, true], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k > $g ORDER BY n.i"
+        note: "> 1.0e200."
+        parameters: {g: 1.0e+200}
+        rows: [[1, false], [2, false], [3, false], [4, false], [5, false], [6, false], [7, false], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k >= $g ORDER BY n.i"
+        note: ">= 1.0e200."
+        parameters: {g: 1.0e+200}
+        rows: [[1, false], [2, false], [3, false], [4, false], [5, false], [6, true], [7, false], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k = $g ORDER BY n.i"
+        note: "= 1."
+        parameters: {g: 1}
+        rows: [[1, false], [2, false], [3, false], [4, false], [5, false], [6, false], [7, false], [8, true], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <> $g ORDER BY n.i"
+        note: "<> 1."
+        parameters: {g: 1}
+        rows: [[1, true], [2, true], [3, true], [4, true], [5, true], [6, true], [7, true], [8, false], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k < $g ORDER BY n.i"
+        note: "< 1."
+        parameters: {g: 1}
+        rows: [[1, true], [2, true], [3, true], [4, true], [5, true], [6, false], [7, true], [8, false], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <= $g ORDER BY n.i"
+        note: "<= 1."
+        parameters: {g: 1}
+        rows: [[1, true], [2, true], [3, true], [4, true], [5, true], [6, false], [7, true], [8, true], [9, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k > $g ORDER BY n.i"
+        note: "> 1."
+        parameters: {g: 1}
+        rows: [[1, false], [2, false], [3, false], [4, false], [5, false], [6, true], [7, false], [8, false], [9, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k >= $g ORDER BY n.i"
+        note: ">= 1."
+        parameters: {g: 1}
+        rows: [[1, false], [2, false], [3, false], [4, false], [5, false], [6, true], [7, false], [8, true], [9, false]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k = m.k ORDER BY n.i, m.i"
+        note: "Two properties, =."
+        rows: [[1, 2, false], [1, 3, false], [1, 4, false], [1, 5, false], [1, 6, false], [1, 7, false], [1, 8, false], [1, 9, false], [2, 3, false], [2, 4, false], [2, 5, false], [2, 6, false], [2, 7, false], [2, 8, false], [2, 9, false], [3, 4, false], [3, 5, false], [3, 6, false], [3, 7, false], [3, 8, false], [3, 9, false], [4, 5, true], [4, 6, false], [4, 7, false], [4, 8, false], [4, 9, false], [5, 6, false], [5, 7, false], [5, 8, false], [5, 9, false], [6, 7, false], [6, 8, false], [6, 9, false], [7, 8, false], [7, 9, false], [8, 9, false]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k <> m.k ORDER BY n.i, m.i"
+        note: "Two properties, <>."
+        rows: [[1, 2, true], [1, 3, true], [1, 4, true], [1, 5, true], [1, 6, true], [1, 7, true], [1, 8, true], [1, 9, true], [2, 3, true], [2, 4, true], [2, 5, true], [2, 6, true], [2, 7, true], [2, 8, true], [2, 9, true], [3, 4, true], [3, 5, true], [3, 6, true], [3, 7, true], [3, 8, true], [3, 9, true], [4, 5, false], [4, 6, true], [4, 7, true], [4, 8, true], [4, 9, true], [5, 6, true], [5, 7, true], [5, 8, true], [5, 9, true], [6, 7, true], [6, 8, true], [6, 9, true], [7, 8, true], [7, 9, true], [8, 9, true]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k < m.k ORDER BY n.i, m.i"
+        note: "Two properties, <."
+        rows: [[1, 2, true], [1, 3, false], [1, 4, false], [1, 5, false], [1, 6, true], [1, 7, false], [1, 8, true], [1, 9, true], [2, 3, false], [2, 4, false], [2, 5, false], [2, 6, true], [2, 7, false], [2, 8, true], [2, 9, true], [3, 4, true], [3, 5, true], [3, 6, true], [3, 7, false], [3, 8, true], [3, 9, true], [4, 5, false], [4, 6, true], [4, 7, false], [4, 8, true], [4, 9, true], [5, 6, true], [5, 7, false], [5, 8, true], [5, 9, true], [6, 7, false], [6, 8, false], [6, 9, false], [7, 8, true], [7, 9, true], [8, 9, false]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k <= m.k ORDER BY n.i, m.i"
+        note: "Two properties, <=."
+        rows: [[1, 2, true], [1, 3, false], [1, 4, false], [1, 5, false], [1, 6, true], [1, 7, false], [1, 8, true], [1, 9, true], [2, 3, false], [2, 4, false], [2, 5, false], [2, 6, true], [2, 7, false], [2, 8, true], [2, 9, true], [3, 4, true], [3, 5, true], [3, 6, true], [3, 7, false], [3, 8, true], [3, 9, true], [4, 5, true], [4, 6, true], [4, 7, false], [4, 8, true], [4, 9, true], [5, 6, true], [5, 7, false], [5, 8, true], [5, 9, true], [6, 7, false], [6, 8, false], [6, 9, false], [7, 8, true], [7, 9, true], [8, 9, false]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k > m.k ORDER BY n.i, m.i"
+        note: "Two properties, >."
+        rows: [[1, 2, false], [1, 3, true], [1, 4, true], [1, 5, true], [1, 6, false], [1, 7, true], [1, 8, false], [1, 9, false], [2, 3, true], [2, 4, true], [2, 5, true], [2, 6, false], [2, 7, true], [2, 8, false], [2, 9, false], [3, 4, false], [3, 5, false], [3, 6, false], [3, 7, true], [3, 8, false], [3, 9, false], [4, 5, false], [4, 6, false], [4, 7, true], [4, 8, false], [4, 9, false], [5, 6, false], [5, 7, true], [5, 8, false], [5, 9, false], [6, 7, true], [6, 8, true], [6, 9, true], [7, 8, false], [7, 9, false], [8, 9, true]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k >= m.k ORDER BY n.i, m.i"
+        note: "Two properties, >=."
+        rows: [[1, 2, false], [1, 3, true], [1, 4, true], [1, 5, true], [1, 6, false], [1, 7, true], [1, 8, false], [1, 9, false], [2, 3, true], [2, 4, true], [2, 5, true], [2, 6, false], [2, 7, true], [2, 8, false], [2, 9, false], [3, 4, false], [3, 5, false], [3, 6, false], [3, 7, true], [3, 8, false], [3, 9, false], [4, 5, true], [4, 6, false], [4, 7, true], [4, 8, false], [4, 9, false], [5, 6, false], [5, 7, true], [5, 8, false], [5, 9, false], [6, 7, true], [6, 8, true], [6, 9, true], [7, 8, false], [7, 9, false], [8, 9, true]]
+
+  - name: "Numbers past a decimal number's range, ordered, aggregated and grouped"
+    description: "ORDER BY, min() and max(), IN, count(DISTINCT) and grouping hold such a double apart from 0 and from each other (drivine-cypher-spec#309)."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: 1.0e-200}), (:CyWrite {i: 2, k: 1.0e-140}), (:CyWrite {i: 3, k: -1.0e-200}), (:CyWrite {i: 4, k: 0.0}), (:CyWrite {i: 5, k: 0}), (:CyWrite {i: 6, k: 1.0e200}), (:CyWrite {i: 7, k: -1.0e200}), (:CyWrite {i: 8, k: 1}), (:CyWrite {i: 9, k: 1.0e-120})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k, n.i"
+        note: "ORDER BY a number"
+        rows: [7, 3, 4, 5, 1, 2, 9, 8, 6]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k DESC, n.i"
+        note: "ORDER BY a number, descending"
+        rows: [6, 8, 9, 2, 1, 4, 5, 3, 7]
+      - cypher: "MATCH (n:CyWrite) RETURN [min(n.k), max(n.k)]"
+        note: "min and max"
+        rows: [[-1.0e+200, 1.0e+200]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [1, 2, 3, 9] RETURN [min(n.k), max(n.k)]"
+        note: "min and max of the tiny ones"
+        rows: [[-1.0e-200, 1.0e-120]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.i ORDER BY n.i"
+        note: "IN a given list of floats"
+        parameters: {l: [1.0e-140, 1.0e+200]}
+        rows: [2, 6]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.i ORDER BY n.i"
+        note: "IN a given list of 0 and the text \"Inf\", which is not compared as JSON's text"
+        parameters: {l: [0, "Inf"]}
+        rows: [4, 5]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k IN [1.0e-200, -1.0e200] RETURN n.i ORDER BY n.i"
+        note: "IN a list of literals"
+        rows: [1, 7]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [1, 2, 3, 6, 7, 9] RETURN count(DISTINCT n.k)"
+        note: "count of distinct doubles"
+        rows: [6]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [1, 2, 6, 7] RETURN n.k AS k, count(*) AS c ORDER BY k"
+        note: "grouped by a double. Oracle groups a number as JSON, through a decimal NUMBER, so 1e200 with -1e200 and 1e-200 with 1e-140 (drivine-cypher-spec#315)."
+        except: [oracle]
+        rows: [[-1.0e+200, 1], [1.0e-200, 1], [1.0e-140, 1], [1.0e+200, 1]]
+
+  - name: "An integer and a float near 2^53, compared exactly"
+    description: "A whole number and a float compare by their exact values, not as doubles: the integer 2^53 + 1 is not the float 2^53, and the float 2^53 is the integer 2^53 (drivine-cypher-spec#309)."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: 9007199254740993}), (:CyWrite {i: 2, k: 9007199254740992.0}), (:CyWrite {i: 3, k: 9007199254740992}), (:CyWrite {i: 4, k: 9007199254740994.0})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k = $g ORDER BY n.i"
+        note: "= the float 2^53, exactly"
+        parameters: {g: 9007199254740992.0}
+        rows: [[1, false], [2, true], [3, true], [4, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <> $g ORDER BY n.i"
+        note: "<> the float 2^53, exactly"
+        parameters: {g: 9007199254740992.0}
+        rows: [[1, true], [2, false], [3, false], [4, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k < $g ORDER BY n.i"
+        note: "< the float 2^53, exactly"
+        parameters: {g: 9007199254740992.0}
+        rows: [[1, false], [2, false], [3, false], [4, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <= $g ORDER BY n.i"
+        note: "<= the float 2^53, exactly"
+        parameters: {g: 9007199254740992.0}
+        rows: [[1, false], [2, true], [3, true], [4, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k > $g ORDER BY n.i"
+        note: "> the float 2^53, exactly"
+        parameters: {g: 9007199254740992.0}
+        rows: [[1, true], [2, false], [3, false], [4, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k >= $g ORDER BY n.i"
+        note: ">= the float 2^53, exactly"
+        parameters: {g: 9007199254740992.0}
+        rows: [[1, true], [2, true], [3, true], [4, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k = $g ORDER BY n.i"
+        note: "= the integer 2^53 + 1, exactly"
+        parameters: {g: 9007199254740993}
+        rows: [[1, true], [2, false], [3, false], [4, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <> $g ORDER BY n.i"
+        note: "<> the integer 2^53 + 1, exactly"
+        parameters: {g: 9007199254740993}
+        rows: [[1, false], [2, true], [3, true], [4, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k < $g ORDER BY n.i"
+        note: "< the integer 2^53 + 1, exactly"
+        parameters: {g: 9007199254740993}
+        rows: [[1, false], [2, true], [3, true], [4, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k <= $g ORDER BY n.i"
+        note: "<= the integer 2^53 + 1, exactly"
+        parameters: {g: 9007199254740993}
+        rows: [[1, true], [2, true], [3, true], [4, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k > $g ORDER BY n.i"
+        note: "> the integer 2^53 + 1, exactly"
+        parameters: {g: 9007199254740993}
+        rows: [[1, false], [2, false], [3, false], [4, true]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i, n.k >= $g ORDER BY n.i"
+        note: ">= the integer 2^53 + 1, exactly"
+        parameters: {g: 9007199254740993}
+        rows: [[1, true], [2, false], [3, false], [4, true]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k = m.k ORDER BY n.i, m.i"
+        note: "two properties near 2^53, ="
+        rows: [[1, 2, false], [1, 3, false], [1, 4, false], [2, 3, true], [2, 4, false], [3, 4, false]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k <> m.k ORDER BY n.i, m.i"
+        note: "two properties near 2^53, <>"
+        rows: [[1, 2, true], [1, 3, true], [1, 4, true], [2, 3, false], [2, 4, true], [3, 4, true]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k < m.k ORDER BY n.i, m.i"
+        note: "two properties near 2^53, <"
+        rows: [[1, 2, false], [1, 3, false], [1, 4, true], [2, 3, false], [2, 4, true], [3, 4, true]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k <= m.k ORDER BY n.i, m.i"
+        note: "two properties near 2^53, <="
+        rows: [[1, 2, false], [1, 3, false], [1, 4, true], [2, 3, true], [2, 4, true], [3, 4, true]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k > m.k ORDER BY n.i, m.i"
+        note: "two properties near 2^53, >"
+        rows: [[1, 2, true], [1, 3, true], [1, 4, false], [2, 3, false], [2, 4, false], [3, 4, false]]
+      - cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.k >= m.k ORDER BY n.i, m.i"
+        note: "two properties near 2^53, >="
+        rows: [[1, 2, true], [1, 3, true], [1, 4, false], [2, 3, true], [2, 4, false], [3, 4, false]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.i ORDER BY n.i"
+        note: "IN a given list of the float 2^53, exactly"
+        parameters: {l: [9007199254740992.0]}
+        rows: [2, 3]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.i ORDER BY n.i"
+        note: "IN a given list of the integer 2^53, exactly"
+        parameters: {l: [9007199254740992]}
+        rows: [2, 3]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.i ORDER BY n.i"
+        note: "IN a given list of the integer 2^53 + 1, exactly"
+        parameters: {l: [9007199254740993]}
+        rows: [1]
+
+  - name: "NaN compared, ordered and counted"
+    description: "NaN is equal to nothing and is ordered against nothing; it sorts after every number, max() is NaN, and two are counted apart. Only where a write may store NaN: Postgres and SQLite refuse it (drivine-cypher-spec#309)."
+    steps:
+      - only: [neo4j, oracle]
+        cypher: "CREATE (:CyWrite {i: 1, k: $nan}), (:CyWrite {i: 2, k: $nan}), (:CyWrite {i: 3, k: 0.0}), (:CyWrite {i: 4, k: 1}), (:CyWrite {i: 5, k: 1.0e200})"
+        parameters: {nan: {$float: "NaN"}}
+        rows: []
+      - only: [neo4j, oracle]
+        note: "= of each pair"
+        cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i AND n.k = m.k RETURN [n.i, m.i] ORDER BY n.i, m.i"
+        rows: []
+      - only: [neo4j, oracle]
+        note: "< of each pair"
+        cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i <> m.i AND n.k < m.k RETURN [n.i, m.i] ORDER BY n.i, m.i"
+        rows: [[3, 4], [3, 5], [4, 5]]
+      - only: [neo4j, oracle]
+        note: "ORDER BY"
+        cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k, n.i"
+        rows: [3, 4, 5, 1, 2]
+      - only: [neo4j, oracle]
+        note: "ORDER BY DESC"
+        cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k DESC, n.i"
+        rows: [1, 2, 5, 4, 3]
+      - only: [neo4j, oracle]
+        note: "min and max"
+        cypher: "MATCH (n:CyWrite) RETURN [min(n.k), max(n.k)]"
+        rows: [[0.0, {$float: "NaN"}]]
+      - only: [neo4j, oracle]
+        note: "count(DISTINCT)"
+        cypher: "MATCH (n:CyWrite) RETURN count(DISTINCT n.k)"
+        rows: [5]
+      - only: [neo4j, oracle]
+        note: "= a given NaN"
+        cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
+        parameters: {g: {$float: "NaN"}}
+        rows: []
+      - only: [neo4j, oracle]
+        note: "IN with NaN"
+        cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.i ORDER BY n.i"
+        parameters: {l: [{$float: "NaN"}, 1]}
+        rows: [4]
+
+  - name: "The infinities compared, ordered and aggregated"
+    description: "Infinity and -Infinity are the greatest and least numbers. Postgres refuses a write of either (drivine-cypher-spec#309)."
+    steps:
+      - only: [neo4j, oracle, sqlite]
+        cypher: "CREATE (:CyWrite {i: 1, k: $inf}), (:CyWrite {i: 2, k: $ninf}), (:CyWrite {i: 3, k: 1.0e200}), (:CyWrite {i: 4, k: 1})"
+        parameters: {inf: {$float: "Infinity"}, ninf: {$float: "-Infinity"}}
+        rows: []
+      - only: [neo4j, oracle, sqlite]
+        note: "= of each pair"
+        cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i AND n.k = m.k RETURN [n.i, m.i] ORDER BY n.i, m.i"
+        rows: []
+      - only: [neo4j, oracle, sqlite]
+        note: "< of each pair"
+        cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i <> m.i AND n.k < m.k RETURN [n.i, m.i] ORDER BY n.i, m.i"
+        rows: [[2, 1], [2, 3], [2, 4], [3, 1], [4, 1], [4, 3]]
+      - only: [neo4j, oracle, sqlite]
+        note: "ORDER BY"
+        cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k, n.i"
+        rows: [2, 4, 3, 1]
+      - only: [neo4j, oracle, sqlite]
+        note: "min and max"
+        cypher: "MATCH (n:CyWrite) RETURN [min(n.k), max(n.k)]"
+        rows: [[{$float: "-Infinity"}, {$float: "Infinity"}]]
+      - only: [neo4j, oracle, sqlite]
+        note: "= a given Infinity"
+        cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
+        parameters: {g: {$float: "Infinity"}}
+        rows: [1]
+
+  - name: "A zero and a whole float compared, counted and grouped with the integer they equal"
+    description: "-0.0, 0.0 and 0 are equal and grouped together, and so are 1 and 1.0. Neo4j keeps -0.0's sign, returns it and orders it before 0.0; the SQL stores hold no negative zero, so those steps are Neo4j's alone (drivine-cypher-spec#314)."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: $z}), (:CyWrite {i: 2, k: 0.0}), (:CyWrite {i: 3, k: 0}), (:CyWrite {i: 4, k: 1}), (:CyWrite {i: 5, k: 1.0})"
+        parameters: {z: -0.0}
+        rows: []
+      - note: "= of each pair"
+        cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i AND n.k = m.k RETURN [n.i, m.i] ORDER BY n.i, m.i"
+        rows: [[1, 2], [1, 3], [2, 3], [4, 5]]
+      - note: "count(DISTINCT)"
+        cypher: "MATCH (n:CyWrite) RETURN count(DISTINCT n.k)"
+        rows: [2]
+      - note: "grouped by the value"
+        cypher: "MATCH (n:CyWrite) WITH n.k AS k, count(*) AS c RETURN c ORDER BY c"
+        rows: [2, 3]
+      - note: "WITH DISTINCT. SQLite keeps a number distinct by its text, so 1 from 1.0 and 0 from 0.0 (drivine-cypher-spec#315)."
+        except: [sqlite]
+        cypher: "MATCH (n:CyWrite) WITH DISTINCT n.k AS k RETURN count(*)"
+        rows: [2]
+      - note: "= a given -0.0"
+        cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
+        parameters: {g: -0.0}
+        rows: [1, 2, 3]
+      - note: "ORDER BY, the zeros by their place"
+        cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k, n.i"
+        rows: [1, 2, 3, 4, 5]
+      - only: [neo4j]
+        note: "< of each pair: -0.0 before 0.0 and 0"
+        cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i <> m.i AND n.k < m.k RETURN [n.i, m.i] ORDER BY n.i, m.i"
+        rows: [[1, 2], [1, 3], [1, 4], [1, 5], [2, 4], [2, 5], [3, 4], [3, 5]]
+      - only: [neo4j]
+        note: "ORDER BY DESC: -0.0 last"
+        cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k DESC, n.i"
+        rows: [4, 5, 2, 3, 1]
+      - only: [neo4j]
+        note: "min is -0.0"
+        cypher: "MATCH (n:CyWrite) RETURN min(n.k)"
+        rows: [-0.0]
+      - only: [neo4j]
+        note: "-0.0 returned with its sign"
+        cypher: "MATCH (n:CyWrite {i: 1}) RETURN [n.k, toString(n.k)]"
+        rows: [[-0.0, "-0.0"]]
+
+  - name: "#309's remaining paths: a UNION's rows"
+    description: "A UNION keeps a double nearer 0 than a decimal holds apart from 0, and 1 and 1.0 as one, as Neo4j does. Oracle merges the double with 0, and SQLite keeps 1 and 1.0 apart, until #315."
+    steps:
+      - cypher: "RETURN 1.0e-200 AS k UNION RETURN 0 AS k UNION RETURN 1 AS k UNION RETURN 1.0 AS k"
+        except: [oracle, sqlite]
+        unordered: true
+        rows: [1.0e-200, 0, 1]
+
+  - name: "#309's remaining paths: lists and maps holding 1 and 1.0"
+    description: "A list or a map holding 1 is one with one holding 1.0 in count(DISTINCT), as Neo4j does. SQLite counts them apart until #315."
+    steps:
+      - cypher: "UNWIND [[1], [1.0], [2]] AS l RETURN count(DISTINCT l)"
+        except: [sqlite]
+        rows: [2]
+      - cypher: "UNWIND [{a: 1}, {a: 1.0}, {a: 2}] AS m RETURN count(DISTINCT m)"
+        except: [sqlite]
+        rows: [2]
+
+  - name: "#309's remaining paths: a number past a decimal's range in a list or a map"
+    description: "A list or a map holding such a double is equal only to one holding that double, as Neo4j does. Oracle finds them equal to one holding 0 or the other sign until #315."
+    steps:
+      - cypher: "RETURN [[1.0e-200] = [0], {a: 1.0e-200} = {a: 0}, [1.0e200] = [-1.0e200]]"
+        except: [oracle]
+        rows: [[false, false, false]]
+
+  - name: "#309's remaining paths: DISTINCT of float arithmetic"
+    description: "RETURN DISTINCT keeps 2 and 2.0 once, as Neo4j does. SQLite keeps them apart until #315."
+    steps:
+      - cypher: "CREATE (:CyWrite {k: 1}), (:CyWrite {k: 1.0})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN DISTINCT n.k + n.k AS s"
+        except: [sqlite]
+        rows: [2]
+
+  - name: "DISTINCT keeps the order its rows come in"
+    description: "WITH DISTINCT keeps each value where its first row came, in the order the rows come in, and a LIMIT after it keeps the first of them. Oracle keeps no order through a DISTINCT until #316."
+    steps:
+      - except: [oracle]
+        cypher: "UNWIND [{k: 3}, {k: 1}, {k: 2}, {k: 1}] AS m WITH m ORDER BY m.k DESC WITH DISTINCT m.k AS k RETURN collect(k)"
+        rows: [[3, 2, 1]]
+      - except: [oracle]
+        cypher: "UNWIND [{k: 3}, {k: 1}, {k: 2}, {k: 1}] AS m WITH m ORDER BY m.k DESC WITH DISTINCT m.k AS k LIMIT 2 RETURN collect(k)"
+        rows: [[3, 2]]
+
+  - name: "min() and max() of a whole number and an equal float keep the first of them"
+    description: "An integer and a float of one value tie in min() and max(), which give the one that came first (drivine-cypher-spec#309)."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: 36}), (:CyWrite {i: 2, k: 36.0})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN [min(n.k), max(n.k)]"
+        rows: [[36, 36]]
+
+  - name: "min() and max() of a float and an equal whole number keep the first of them"
+    description: "As the case before, created the other way round: the float comes first, and is given (drivine-cypher-spec#309)."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: 36.0}), (:CyWrite {i: 2, k: 36})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN [min(n.k), max(n.k)]"
+        rows: [[36.0, 36.0]]

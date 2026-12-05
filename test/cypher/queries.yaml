@@ -158,6 +158,71 @@ cases:
           - {person: "Keanu", titles: ["The Matrix", "The Matrix Reloaded", "Johnny Mnemonic"], first: 1995, years: 5997}
           - {person: "Laurence", titles: ["The Matrix"], first: 1999, years: 1999}
 
+  - name: "A temporal value or a parameter of another kind as a condition"
+    description: "Neo4j refuses a temporal value the statement makes, and a parameter given an integer, a text or a map, read as a condition, when it plans the statement, and so does each SQL store, where they gave null or kept no row (#451); refusals.yaml holds the messages. Neo4j plans a temporal value compared or tested for null, one beside a null written or read in a coalesce(), a CASE or a list, an entry of a map taken from a list of maps, and a sum of one, which it types as any value, and a parameter given a float, a list, a truth value or null, and so does each SQL store."
+    steps:
+      - cypher: "RETURN date('2024-01-01') AND true"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "WITH date('2024-01-01') AS x WHERE x RETURN 1"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "WITH date('2024-01-01') AS x RETURN CASE WHEN x THEN 1 ELSE 2 END"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "UNWIND [date('2024-01-01')] AS x WITH x WHERE x RETURN 1"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN NOT duration('P1D')"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "OPTIONAL MATCH (n:CyNone451) WHERE date(n.s) RETURN 1"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "WITH 1 AS k WHERE $x RETURN k"
+        only: [neo4j, sql]
+        parameters: {x: 123}
+        error: true
+      - cypher: "WITH $x AS x WHERE x RETURN 1"
+        only: [neo4j, sql]
+        parameters: {x: "a"}
+        error: true
+      - cypher: "RETURN CASE WHEN $x THEN 1 ELSE 2 END"
+        only: [neo4j, sql]
+        parameters: {x: {a: 1}}
+        error: true
+      - cypher: "RETURN [y IN [1] WHERE $x]"
+        only: [neo4j, sql]
+        parameters: {x: 123}
+        error: true
+      - cypher: "WITH date('2024-01-01') AS x RETURN [x IS NULL, CASE x WHEN true THEN 1 ELSE 2 END, x = date('2024-01-01')]"
+        only: [neo4j, sql]
+        rows: [[false, 2, true]]
+      - cypher: "MATCH (n:CyNone451) RETURN [coalesce(null, date('2024-01-01')) AND true, CASE WHEN n.b THEN date('2024-01-01') ELSE null END OR false]"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (n:CyNone451) UNWIND [date('2024-01-01'), null] AS x WITH x WHERE x RETURN 1"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (n:CyNone451) UNWIND [{a: date('2024-01-01')}] AS m RETURN [m.a AND true, (coalesce(date('2024-01-01'), null) + duration('P1D')) OR false]"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "RETURN {a: date('2024-01-01'), b: null}.a AND true"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "WITH 1 AS k WHERE $x RETURN k"
+        only: [neo4j, sql]
+        parameters: {x: true}
+        rows: [1]
+      - cypher: "WITH 1 AS k WHERE $x RETURN k"
+        only: [neo4j, sql]
+        parameters: {x: null}
+        rows: []
+      - cypher: "RETURN CASE WHEN $x THEN 1 ELSE 2 END"
+        only: [neo4j, sql]
+        parameters: {x: false}
+        rows: [2]
+
   - name: "Item of a quoted variable"
     description: "An item that is a variable, quoted or not, is named as the variable, so a WITH passes it on under that name (drivine4j#499)."
     steps:
@@ -1259,6 +1324,193 @@ cases:
         cypher: "WITH '(?i)' + $b AS p RETURN ['X' =~ p, 'X' =~ '(?i)x']"
         parameters: {b: "x"}
         rows: [[true, true]]
+  - name: "A regular expression's escapes and classes"
+    description: "The escapes and classes of a pattern are Java's. Postgres and Oracle read many of them as something else, with no error: the compiler writes a pattern the statement gives as each reads the same, and refuses by name what one has nothing for (liberation-data/drivine-cypher-spec#504, #506). A pattern worked out as the statement runs isn't written over, so one that holds what a store misreads fails there. Words, \\w and \\b, are Unicode's on the SQL stores and ASCII's on Neo4j, and \\n the one line break . and $ know (#505), so neither is asked here."
+    steps:
+      - note: "Class escapes in a class, which Oracle has none of."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v3 =~ $v1, $v4 =~ $v5, $v6 =~ $v7, $v8 =~ $v7, $v9 =~ $v7, $v10 =~ $v11, $v12 =~ $v11, $v13 =~ $v14, $v6 =~ $v14]"
+        parameters: {v0: "a", v1: "[\\w.-]+", v2: "a.b-c_1", v3: "a b", v4: "a@b.c", v5: "[\\w.]+@[\\w.]+", v6: "1", v7: "[\\d]+", v8: "d", v9: "\\", v10: " ", v11: "[^\\s]+", v12: "s", v13: "x", v14: "[^\\d]"}
+        rows: [[true, true, false, true, true, false, false, false, true, true, false]]
+      - note: "What is no digit, word or space in a class."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v5, $v2 =~ $v6, $v7 =~ $v6, $v2 =~ $v8, $v4 =~ $v9, $v10 =~ $v9]"
+        parameters: {v0: "a\n1", v1: "[\\s\\S]*", v2: "1", v3: "[\\D]", v4: "a", v5: "[\\D.]", v6: "[\\D1]", v7: "2", v8: "[^\\D]", v9: "[^\\W_]", v10: "_"}
+        rows: [[true, false, true, true, false, true, true, false]]
+      - note: "What a class escapes, and what it reads by its place."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v3 =~ $v1, $v4 =~ $v5, $v2 =~ $v6, $v7 =~ $v8, $v9 =~ $v8, $v10 =~ $v11, $v3 =~ $v12, $v3 =~ $v13, $v14 =~ $v15, $v7 =~ $v15, $v16 =~ $v17, $v18 =~ $v19, $v20 =~ $v19]"
+        parameters: {v0: "]", v1: "[\\]^]", v2: "^", v3: "\\", v4: "a", v5: "[a\\]^]", v6: "[\\^]", v7: "-", v8: "[a\\-z]", v9: "b", v10: "[", v11: "[\\[]", v12: "[\\\\]", v13: "[\\w]", v14: ".", v15: "[+--]", v16: "9", v17: "[0-9-z]", v18: "5", v19: "[0-9-\\/]", v20: "/"}
+        rows: [[true, true, false, true, true, true, false, true, true, false, false, true, true, true, true]]
+      - note: "A class within a class is joined to it, and a quoted text in one is its characters."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v3 =~ $v4, $v5 =~ $v4]"
+        parameters: {v0: "b", v1: "[a[bc]d]", v2: "[", v3: "]", v4: "[\\Qa]\\E]", v5: "Q"}
+        rows: [[true, false, true, false]]
+      - note: "Escapes of one character: \\n, \\t, \\r, \\f, \\a, \\e, \\xhh, \\x{h}, \\uhhhh, octal and control."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v5, $v6 =~ $v5, $v7 =~ $v8, $v9 =~ $v10, $v11 =~ $v12, $v13 =~ $v14, $v15 =~ $v16, $v15 =~ $v17, $v18 =~ $v19, $v18 =~ $v20, $v18 =~ $v21, $v4 =~ $v22, $v4 =~ $v23, $v6 =~ $v23, $v18 =~ $v24, $v25 =~ $v26, $v18 =~ $v26]"
+        parameters: {v0: "a\nb", v1: "a\\nb", v2: "n", v3: "\\n", v4: "\t", v5: "\\t", v6: "t", v7: "\r\n", v8: "\\r\\n", v9: "\f", v10: "\\f", v11: "\u0007", v12: "\\a", v13: "\u001b", v14: "\\e", v15: "ab", v16: "\\x61b", v17: "\\x61\\x62", v18: "a", v19: "\\x{61}", v20: "\\u0061", v21: "\\0141", v22: "\\cI", v23: "[\\t]", v24: "[\\x61-c]", v25: ".", v26: "\\x2e"}
+        rows: [[true, false, true, false, true, true, true, true, true, true, true, true, true, true, true, false, true, true, false]]
+      - note: "A quoted text, POSIX's classes, of ASCII, and the spaces: \\Q…\\E, \\p{…}, \\h, \\v and \\R."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v5 =~ $v6, $v7 =~ $v6, $v8 =~ $v9, $v10 =~ $v11, $v12 =~ $v13, $v14 =~ $v15, $v16 =~ $v15, $v16 =~ $v17, $v18 =~ $v17, $v19 =~ $v17, $v16 =~ $v20, $v18 =~ $v21, $v22 =~ $v23, $v16 =~ $v23]"
+        parameters: {v0: "a.b", v1: "\\Qa.b\\E", v2: "axb", v5: "ab", v6: "\\p{Alpha}+", v7: "a1", v8: "1", v9: "\\P{Alpha}", v10: "!", v11: "[\\p{Punct}]", v12: "F", v13: "\\p{XDigit}", v14: " ", v15: "\\h", v16: "\n", v17: "\\v", v18: "\u000b", v19: "v", v20: "\\H", v21: "[\\v-]", v22: "\r\n", v23: "\\R"}
+        rows: [[true, false, true, false, true, true, true, true, false, true, true, false, true, true, true, true]]
+      - note: "A negated class matches a line break that it doesn't name, with (?s) or without (#504)."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v0 =~ $v2, $v3 =~ $v4, $v0 =~ $v5, $v0 =~ $v6, $v0 =~ $v7, $v0 =~ $v8, $v0 =~ $v9, $v0 =~ $v10, $v0 =~ $v11, $v0 =~ $v12]"
+        parameters: {v0: "\n", v1: "[^a]", v2: "[^a]*", v3: "a\nb", v4: "a[^b]*b", v5: "[^\\n]", v6: "[^\\s]", v7: "(?s)[^a]", v8: "(?m)[^a]", v9: "[^\n]", v10: ".", v11: "(?s).", v12: "\\P{Alpha}"}
+        rows: [[true, true, true, false, false, true, true, false, false, true, true]]
+      - note: "$ before a line break that ends the text, where the pattern goes on to read it, and \\Z (#505)."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v0 =~ $v2, $v0 =~ $v3, $v4 =~ $v5, $v0 =~ $v6, $v4 =~ $v7]"
+        parameters: {v0: "a\n", v1: "a$\\n", v2: "a$", v3: "(a$|b)\\n", v4: "a", v5: "^a$|^b$", v6: "a\\Z\\n", v7: "a\\Z"}
+        rows: [[true, false, true, true, true, true]]
+      - note: "What (?x) skips: spaces and comments, in a class too."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v3, $v5 =~ $v6]"
+        parameters: {v0: "a.b", v1: "(?x) a \\. b # c\n", v2: "a1", v3: "(?x)[ a \\d ]+", v4: " ", v5: "a b", v6: "(?x)a\\ b"}
+        rows: [[true, true, false, true]]
+      - note: "A word boundary."
+        only: [neo4j, postgres, sqlite]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v3, $v0 =~ $v5]"
+        parameters: {v0: "ab", v1: "\\bab\\b", v2: "see ab now", v3: ".*\\bab\\b.*", v4: "see abs now", v5: "a\\Bb"}
+        rows: [[true, true, false, true]]
+      - note: "A quoted text is read as Java reads it, in a range and in a comment; and a group beside a class that ends in a backslash."
+        only: [neo4j, postgres, oracle]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v0 =~ $v3, $v4 =~ $v5, $v6 =~ $v5, $v7 =~ $v8, $v9 =~ $v8]"
+        parameters: {v0: "b", v1: "[\\Qa\\E-c]", v2: "-", v3: "[a-\\Qc\\E]", v4: "ab", v5: "(?x)a#\\Q\n\\Eb", v6: "a", v7: "\\a", v8: "[\\\\](?:a)", v9: "a"}
+        rows: [[true, false, true, true, false, true, false]]
+      - note: "A digit an escape writes after a backreference is no digit of its number, and an optional group gives back what it took."
+        only: [neo4j, postgres, oracle]
+        cypher: "RETURN ['aa2' =~ $p, $n =~ $p, 'aa2' =~ $q, $r =~ $o]"
+        parameters: {p: "(a)\\1\\x32", q: "(a)\\1\\Q2\\E", n: "a\n", r: "\r\n", o: "(?:\\R)?\\n"}
+        rows: [[true, false, true, true]]
+      - note: "\\R repeated never parts a carriage return from its line feed."
+        only: [neo4j, postgres]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v0 =~ $v3, $v0 =~ $v4, $v0 =~ $v5]"
+        parameters: {v0: "\r\n", v1: "\\R{2}", v2: "\r\n\n", v3: "\\R+", v4: "\\R+\\n", v5: "\\R\\n"}
+        rows: [[false, true, true, false, true]]
+      - note: "Refused: \\R repeated, on Oracle."
+        only: [oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "\\R{2}"}
+        error: true
+      - note: "Worked out: a negated class that holds a line break by a range or an escape, and one that holds a backslash and an n."
+        only: [neo4j, postgres]
+        cypher: "WITH $a + $b AS p, $a + $c AS q RETURN [$n =~ p, 'a' =~ p, $n =~ q, $t =~ ($a + $d)]"
+        parameters: {a: "[^", b: "\\x00-\\x1f]", c: "\\\\n]", d: "\\[a]", n: "\n", t: "b"}
+        rows: [[false, true, true, true]]
+      - note: "Written in the statement, over rows, and over the empty text."
+        only: [neo4j, sql]
+        cypher: "UNWIND ['', 'a1', 'a b', '1'] AS t RETURN t, t =~ '[\\\\w]*', t =~ '[^\\\\s]*', t =~ '\\\\p{Alpha}?', t =~ '\\\\Q\\\\E' ORDER BY t"
+        rows: [["", true, true, true, true], ["1", true, true, false, false], ["a b", false, false, false, false], ["a1", true, true, false, false]]
+      - note: "A line break a pattern writes, in a statement written over lines: written in it, and bound."
+        only: [neo4j, sql]
+        cypher: "UNWIND $texts AS t WITH t WHERE t =~ 'a\\\\nb' OR t =~ '\\\\R' OR t =~ $p WITH t ORDER BY t RETURN t LIMIT 9 UNION UNWIND $texts AS t WITH t WHERE t =~ '[\\\\x0b-\\\\x0d]x' RETURN t"
+        parameters: {texts: ["a\nb", "a b", "\r\n", "\n", " ", "\rx", "c\r\nd", "a   b"], p: "c\\r\\nd"}
+        rows: ["\n", "\r\n", "a\nb", "c\r\nd", "\rx"]
+        unordered: true
+      - note: "A pattern bound and read twice, and one that needs nothing written over beside it."
+        only: [neo4j, sql]
+        cypher: "UNWIND $texts AS t WITH t WHERE t =~ $p OR t =~ $q RETURN t, t =~ $p ORDER BY t"
+        parameters: {texts: ["a-1", "b b", "cc"], p: "[\\w-]+", q: "b.b"}
+        rows: [["a-1", true], ["b b", false], ["cc", true]]
+      - note: "(?m)'s ^ as the first character and $ as the last, on Oracle too."
+        only: [neo4j, sql]
+        cypher: "RETURN [$e =~ '(?m)^', $e =~ '(?m)$', $e =~ '(?m)^.*$', 'ab' =~ '(?m)^ab$']"
+        parameters: {e: ""}
+        rows: [[false, true, false, true]]
+      - note: "Refused: an intersection of classes."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "[a-z&&[b]]"}
+        error: true
+      - note: "Refused: a negated class within a class."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "[a[^b]]"}
+        error: true
+      - note: "Refused: a negated class that holds a negated one and more."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "[^\\P{Alpha}b]"}
+        error: true
+      - note: "Refused: a property of Unicode's."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "\\p{L}"}
+        error: true
+      - note: "Refused: \\X."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "\\X"}
+        error: true
+      - note: "Refused: a word boundary on Oracle."
+        only: [oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "\\ba"}
+        error: true
+      - note: "Refused: ^ under (?m) past the first character, on Oracle."
+        only: [oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "(?m)a\\n^b"}
+        error: true
+      - note: "Refused: a possessive quantifier, on Oracle, and by Postgres itself."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "a?+"}
+        error: true
+      - note: "Refused: $ under (?m) before the last, on Oracle."
+        only: [oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "(?m)a$\\nb"}
+        error: true
+      - note: "Refused as the statement runs, worked out: \\b."
+        only: [postgres, oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "\\", b: "ba"}
+        error: true
+      - note: "Refused as the statement runs, worked out: a class within a class."
+        only: [postgres, oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "[", b: "a[^b]]"}
+        error: true
+      - note: "Refused as the statement runs, worked out: \\x before a third digit, which Postgres reads."
+        only: [postgres]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "\\", b: "x61b"}
+        error: true
+      - note: "Refused as the statement runs, worked out: an escape in a class, on Oracle."
+        only: [oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "[", b: "\\w.]"}
+        error: true
+      - note: "Refused as the statement runs, worked out: \\n, on Oracle."
+        only: [oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "\\", b: "n"}
+        error: true
+      - note: "Refused as the statement runs, worked out: \\p, on Oracle."
+        only: [oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "\\", b: "p{Alpha}"}
+        error: true
+      - note: "Refused as the statement runs, worked out: ^ under (?m), on Oracle."
+        only: [oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "(", b: "?m)a\n^b"}
+        error: true
+      - note: "Worked out, and answered: what every store reads as Java does, and on Postgres a negated class over a line break."
+        only: [neo4j, sql]
+        cypher: "WITH $a + $b AS p RETURN ['a1' =~ p, 'b' =~ p]"
+        parameters: {a: "[a-c]", b: "\\d+\\.?"}
+        rows: [[true, false]]
+      - only: [neo4j, sql]
+        cypher: "WITH $a + $b AS p RETURN [$n =~ p, 'b' =~ p, 'a' =~ p]"
+        parameters: {a: "[^", b: "a]", n: "\n"}
+        rows: [[true, true, false]]
   - name: "A regular expression over the empty text"
     description: "The empty text matches a pattern that matches it whole, as Java's matches() reads it, and no other; a pattern that is null makes null. Oracle's empty text is null as SQL text, so its regular expressions gave null there (drivine4j#416)."
     steps:
@@ -1289,11 +1541,31 @@ cases:
         cypher: "RETURN [$a =~ $z, $ab =~ $z, $ab =~ $zb]"
         parameters: {a: "a", ab: "ab", z: "a\\z", zb: "a.\\z"}
         rows: [[true, false, true]]
-      - note: "Java's ^ under (?m) never matches at the input's end, which in the empty text is its start. Postgres's does, so it gives true (liberation-data/drivine-cypher-spec#227)."
-        only: [neo4j, oracle, sqlite]
-        cypher: "RETURN $e =~ $m"
-        parameters: {e: "", m: "(?m)^$"}
-        rows: [false]
+      - note: "Java's ^ under (?m) never matches at the input's end, which in the empty text is its start; without it, it does (liberation-data/drivine-cypher-spec#227)."
+        only: [neo4j, sql]
+        cypher: "RETURN [$e =~ $m, $e =~ $w, '' =~ '(?m)^$']"
+        parameters: {e: "", m: "(?m)^$", w: "^$"}
+        rows: [[false, true, false]]
+      - note: "Nor at the end of a text that ends in a line break, nor under (?ms), in a group or an alternative; a ^ before the end matches as it did. Oracle's ^ and $ match at a line break only where nothing reads past it, and over the empty text its ^ alone matches under (?m)."
+        only: [neo4j, postgres, sqlite]
+        cypher: "RETURN [$t =~ $p1, $t =~ $p2, $t =~ $p3, $t =~ $p4, $e =~ $p5, $e =~ $p6, $u =~ $p7, $u =~ $p8, $t =~ $p9, $t =~ $p10]"
+        parameters: {e: "", t: "a\n", u: "a\nb", p1: "(?m)a\n^", p2: "(?ms).*^", p3: "(?m)a\n(^|b)", p4: "(?im)A\n(?:^)", p5: "(?m)^", p6: "(?m)a|^", p7: "(?m)a\n^b", p8: "(?m)^a$\n^b$", p9: "(?m)^a\n", p10: "a\n"}
+        rows: [[false, false, false, false, false, false, true, true, true, true]]
+      - note: "A ^ that is escaped, or in a character class, is no anchor."
+        only: [neo4j, postgres, sqlite]
+        cypher: "UNWIND $patterns AS p RETURN '^' =~ p, 'a^' =~ p"
+        parameters: {patterns: ["(?m)\\^", "(?m)a\\^", "(?m)[a^]", "(?m)a[\\]^]", "(?m)[^b]", "(?m)^\\^", "(?m)\\\\^"]}
+        rows: [[true, false], [false, true], [true, false], [false, true], [true, false], [true, false], [false, false]]
+      - note: "Nor in a class that names another, that escapes a control character, or after a (?x) comment that writes a [, where # comments only under (?x). Java reads [[=a=]^] and [[.-.]^a] as a class within a class, with the same answers here."
+        only: [neo4j, postgres, sqlite]
+        cypher: "RETURN ['^' =~ $p1, '^' =~ $p2, '^' =~ $p3, 'a' =~ $p4, 'a' =~ $p5, '#' =~ $p6, $h =~ $p7]"
+        parameters: {p1: "(?m)[[=a=]^]", p2: "(?m)[[.a.]^]", p3: "(?m)[\\c]^]", p4: "(?m)[[.-.]^a]", p5: "(?mx)#[\n[]^a]", p6: "(?m)#", h: "#\n", p7: "(?m)#\n^"}
+        rows: [[true, true, true, true, true, true, false]]
+      - note: "A pattern worked out as the statement runs."
+        only: [neo4j, sql]
+        cypher: "UNWIND ['(?m)', ''] AS f RETURN f, $e =~ (f + '^$')"
+        parameters: {e: ""}
+        rows: [["(?m)", false], ["", true]]
       - note: "(?x) skips the whitespace written in a pattern, and only that."
         only: [neo4j, sql]
         cypher: "RETURN [$e =~ $x, $e =~ $xs, 'ab' =~ $xs]"
@@ -8663,6 +8935,32 @@ cases:
         cypher: "RETURN [1.0 / toFloat('-0'), 1.0 / toFloat('-0.0'), 1.0 / toFloat('-0x0p0')]"
         rows: [[{$float: "-Infinity"}, {$float: "-Infinity"}, {$float: "-Infinity"}]]
 
+  - name: "toInteger() of a truth value"
+    description: "toInteger(true) is 1 and toInteger(false) 0, where the SQL stores gave null."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger(true), toInteger(false), toInteger(1 = 1), toInteger(NOT true), toInteger(null)]"
+        rows: [[1, 0, 1, 0, null]]
+      - only: [neo4j, sql]
+        cypher: "WITH true AS t RETURN toInteger(t) + 1"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger($t), toInteger($f), toInteger($m.t)]"
+        parameters: {t: true, f: false, m: {t: true}}
+        rows: [[1, 0, 1]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [true, false, 'true', 'x', 2.7, '3', null] AS x RETURN toInteger(x)"
+        rows: [1, 0, null, null, 2, 3, null]
+      - only: [neo4j, sql]
+        cypher: "RETURN [x IN [true, false] | toInteger(x)]"
+        rows: [[1, 0]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toInteger(p.born > 1900) + toInteger(p.nope IS NULL)"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger(true) / 2.0, sum(toInteger(true))]"
+        rows: [[0.5, 1]]
+
   - name: "toInteger() of a list"
     description: "toInteger() of a list the statement makes fails each row it reads, as Neo4j plans it and fails it, where the SQL stores gave null (liberation-data/drivine4j#420); over no rows nothing fails, and of a list that is null it is null. Neo4j 2026.10.1: Invalid input for function 'toInteger()': Expected a String, Float, Integer or Boolean, got: List{…}."
     steps:
@@ -9295,3 +9593,108 @@ cases:
       - cypher: "UNWIND $rows AS r RETURN [r.`$t`, r.a] ORDER BY r.a"
         parameters: {rows: [{"$t": 1, "a": 1}, {"$t": 2, "a": 2}]}
         rows: [[1, 1], [2, 2]]
+
+  - name: "A float literal with a signed exponent"
+    description: "A float's exponent may carry a + sign: 1.0e+2 is 100.0."
+    steps:
+      - note: "Neo4j reads a + in a float's exponent, where the SQL stores' parser doesn't yet, and refuse it (drivine-cypher-spec#313)."
+        cypher: "RETURN [1.0e+2, 1e+2, 1.5E+3]"
+        only: [neo4j]
+        rows: [[100.0, 100.0, 1500.0]]
+
+  - name: "IN of a list that is null, written or a map's entry"
+    description: "x IN null is null in every context, as Neo4j has it: a WHERE keeps no row by it, nor by its NOT. Oracle read JSON's null as a list of one null, which a null value was equal to, and kept the row; Postgres failed it (cannot extract elements from a scalar) (#460). A list holding a null, an empty list and SQL's null of a property not there are answered as before."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, null AS s WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, null AS s WHERE NOT x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH 1 AS x, null AS s WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH 'a' AS x, null AS s WHERE NOT x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, $m.s AS s WHERE x IN s RETURN 1"
+        parameters: {m: {s: null}}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH 1 AS x, $m.s AS s WHERE x IN s RETURN 1"
+        parameters: {m: {s: null}}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH 1 AS x, $m.s AS s WHERE NOT x IN s RETURN 1"
+        parameters: {m: {s: null}}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, [] AS s WHERE NOT x IN s RETURN 1"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, null AS s RETURN [x IN s, 1 IN s, 'a' IN s, x IN [], 1 IN [null], 1 IN [1], 1 IN [2]]"
+        rows: [[null, null, null, false, null, true, false]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WHERE 1 IN p.none RETURN p.name"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WHERE NOT 1 IN p.none RETURN p.name"
+        rows: []
+
+  - name: "A text key of a list of one map"
+    description: "A text key, written, given or the row's, of a list is null on the SQL stores in a statement that only reads, where Neo4j fails it (see README.md), a list of one map among them: Oracle's lax JSON path read into the list's items and gave that map's entry (liberation-data/drivine-cypher-spec#488). A key of a map beside it is its entry, returned, aggregated, grouped by or compared with the node it holds."
+    steps:
+      - only: [sql]
+        cypher: "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x['a']"
+        rows: [null, 2]
+      - only: [sql]
+        cypher: "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x[$k]"
+        parameters: {k: "a"}
+        rows: [null, 2]
+      - only: [sql]
+        cypher: "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x.a"
+        rows: [null, 2]
+      - only: [sql]
+        cypher: "UNWIND [[{a: 1}, {a: 3}], {a: 2}] AS x RETURN x['a']"
+        rows: [null, 2]
+      - only: [sql]
+        cypher: "UNWIND $rows AS x RETURN x.a"
+        parameters: {rows: [[{a: 1}], {a: 2}]}
+        rows: [null, 2]
+      - only: [sql]
+        cypher: "UNWIND $rows AS t RETURN t.a.b"
+        parameters: {rows: [{a: [{b: 1}]}, {a: {b: 2}}]}
+        rows: [null, 2]
+      - note: "A key named as a temporal value's field, and a map projection's key."
+        only: [sql]
+        cypher: "UNWIND [[{year: 1}], {year: 2}] AS x RETURN x.year"
+        rows: [null, 2]
+      - only: [sql]
+        cypher: "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x {.a}"
+        rows: [{a: null}, {a: 2}]
+      - only: [sql]
+        cypher: "UNWIND [[{a: 1}], {a: 2}] AS x WITH x WHERE x.a = 1 RETURN count(*)"
+        rows: [0]
+      - only: [sql]
+        cypher: "RETURN [$p.l['a'], $p.l.a]"
+        parameters: {p: {l: [{a: 1}]}}
+        rows: [[null, null]]
+      - only: [sql]
+        cypher: "UNWIND [[{a: 1}], {a: 2}, {a: 2}] AS x RETURN sum(x.a), collect(x.a), max(x.a)"
+        rows: [[4, [2, 2], 2]]
+      - only: [sql]
+        cypher: "UNWIND [[{a: 1}], {a: 2}, {a: 2}] AS x RETURN x.a AS a, count(*) AS c ORDER BY a"
+        rows: [[2, 2], [null, 1]]
+      - note: "A key of a value that may be a list of one map holding a node, compared with the node by its identity."
+        only: [sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) UNWIND [true, false] AS b WITH p, b, CASE WHEN b THEN [{a: p}] ELSE {a: p} END AS v RETURN b, v.a = p ORDER BY b"
+        rows: [[false, true], [true, null]]
+      - note: "Neo4j, Memgraph and FalkorDB fail a key of a list."
+        only: [neo4j, memgraph, falkordb]
+        cypher: "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x.a"
+        error: true
+      - note: "Of rows given that are maps, or null, a key is each one's entry."
+        cypher: "UNWIND $rows AS x RETURN x.a"
+        parameters: {rows: [{a: 1}, null, {a: [2]}]}
+        rows: [1, null, [2]]
