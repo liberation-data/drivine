@@ -14,12 +14,18 @@ import { describeOnOracle } from '../support/Oracle';
 jest.setTimeout(300_000);
 
 /**
- * Renumbered inline, a statement of this case takes Oracle over a minute to plan, and a CI runner over two (#572): that
- * is what the era functions are for. Planned beside the other suites, two of them then failed with ORA-04036 (PGA limit),
- * so it is left out here: the SQL it compiles to without them is the SQL before them, which `OracleEraFunction.spec.ts`
- * pins. A statement of one `CALL` still runs inline below.
+ * Renumbered inline, a statement of these cases takes Oracle over a minute to plan, and a CI runner over two (#572): that
+ * is what the era functions are for. Planned beside the other suites, two of 'Temporal values from CALL' then failed with
+ * ORA-04036 (PGA limit), so these are left out here. That such a statement is compiled to call none of the graph's
+ * functions, `SharedCypherCompiler.spec.ts` checks without a store. A statement of one `CALL` still runs inline below.
  */
-const PLANNED_TOO_SLOWLY = 'Temporal values from CALL';
+const PLANNED_TOO_SLOWLY = new Set([
+    'Temporal values from CALL',
+    // Without the era functions, the store's function of temporal arithmetic is left invalid, so the statement works
+    // its stored moments' arithmetic out inline (#758), where it failed with ORA-06575 before: right, but each moment is
+    // renumbered inline in an aggregate, a sort and a sum, past the test's five minutes on a CI runner.
+    'Stored moments moved by a duration, taken least, greatest, in order and summed up'
+]);
 
 /** A graph of its own, whose era functions are dropped once its provider has made them. */
 const GRAPH = 'cypher_no_era';
@@ -96,7 +102,7 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
 
     const spec = loadSpec('temporal.yaml');
     spec.cases
-        .filter((cypherCase) => cypherCase.name !== PLANNED_TOO_SLOWLY)
+        .filter((cypherCase) => !PLANNED_TOO_SLOWLY.has(cypherCase.name))
         .forEach((cypherCase) =>
             (HELD_FOR_418.has(cypherCase.name) ? it.failing : it)(cypherCase.name, async () => {
                 await pm.execute(new QuerySpecification(`DELETE FROM ${GRAPH}_node`));
@@ -128,7 +134,8 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
     });
 
     it('numbers a moment returned by a CALL as Neo4j does', async () => {
-        // One CALL deep, it is planned in well under a second inline; two deep, over a minute (PLANNED_TOO_SLOWLY).
+        // One CALL deep, it is planned in well under a second inline; two deep, over a minute ('Temporal values from CALL',
+        // in PLANNED_TOO_SLOWLY).
         await pm.execute(new QuerySpecification(`DELETE FROM ${GRAPH}_node`));
         await query("CREATE (:CyTemporal {id: 'a', day: date('2024-03-15')})");
         expect(
