@@ -12,6 +12,7 @@ import { FirstConnection } from '@/connection/FirstConnection';
 import { ddlDeadlocked, whenNotContended } from '@/manager/Contention';
 import { QuerySpecification } from '@/query/QuerySpecification';
 import { INSPECT, maskedProperties, printable } from '@/connection/Masking';
+import { ensuringRefused } from '@/connection/StoreLayout';
 
 /** Connections to Postgres, from a pool of its own, through `pg`. */
 export class PostgresConnectionProvider implements ConnectionProvider {
@@ -68,7 +69,12 @@ export class PostgresConnectionProvider implements ConnectionProvider {
                     graph.tablesMade,
                     runOn(new PostgresConnection(it, new PostgresResultMapper(), graph.name))
                 );
-                return whenNotContended(async () => it.query(graph.ensuring), ddlDeadlocked);
+                try {
+                    return await whenNotContended(async () => it.query(graph.ensuring), ddlDeadlocked);
+                } catch (e) {
+                    // A store of an earlier version, and a user who may not bring it up to date, says what to do.
+                    throw ensuringRefused(e, 'Postgres', graph.name) ?? e;
+                }
             },
             (it, failure) => it.release(failure)
         );
