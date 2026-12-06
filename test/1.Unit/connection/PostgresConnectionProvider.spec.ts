@@ -3,6 +3,8 @@ import { PostgresConnection } from '@/connection/postgres/PostgresConnection';
 import { PostgresConnectionProvider } from '@/connection/postgres/PostgresConnectionProvider';
 import { DrivineLogger } from '@/logger';
 import { EventEmitter } from 'events';
+import * as StoreLayout from '@/backend/sql/StoreLayout';
+import { STORE_LAYOUT_URL } from '@/connection/StoreLayout';
 
 /** A pooled client as node-postgres gives one: it says, as an 'error', that the server ended its session. */
 const pooledClient = <T extends object>(client: T): T & EventEmitter => Object.assign(new EventEmitter(), client);
@@ -84,6 +86,43 @@ describe('PostgresConnectionProvider', () => {
         expect(second.blocks()).toEqual(1);
         expect(warn).toHaveBeenCalledTimes(2);
         warn.mockRestore();
+    });
+
+    /**
+     * A store an earlier version made, whose ensuring a user without DDL rights is refused (42501), is warned of with
+     * what to do (drivine-cypher-spec#346); a graph not made at all is not called an earlier version.
+     */
+    it.each([
+        ['made by an earlier version', '1', true],
+        ['not made', '0', false]
+    ])('should say what to do where the user may not ensure a graph %s', async (_, made, says) => {
+        const warn = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        const judged = jest.spyOn(StoreLayout, 'judgeLayout').mockResolvedValue(undefined);
+        try {
+            const client = pooledClient({
+                query: async (sql: string | { text: string }) => {
+                    const text = typeof sql === 'string' ? sql : sql.text;
+                    if (text.includes('pg_backend_pid')) {
+                        return Promise.resolve({ rows: [{ sid: 's.1' }] });
+                    }
+                    if (text.startsWith('SELECT count(*) AS "made"')) {
+                        return Promise.resolve({ rows: [{ made }] });
+                    }
+                    return Promise.reject(
+                        Object.assign(new Error('permission denied for schema public'), { code: '42501' })
+                    );
+                },
+                release: jest.fn()
+            });
+            const provider = new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, {}, 'pg_layout');
+            Object.assign(provider, { pool: { connect: async () => Promise.resolve(client) } });
+            await expect(provider.connect()).resolves.toBeDefined();
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(String(warn.mock.calls[0]![0]).includes(STORE_LAYOUT_URL)).toBe(says);
+        } finally {
+            judged.mockRestore();
+            warn.mockRestore();
+        }
     });
 
     /** A session whose id can't be read is handed back to the pool, closed, not kept from it (liberation-data/drivine#765). */

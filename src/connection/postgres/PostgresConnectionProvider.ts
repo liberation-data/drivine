@@ -72,8 +72,13 @@ export class PostgresConnectionProvider implements ConnectionProvider {
                 try {
                     return await whenNotContended(async () => it.query(graph.ensuring), ddlDeadlocked);
                 } catch (e) {
-                    // A store of an earlier version, and a user who may not bring it up to date, says what to do.
-                    throw ensuringRefused(e, 'Postgres', graph.name) ?? e;
+                    // A store of an earlier version, and a user who may not bring it up to date, says what to do. A
+                    // graph not made at all is of no earlier version: its user may simply not make tables.
+                    const refused = ensuringRefused(e, 'Postgres', graph.name);
+                    if (refused && Number((await it.query(graph.tablesMade)).rows[0]?.made) > 0) {
+                        throw refused;
+                    }
+                    throw e;
                 }
             },
             (it, failure) => it.release(failure)
