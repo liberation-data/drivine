@@ -87,8 +87,9 @@ export class OracleStoredFunctions {
 
     /**
      * Whether `connection` may call the function the graph `graph` works out `+`, `-`, `*` and `/` of a temporal value
-     * read from the store by, as {@link nullsEqual} asks of its own: asked of apart, as a store made by a version before
-     * it has the others.
+     * read from the store by, and the function of a list's text, `<graph>_list_text`, which the one flag gates
+     * (drivine-cypher-spec#346), as {@link nullsEqual} asks of its own: asked of apart, as a store made by a version
+     * before them has the others.
      *
      * @param database the database and the user the session is of, which with the graph keys what is remembered
      * @throws where calling it fails for any reason but there being no function it may call
@@ -101,8 +102,8 @@ export class OracleStoredFunctions {
             `${graph}_temporal_arith`,
             probe(graph, 'temporalArithmeticStored'),
             "Until the graph is ensured by such a user, an order of the query DSL by arithmetic of a property's value " +
-                "is refused, and a Cypher statement writes a list's text, toString()'s, where it reads it, which is " +
-                'longer to plan.',
+                "is refused, and a Cypher statement works out temporal arithmetic and writes a list's text, " +
+                "toString()'s, where it reads them, which is longer to plan.",
             'temporalArithmeticStored'
         );
     }

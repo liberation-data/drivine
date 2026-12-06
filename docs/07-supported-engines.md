@@ -94,9 +94,10 @@ when a statement would call one, and looks for it again a minute later. Without 
 writes, or the step of a `reduce`, compares two lists or maps that hold a null and differ as JSON as false, where Cypher
 may give null (`[null] = [1]`), and a read declares the function itself. Without the era functions, a statement gives
 the same rows, renumbering a year inline, but Oracle takes longer to plan one of temporal arithmetic: seconds, and over
-a minute for a moment two `CALL`s deep. Without `<graph>_temporal_arith` or `<graph>_list_text`, a Cypher statement
-writes a list's text inline, which Oracle takes longer to plan. A statement of the query DSL that would call one the session may not call is
-refused, saying which (see the notes below).
+a minute for a moment two `CALL`s deep. Without `<graph>_temporal_arith` or `<graph>_list_text`, which the compiler
+calls or not together, a Cypher statement works out temporal arithmetic and writes a list's text inline, which Oracle
+takes longer to plan. A statement of the query DSL that would call one the session may not call is refused, saying
+which (see the notes below).
 
 **A graph an earlier Drivine wrote.** Oracle, Postgres and SQLite hold each value in store layout 2, as the shared
 compiler writes it, and as drivine4j and drivine-python write it: a `Date` a save writes, and a temporal value a Cypher
