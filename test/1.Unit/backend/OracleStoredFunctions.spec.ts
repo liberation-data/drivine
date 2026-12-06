@@ -142,6 +142,27 @@ describe('Whether a session may call the graph function', () => {
         }
     });
 
+    it("names the functions of temporal arithmetic's flag that fail alone, and the arithmetic one where none does", async () => {
+        // A store an earlier version made has the arithmetic function and not the list's text one
+        // (drivine-cypher-spec#346): the probe calls both, then each alone.
+        const g = graph();
+        const warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        try {
+            const asked = session(904, 'found', 904, 942, 'found', 'found');
+            expect(await OracleStoredFunctions.temporalArithmetic(asked, 'db|me', g)).toBe(false);
+            expect(asked.execute).toHaveBeenCalledTimes(3);
+            expect(OracleStoredFunctions.temporalArithmeticMissing('db|me', g)).toEqual([`${g}_list_text`]);
+            expect(warned).toHaveBeenCalledWith(expect.stringContaining(`has no function ${g}_list_text, which`));
+            // Asked again, the probe fails and neither alone does: the arithmetic function is named, not the last found.
+            now += OracleStoredFunctions.ABSENT_FOR_MS;
+            expect(await OracleStoredFunctions.temporalArithmetic(asked, 'db|me', g)).toBe(false);
+            expect(asked.execute).toHaveBeenCalledTimes(6);
+            expect(OracleStoredFunctions.temporalArithmeticMissing('db|me', g)).toEqual([`${g}_temporal_arith`]);
+        } finally {
+            warned.mockRestore();
+        }
+    });
+
     it('remembers a yes for the era functions apart from a no for nulls_equal, and asks again of them once ensured', async () => {
         const g = graph();
         const asked = session(904, 904, 'found', 'found');

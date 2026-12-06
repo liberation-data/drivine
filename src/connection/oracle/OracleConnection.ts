@@ -12,7 +12,8 @@ import { CompiledSpecification, compiledSpecification, cypherParameters } from '
 import { CompiledRows } from '@/cypher/CompiledCypher';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
-import { OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
+import { missingListText } from '@/connection/StoreLayout';
+import { listed, OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
 import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedProperties';
 import { DrivineError } from '@/DrivineError';
 import { StoredFunctionCalls } from '@/backend/GraphStatement';
@@ -126,7 +127,12 @@ export class OracleConnection implements Connection {
             (await OracleStoredFunctions.nullsEqual(this.connection, this.database, this.graph));
         const era =
             !compiler.callsStoredEra || (await OracleStoredFunctions.era(this.connection, this.database, this.graph));
-        if (nullsEqual && era) {
+        // The function of temporal arithmetic and the list's text, toString()'s, which the one flag gates: a store made
+        // before the list's text function (drivine-cypher-spec#346) lacks it until the graph is ensured again.
+        const temporalArithmetic =
+            !compiler.callsStoredTemporalArithmetic ||
+            (await OracleStoredFunctions.temporalArithmetic(this.connection, this.database, this.graph));
+        if (nullsEqual && era && temporalArithmetic) {
             return compiled;
         }
         return compiledSpecification(
@@ -135,7 +141,8 @@ export class OracleConnection implements Connection {
                 name: this.graph,
                 indexedProperties,
                 nullsEqualStored: nullsEqual,
-                eraStored: era
+                eraStored: era,
+                temporalArithmeticStored: temporalArithmetic
             }),
             parameters
         );
@@ -158,7 +165,7 @@ export class OracleConnection implements Connection {
                 : []),
             ...(calls.temporalArithmetic &&
             !(await OracleStoredFunctions.temporalArithmetic(this.connection, this.database, calls.graph))
-                ? [`${calls.graph}_temporal_arith`]
+                ? OracleStoredFunctions.temporalArithmeticMissing(this.database, calls.graph)
                 : [])
         ];
         if (missing.length) {
@@ -181,15 +188,22 @@ export class OracleConnection implements Connection {
     ): Promise<any[]> {
         const compiled = new OracleSpecCompiler(finalized).compile();
         const hrStart = timerStart();
-        const result = await this.connection.execute<any>(compiled.statement, compiled.parameters, {
-            ...EXECUTE_OPTIONS,
-            autoCommit: !this.inTransaction,
-            // Oracle keeps a cursor's memory while the driver keeps its statement, and a compiled Cypher statement holds
-            // megabytes of it: about 4 MB, and over 20 MB where it reads a text past 32 KB. Kept in the driver's cache, 30
-            // statements a session, a few dozen ran the instance out of PGA (ORA-04036, liberation-data/drivine4j#313).
-            // Closed, its memory goes back. Drivine's own statements, a few the same each time, are still kept.
-            keepInStmtCache: !cypher
-        });
+        let result;
+        try {
+            result = await this.connection.execute<any>(compiled.statement, compiled.parameters, {
+                ...EXECUTE_OPTIONS,
+                autoCommit: !this.inTransaction,
+                // Oracle keeps a cursor's memory while the driver keeps its statement, and a compiled Cypher statement holds
+                // megabytes of it: about 4 MB, and over 20 MB where it reads a text past 32 KB. Kept in the driver's cache, 30
+                // statements a session, a few dozen ran the instance out of PGA (ORA-04036, liberation-data/drivine4j#313).
+                // Closed, its memory goes back. Drivine's own statements, a few the same each time, are still kept.
+                keepInStmtCache: !cypher
+            });
+        } catch (e) {
+            // A store made before the list's text function, toString()'s, which the session couldn't be told of by the
+            // probe (a function dropped since), says what to do about it.
+            throw (cypher && missingListText(e, this.graph, spec)) || e;
+        }
         new StatementLogger(this.sessionId()).log(spec, hrStart);
         const rows =
             result.rows ?? implicitRows(result.implicitResults?.[0] as any[] | undefined, cypher !== undefined);
@@ -299,9 +313,4 @@ function implicitRows(rows: any[] | undefined, exact: boolean): any[] {
         }
         return out;
     });
-}
-
-/** The names, the last joined by `and`, the others by commas, as OracleStoredFunctions names the era functions. */
-function listed(names: string[]): string {
-    return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
 }

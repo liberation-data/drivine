@@ -118,6 +118,162 @@ cases:
       - cypher: "RETURN toString(duration('PT-1.999999999S') * 4611686018427387904)"
         rows: ["PT-2562047786734191H-36M-29.572612096S"]
 
+  - name: "A temporal value of a map with a field that is null or of another kind"
+    description: "A duration made of a map leaves out a field that is null, and fails where every field is null; a date, a time or a moment takes a field that is null as its least, the year 0, the first month or day, and no time. A field that is no number fails, and so does a date's or a time's that is a float, NaN and the infinities among them. A duration's field that is NaN makes PT0S, and one that is an infinity fails as past its range. Each fails as Neo4j fails it, the first field written that is of another kind named, before a field that is null, NaN or an infinity counts. The SQL stores gave null for each (#534). Neo4j 2026.10.1's answers, recorded with cypher-shell; a map the statement writes is refused as it compiles (refusals.yaml). Memgraph and FalkorDB aren't pinned."
+    steps:
+      - note: "A duration's field that is null is left out, written, worked out or an item."
+        only: [neo4j, sql]
+        cypher: "WITH null AS d RETURN [toString(duration({days: null, hours: 1})), toString(duration({weeks: null, nanoseconds: 5})), toString(duration({days: d, hours: 1})), toString(duration({days: null, hours: 1, minutes: d}))]"
+        rows: [["PT1H", "PT0.000000005S", "PT1H", "PT1H"]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [null, 1] AS d RETURN toString(duration({days: d, hours: 1}))"
+        rows: ["PT1H", "P1DT1H"]
+      - note: "Every field null: Neo4j's 22N30, missing temporal unit."
+        only: [neo4j, sql]
+        cypher: "WITH null AS d RETURN duration({days: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH null AS d RETURN duration({days: d, hours: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1, null] AS d RETURN toString(duration({days: d}))"
+        error: true
+      - note: "A field that is no number: Neo4j's 22N40, Cannot assign 'days' of a STRING, a BOOLEAN, a LIST<INTEGER>, a Map, a DATE or a DURATION."
+        only: [neo4j, sql]
+        cypher: "WITH '5' AS d RETURN duration({days: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH true AS d RETURN duration({days: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH [1] AS d RETURN duration({days: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH {a: 1} AS d RETURN duration({days: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH date('2024-01-01') AS d RETURN duration({days: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN duration({days: duration('P1D')})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 'x' AS d RETURN duration({days: null, hours: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1, '1'] AS d RETURN toString(duration({days: d}))"
+        error: true
+      - note: "A field of another kind fails before one that is NaN makes PT0S."
+        only: [neo4j, sql]
+        cypher: "WITH 0.0 / 0.0 AS n, true AS b RETURN duration({days: n, hours: b})"
+        error: true
+      - note: "A field that is NaN makes PT0S, beside any other, an infinity among them."
+        only: [neo4j, sql]
+        cypher: "WITH 0.0 / 0.0 AS n, 1.0 / 0.0 AS i RETURN [toString(duration({days: n})), toString(duration({days: n, hours: 1})), toString(duration({years: n, days: 1})), toString(duration({seconds: n})), toString(duration({nanoseconds: n})), toString(duration({days: n, hours: null})), toString(duration({days: n, hours: i})), duration({days: n}).days]"
+        rows: [["PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S", 0]]
+      - note: "A field that is an infinity, or a float past a 64-bit integer's seconds: Neo4j's 22N28, an overflow."
+        only: [neo4j, sql]
+        cypher: "WITH 1.0 / 0.0 AS d RETURN duration({days: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH -1.0 / 0.0 AS d RETURN duration({days: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 1.0 / 0.0 AS i RETURN duration({days: 1, hours: i})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 1.0 / 0.0 AS d RETURN duration({months: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 1e300 AS d RETURN duration({days: d})"
+        error: true
+      - note: "A date's, a time's or a moment's field that is null is its least: the year 0, the first month or day, no time."
+        only: [neo4j, sql]
+        cypher: |
+          RETURN [toString(date({year: 2024, month: null, day: 1})), toString(date({year: 2024, month: 3, day: null})), toString(date({year: null})),
+                  toString(date({year: 2024, month: null, day: 31})), toString(localtime({hour: null})), toString(localtime({hour: 1, minute: null, second: 5})),
+                  toString(localtime({hour: null, minute: 5})), toString(localtime({hour: 1, minute: 2, second: 3, millisecond: null, microsecond: 5})),
+                  toString(time({hour: null, timezone: '+01:00'})), toString(datetime({year: 2024, month: 1, day: 1, hour: null})),
+                  toString(datetime({year: null, month: null, day: null, timezone: '+01:00'})), toString(localdatetime({year: null})),
+                  toString(localdatetime({year: 2024, month: 1, day: 1, hour: 1, minute: 2, second: 3, millisecond: null, microsecond: null, nanosecond: 7}))]
+        rows: [["2024-01-01", "2024-03-01", "0000-01-01", "2024-01-31", "00:00:00", "01:00:05", "00:05:00", "01:02:03.000005", "00:00:00+01:00", "2024-01-01T00:00:00Z", "0000-01-01T00:00:00+01:00", "0000-01-01T00:00:00", "2024-01-01T01:02:03.000000007"]]
+      - note: "Worked out as the statement runs, of the calendar's other fields, and laid over another value, or a truncation's."
+        only: [neo4j, sql]
+        cypher: |
+          WITH null AS n
+          RETURN [toString(date({year: 2024, month: n, day: 1})), toString(date({year: n})), toString(date({year: n, month: 2})), toString(localtime({hour: n})),
+                  toString(datetime({year: 2024, month: n, day: 1, hour: 1})), toString(localdatetime({year: 2024, month: 2, day: n, hour: 1})),
+                  toString(date({year: 2024, week: n})), toString(date({date: date('2024-03-05'), day: n})),
+                  toString(date.truncate('month', date('2024-03-05'), {day: n}))]
+        rows: [["2024-01-01", "0000-01-01", "0000-02-01", "00:00:00", "2024-01-01T01:00:00Z", "2024-02-01T01:00:00", "2024-01-01", "2024-03-01", "2024-03-01"]]
+      - note: "A week of the year 0. Oracle gives 0000-01-06, a difference in a week of the year 0 that #534 leaves as it was, not pinned here."
+        only: [neo4j, postgres, sqlite]
+        cypher: "WITH null AS n RETURN toString(date({year: n, week: 2}))"
+        rows: ["0000-01-10"]
+      - note: "A date's or a time's field that is no whole number, a float that is one, NaN and the infinities among them: Neo4j's 22N40, Cannot assign 'month' of a FLOAT, a STRING, a BOOLEAN, a LIST<INTEGER>, a Map or a DATE."
+        only: [neo4j, sql]
+        cypher: "WITH '1' AS m RETURN date({year: 2024, month: m})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 1.5 AS m RETURN date({year: 2024, month: m})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 2024.0 AS y RETURN date({year: y})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH true AS m RETURN date({year: 2024, month: m})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH [1] AS m RETURN date({year: 2024, month: m})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH {a: 1} AS m RETURN date({year: 2024, month: m})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH date('2024-01-01') AS m RETURN date({year: 2024, month: m})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 0.0 / 0.0 AS h RETURN localtime({hour: h})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 1.0 / 0.0 AS h RETURN localtime({hour: h})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 0.0 / 0.0 AS n RETURN localtime({hour: 1, minute: 2, second: 3, nanosecond: n})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 1.0 / 0.0 AS y RETURN datetime({year: y})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH '2' AS w RETURN date({year: 2024, week: w})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 2.0 AS w RETURN date({year: 2024, week: w})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH '1' AS d RETURN date({date: date('2024-03-05'), day: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 1.0 AS d RETURN date({date: date('2024-03-05'), day: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH '1' AS h RETURN localtime({time: localtime('01:02:03'), hour: h})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH '2' AS d RETURN date.truncate('month', date('2024-03-05'), {day: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 2.0 AS d RETURN date.truncate('month', date('2024-03-05'), {day: d})"
+        error: true
+      - note: "The first field written of another kind fails, before one after it."
+        only: [neo4j, sql]
+        cypher: "WITH true AS a, 'x' AS b RETURN date({year: 2024, month: a, day: b})"
+        error: true
+      - note: "A time zone that is null: Neo4j's 22N40, Cannot assign 'timezone' of a NULL."
+        only: [neo4j, sql]
+        cypher: "WITH null AS z RETURN datetime({year: 2024, timezone: z})"
+        error: true
+
   - name: "Adding durations"
     description: "A duration added to a moment lands on the month's last day if the day doesn't exist; durations add to each other."
     steps:
@@ -1130,7 +1286,7 @@ cases:
         rows: [{day: 3, year: 2020, hours: 4, timezone: "x"}]
 
   - name: "Arithmetic on temporal values read from the store"
-    description: "+, -, * and / of a temporal value read from the store, where the statement doesn't know its kind: Neo4j works it out, and so does each SQL store: Postgres and Oracle by the function of temporal arithmetic each keeps, whose body is its own arithmetic of values the statement knows to be temporal, and SQLite by the host function each library registers (drivine4j#418). Before, the SQL stores gave null."
+    description: "+, -, * and / of a temporal value read from the store, where the statement doesn't know its kind: Neo4j works it out, and so does each SQL store: Postgres and Oracle by the function of temporal arithmetic each keeps, whose body is its own arithmetic of values the statement knows to be temporal, and SQLite by the host function each library registers (drivine4j#418). Before, the SQL stores gave null. Arithmetic Cypher has none of, `n.d - 1` of a date or two moments added, which Neo4j fails as it runs, reaches no such function: a SQL store gives null in a statement that only reads, as it may work it out for a row another condition excludes, and fails one that writes (#455)."
     steps:
       - only: [neo4j, sql]
         cypher: |
@@ -1163,8 +1319,8 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal) RETURN [n.d1 + n.missing, n.missing - n.d1, n.d1 * n.missing]"
         rows: [[null, null, null]]
-      - note: "Two moments added, as no kind is: refused, as Neo4j refuses it."
-        only: [neo4j, sql]
+      - note: "Two moments added, as no kind is: Neo4j fails it as it runs. A SQL store gives null in a statement that only reads, as it may work it out for a row another condition excludes (#455)."
+        only: [neo4j]
         cypher: "MATCH (n:CyTemporal) RETURN n.at + n.at"
         error: true
       - note: "A duration divided by a float: Neo4j works it out in binary floating point (liberation-data/drivine-cypher-spec#254)."
@@ -1175,6 +1331,10 @@ cases:
         only: [sql]
         cypher: "MATCH (n:CyTemporal) RETURN toString(n.month / n.ratio)"
         rows: ["P12DT4H11M38.4S"]
+      - note: "Arithmetic Cypher has none of, of values read from the store: Neo4j fails it as it runs (two moments added, above). A SQL store gives null in a statement that only reads, as it may work it out for a row another condition excludes (#455)."
+        only: [sql]
+        cypher: "MATCH (n:CyTemporal) RETURN [n.at + n.at, n.newYear - 1, 1 + n.newYear, n.at * 2, n.newYear - n.at, n.month * n.month]"
+        rows: [[null, null, null, null, null, null]]
 
   - name: "A year past 9999 or before -9999"
     description: "A date or a moment worked out as a statement runs whose year is past 9999, or before the first year the store holds, fails on the SQL stores, where Neo4j gives it (#263). Postgres holds years from -4712 (4713 BC), Oracle from -4711, SQLite from -9999, each up to 9999. A value made of fields of a year the store doesn't hold fails by name; so does one worked out on Postgres or SQLite whose year is past 9999, where their texts wrote it wrong (####, or unsigned), or on SQLite before -9999; Oracle fails on such a year as it works it out, and Postgres and Oracle on one before their first. Working such years out is #264. A text written in the statement is read as it is."
@@ -2129,7 +2289,7 @@ cases:
         error: true
 
   - name: "A temporal value of a list, a number or a truth value"
-    description: "Neo4j fails a temporal function of a list, a number or a truth value as the statement runs, as no text and no map of its fields. The SQL stores gave null (drivine-cypher-spec#331); they refuse one the compiler knows by name (refusals.yaml, \"A temporal value of a list, a number or a truth value\"), and any other fails it by name as it runs, or gives null where it is null. Captured from Neo4j 2026.10.2."
+    description: "Neo4j fails a temporal function of a list, a number or a truth value as the statement runs, as no text and no map of its fields. The SQL stores gave null (drivine-cypher-spec#331); they refuse one the compiler knows by name (refusals.yaml, \"A temporal value of a list, a number or a truth value\"). One only read as the statement runs gives null in a statement that only reads, as Neo4j fails it only for a row its other conditions leave, where a SQL engine orders conditions as it likes, so a failure failed statements Neo4j runs for rows they exclude (#455); in a statement that writes it fails the statement, as Neo4j fails it. Captured from Neo4j 2026.10.2."
     steps:
       - only: [neo4j]
         cypher: "WITH collect([1]) AS l RETURN toString(localtime(l[0]))"
@@ -2165,26 +2325,34 @@ cases:
       - only: [neo4j]
         cypher: "RETURN toString(date(true))"
         error: true
-      - note: "One only read as the statement runs, an item of a list, fails the statement on the SQL stores, where it gave null."
+      - note: "One only read as the statement runs, an item of a list, is null on the SQL stores in a statement that only reads (#455)."
         only: [sql]
         cypher: "WITH collect([1]) AS l RETURN localtime(l[0])"
-        error: true
+        rows: [null]
       - only: [sql]
         cypher: "WITH [[1]] AS ls RETURN duration(ls[0])"
-        error: true
+        rows: [null]
       - only: [sql]
         cypher: "UNWIND [[1], [2]] AS l RETURN localtime(l)"
-        error: true
+        rows: [null, null]
       - only: [sql]
         cypher: "WITH collect(true) AS l RETURN date(l[0])"
-        error: true
+        rows: [null]
       - only: [sql]
         cypher: "WITH collect(5) AS l RETURN date(l[0])"
-        error: true
+        rows: [null]
       - only: [sql]
         cypher: "UNWIND $l AS m RETURN datetime(m)"
         parameters: {l: [2.5]}
+        rows: [null]
+      - note: "In a statement that writes it fails the statement on each, and nothing is written."
+        only: [neo4j, sql]
+        cypher: "UNWIND $l AS m CREATE (:CyTemporalKind {d: date(m)})"
+        parameters: {l: [5]}
         error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporalKind) RETURN count(n)"
+        rows: [0]
       - note: "A function's null is null, as of a function that gives a number where it gives one."
         only: [sql]
         cypher: "RETURN date(toFloat($x))"

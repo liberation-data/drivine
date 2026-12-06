@@ -20,7 +20,8 @@ import { QuerySpecification } from '@/query/QuerySpecification';
 function session(
     check: 'found' | number,
     era: 'found' | number = 'found',
-    arithmetic: 'found' | number = 'found'
+    arithmetic: 'found' | number = 'found',
+    listText: 'found' | number = 'found'
 ): { execute: jest.Mock } {
     const outcome = async (it: 'found' | number): Promise<unknown> =>
         it === 'found'
@@ -34,8 +35,14 @@ function session(
             if (sql.startsWith('SELECT ') && sql.includes("_era('0000-01-01')")) {
                 return outcome(era);
             }
-            if (sql.startsWith('SELECT ') && sql.includes("_temporal_arith('+', JSON(")) {
-                return outcome(arithmetic);
+            // The flag's probe calls both functions it gates; each one's statement calls it alone.
+            const callsArithmetic = sql.startsWith('SELECT ') && sql.includes("_temporal_arith('+', JSON(");
+            const callsListText = sql.startsWith('SELECT ') && sql.includes("_list_text(JSON('[1]'))");
+            if (callsArithmetic || callsListText) {
+                const failed = [callsArithmetic ? arithmetic : 'found', callsListText ? listText : 'found'].find(
+                    (it) => it !== 'found'
+                );
+                return outcome(failed ?? 'found');
             }
             return Promise.resolve({ rows: [] });
         })
@@ -145,13 +152,17 @@ describe('OracleConnection', () => {
             const it = session(nullsEqual, era);
             await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(cypher(BOTH));
             const run = it.execute.mock.calls.map(([sql]) => sql as string);
-            expect(run).toHaveLength(3);
+            // toString() of a property calls the list's text function where its value is a list, which the flag of
+            // temporal arithmetic gates (drivine-cypher-spec#346): asked of third.
+            expect(run).toHaveLength(4);
             expect(run[0]).toContain(`${g}_nulls_equal(JSON('[1]')`);
             expect(run[1]).toContain(`${g}_era('0000-01-01')`);
-            expect(run[2].includes(`${g}_nulls_equal(`)).toBe(callsNullsEqual);
-            expect(run[2].includes(`${g}_era(`) && run[2].includes(`${g}_era_date(`)).toBe(callsEra);
-            expect(run[2].includes(`${g}_era`)).toBe(callsEra);
-            expect(run[2].includes(') < 49 THEN REGEXP_REPLACE(')).toBe(!callsEra);
+            expect(run[2]).toContain(`${g}_list_text(JSON('[1]'))`);
+            const statement = run[3]!;
+            expect(statement.includes(`${g}_nulls_equal(`)).toBe(callsNullsEqual);
+            expect(statement.includes(`${g}_era(`) && statement.includes(`${g}_era_date(`)).toBe(callsEra);
+            expect(statement.includes(`${g}_era`)).toBe(callsEra);
+            expect(statement.includes(') < 49 THEN REGEXP_REPLACE(')).toBe(!callsEra);
         }
     );
 
@@ -241,8 +252,45 @@ describe('OracleConnection', () => {
                     backend.loadAllFragments(model, query.where, { orderBy: query.orderBy }).spec(query.bindings)
                 )
             ).rejects.toThrow(`calls ${g}_temporal_arith, a function the Oracle graph '${g}' keeps`);
-            expect(it.execute).toHaveBeenCalledTimes(1);
+            // The flag's probe, then each function it gates alone, to name the one the session may not call.
+            expect(it.execute).toHaveBeenCalledTimes(3);
         });
+
+        it("should be refused naming the list's text function where that is the one the session may not call", async () => {
+            // A store an earlier version made has the function of temporal arithmetic and not the list's text function
+            // (drivine-cypher-spec#346), which the same flag gates.
+            const g = graph();
+            const backend = new OracleBackend(new OracleGraph(g));
+            const model = new ModelRegistry().fragment(Metered);
+            const query = backend.renderQuery((q: any) => ({ orderBy: times(q.size, 2).asc() }), {
+                kind: 'NODE_FRAGMENT',
+                model
+            });
+            const it = session('found', 'found', 'found', 904);
+            await expect(
+                new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(
+                    backend.loadAllFragments(model, query.where, { orderBy: query.orderBy }).spec(query.bindings)
+                )
+            ).rejects.toThrow(`calls ${g}_list_text, a function the Oracle graph '${g}' keeps`);
+        });
+
+        it.each([
+            ["the list's text", 'found', 904],
+            ['temporal arithmetic', 904, 'found']
+        ] as const)(
+            "should compile toString() of a property to write a list's text inline where the session may not call the store's function of %s, which the one flag gates",
+            async (_, arithmetic, listText) => {
+                const g = graph();
+                const it = session('found', 'found', arithmetic, listText);
+                await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(
+                    cypher('MATCH (n:T) RETURN toString(n.l)')
+                );
+                const run = it.execute.mock.calls.map(([sql]) => sql as string);
+                const statement = run[run.length - 1]!;
+                expect(statement).not.toContain(`${g}_list_text(`);
+                expect(statement).not.toContain(`${g}_temporal_arith(`);
+            }
+        );
 
         it("should be refused, naming each of the graph's era functions, where it calls them and the session may not", async () => {
             const g = graph();

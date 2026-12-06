@@ -3788,7 +3788,7 @@ cases:
         rows: [[1, null]]
 
   - name: "A list read as a condition in a write is true where it holds an item"
-    description: "Neo4j reads a list as a condition as true where it holds an item, and false where it is empty; a statement that writes reads it so, where a read gives null (#445, #493)."
+    description: "Neo4j reads a list as a condition as true where it holds an item, and false where it is empty; a statement that writes reads it so, as one that only reads does (#445, #493)."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
@@ -3798,6 +3798,130 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = CASE WHEN n.l THEN 'y' ELSE 'n' END RETURN n.z"
         rows: ["y"]
+
+  - name: "A list or a map of open kind read as a condition"
+    description: "Neo4j reads a list whose kind the statement leaves open, a stored property, an item unwound from a list of values of any kind or a list parameter, as a condition as true where it holds an item and false where it is empty, and such a map as true, even an empty one. A SQL store gave null in a statement that only reads, and refused a list parameter in AND, OR, XOR and NOT; each reads them as Neo4j does (#445), as a statement that writes did (#493). Neo4j refuses a list or a map it types as one when it plans the statement (tail(), keys(), properties(), an UNWIND of a list of lists written), and so does each store, where it gave null, or in a statement that writes read it as a list (refusals.yaml holds the messages). A list beside a truth value written in AND, OR or XOR is the list itself, as the next case holds."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 1, l: ['a'], e: [], z: 'kept'}), (:CyWrite {i: 2, l: [], e: [], z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.l RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) RETURN [NOT n.l, NOT n.e, n.e XOR true, CASE WHEN n.l THEN 'y' ELSE 'n' END, n.l AND n.e, n.l OR n.e]"
+        rows: [[false, true, true, "y", false, true]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) RETURN [[x IN [n.l, n.e] WHERE x | size(x)], any(x IN [n.l, n.e] WHERE x), all(x IN [n.l, n.e] WHERE x), NOT coalesce(n.l, []), NOT reverse(n.e)]"
+        rows: [[[1], true, false, false, true]]
+      - note: "An item of a list of values of any kind: a map is true, even an empty one."
+        only: [neo4j, sql]
+        cypher: "UNWIND [[1], {a: 1}, [], {}, null] AS x WITH x WHERE x RETURN count(x)"
+        rows: [3]
+      - only: [neo4j, sql]
+        cypher: "RETURN [x IN [[1], {a: 1}, [], {}, null] | NOT x]"
+        rows: [[false, false, true, false, null]]
+      - note: "A list parameter, in AND, OR, XOR and NOT too."
+        only: [neo4j, sql]
+        cypher: "RETURN [$l AND true, $l OR false, NOT $l, $l XOR true]"
+        parameters: {l: [1]}
+        rows: [[true, true, false, false]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [$l AND true, $l OR false, NOT $l, $l XOR true]"
+        parameters: {l: []}
+        rows: [[false, false, true, true]]
+      - only: [neo4j, sql]
+        cypher: "WITH $l AS l WHERE l RETURN 1"
+        parameters: {l: []}
+        rows: []
+      - note: "Written by: the node whose list holds an item is set, and the other kept."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.l SET n.z = 'set'"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.i, n.z] ORDER BY n.i"
+        rows: [[1, "set"], [2, "kept"]]
+      - note: "Typed as a list when the statement is planned: refused, and nothing deleted."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE tail(n.l) DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN NOT keys(n)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN NOT properties(n)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [[1], []] AS x RETURN NOT x"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.l DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.i"
+        rows: [1]
+      - note: "A list beside a truth value written is the list itself (#555)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.l AND true"
+        rows: [["a"]]
+
+  - name: "A value of any kind beside a truth value written in AND, OR or XOR"
+    description: "Neo4j plans x AND true, x OR false and x XOR false as x, unchanged, where it types x as any value (a property, a parameter given a float or null, an item of a list or an entry of a map of such values, a coalesce() or a CASE of one, head() of a list of them, a variable bound to one), and x AND false as false and x OR true as true. A SQL store read x as a condition: a list a truth value, a number, a text or a temporal value null in a statement that only reads and a failure in one that writes; each gives what Neo4j gives (#555). What it gives is typed as a truth value, so + 1 of it is refused; x XOR true is NOT x, and a WHERE reads x as a condition, which a number fails."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 1, n: 1, t: 'x', l: ['a'], d: date('2024-01-01'), z: 0, b: false})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.n AND true, true AND n.t, n.l OR false, n.z XOR false, false XOR n.t, n.missing AND true, n.n AND NOT false, n.t OR (false AND n.b), n.b AND true]"
+        rows: [[1, "x", ["a"], 0, "x", null, 1, "x", false]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.n AND false, false AND n.t, n.l OR true, true OR n.d, n.missing AND false, n.missing OR true]"
+        rows: [[false, false, true, true, false, true]]
+      - note: "Of any kind still: an item, an entry, coalesce(), CASE, head(), a parameter given a float or null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [[n.n, 1][0] AND true, {a: n.t}.a OR false, coalesce(n.n, 1) AND true, CASE WHEN n.z = 0 THEN n.t END AND true, head([n.n]) AND true, (n.d AND true) = date('2024-01-01'), $f AND true, $z OR false]"
+        parameters: {f: 1.5, z: null}
+        rows: [[1, "x", 1, "x", 1, true, 1.5, null]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1, 'x', 0, null] AS v RETURN v AND true"
+        rows: [1, "x", 0, null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, n.n AND true AS v WHERE v = 1 RETURN [v, (n.t OR false) + 'y']"
+        rows: [[1, "xy"]]
+      - note: "A variable a WITH binds is typed as what it is bound to: one of any kind is folded, one Neo4j types as a number or a text is not."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.n AS v, coalesce(n.t, 'y') AS c, collect(n.n) AS l RETURN [v AND true, c OR false, l[0] AND true]"
+        rows: [[1, "x", 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, size(n.l) AS s SET n.w = s AND true"
+        error: true
+      - note: "Typed as a truth value when the statement is planned."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN (n.n AND true) + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, n.n AND true AS v RETURN v + 1"
+        error: true
+      - note: "Written: the value itself, or the truth value written."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.w = n.n AND true, n.v = n.t OR false, n.u = n.l AND true, n.s = n.n AND false"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) MERGE (m:CyWrite {i: 2, w: n.n AND true}) FOREACH (x IN [n.t OR false] | SET m.v = x) SET m.u = coalesce(n.missing AND true, n.l OR false)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.i, n.w, n.v, n.u, n.s] ORDER BY n.i"
+        rows: [[1, 1, "x", ["a"], false], [2, 1, "x", ["a"], null]]
+      - note: "XOR true is NOT of the other side, and a WHERE reads it as a condition: a number fails, nothing written or deleted."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) SET n.x = n.n XOR true"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) WHERE n.n AND true DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, n.n AND true AS v DETACH DELETE n RETURN collect(v)"
+        rows: [[1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [0]
 
   - name: "An index of its subject's kind writes and deletes"
     description: "The control of the cases before it."
@@ -3985,7 +4109,7 @@ cases:
         rows: [1]
 
   - name: "A value read as the statement runs, of another kind than a predicate or a property takes"
-    description: "A value whose kind the statement leaves open, a stored property or an item, read as a predicate (NOT, XOR, a WHERE) is null on a SQL store where it turns out no truth value. Neo4j fails where it is a number, a text or a temporal value (Don't know how to treat that as a predicate), but only for a row its other conditions leave, so a SQL store, which orders conditions as it likes, doesn't (#453; the next case pins it). A parameter given a value of another kind than AND, OR, IN or a property takes is refused as the statement compiles, as Neo4j refuses it when it plans the statement (drivine4j#420). Null stays null, and a truth value is read as it is. Four of Neo4j's answers aren't pinned: a list or a map read as a predicate, which a SQL store reads as null in a statement that only reads, where Neo4j reads a list as true where it holds an item and false where it is empty, and a map as true (#445), as a statement that writes reads them (#493); a property of a value of open kind that turns out no map fails on Neo4j (Type mismatch: expected a map), where a SQL store gives null (#446); a side of AND or OR that turns out no truth value, null on a SQL store, which Neo4j reads as any other predicate unless the other side is a literal, or is false and joined by AND (an OR whose other side is true still fails) (#451); and its IN reads a value of open kind that is no list as a list of it alone, as each SQL store does ('x' IN n.s of 'x' is true; Postgres failed it before #457)."
+    description: "A value whose kind the statement leaves open, a stored property or an item, read as a predicate (NOT, XOR, a WHERE) is null on a SQL store where it turns out no truth value. Neo4j fails where it is a number, a text or a temporal value (Don't know how to treat that as a predicate), but only for a row its other conditions leave, so a SQL store, which orders conditions as it likes, doesn't (#453; the next case pins it). A parameter given a value of another kind than AND, OR, IN or a property takes is refused as the statement compiles, as Neo4j refuses it when it plans the statement (drivine4j#420). Null stays null, and a truth value is read as it is. Three of Neo4j's answers aren't pinned (a list or a map read as a predicate is, by \"A list or a map of open kind read as a condition\", #445): a property of a value of open kind that turns out no map fails on Neo4j (Type mismatch: expected a map), where a SQL store gives null (#446); a side of AND or OR that turns out no truth value, null on a SQL store, which Neo4j reads as any other predicate unless the other side is a truth value written, as each store now reads it too (\"A value of any kind beside a truth value written in AND, OR or XOR\", #555); and its IN reads a value of open kind that is no list as a list of it alone, as each SQL store does ('x' IN n.s of 'x' is true; Postgres failed it before #457)."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {i: 1, v: 123, s: 'x', flag: true, tags: ['a', 'b']})"
@@ -4102,8 +4226,60 @@ cases:
         cypher: "MATCH (n:CyWrite) WHERE n.seen = 1 RETURN n.i"
         rows: [2]
 
+  - name: "Arithmetic and date() of a property that holds a number or a date on some nodes and a truth value, a text, a date or a list on others"
+    description: "A statement whose other conditions leave only nodes whose value arithmetic or date() takes runs, on Neo4j and on the SQL stores, whichever condition is written first, and in a statement that writes as in one that only reads: a SQL engine may work the value out for a node another condition excludes, and must not fail for it, as Oracle did (#455; #453 for a predicate). A node the statement keeps whose value they take none of fails a statement that writes, as on Neo4j, and is null in one that only reads."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 1, kind: 'num', value: 5}), (:CyWrite {i: 2, kind: 'num', value: 1}), (:CyWrite {i: 3, kind: 'text', value: 'x'}), (:CyWrite {i: 4, kind: 'flag', value: true}), (:CyWrite {i: 5, kind: 'dt', value: date('2024-01-01')}), (:CyWrite {i: 6, kind: 'dt', value: date('1990-01-01')}), (:CyWrite {i: 7, kind: 'moment', value: datetime('2024-01-01T10:00:00Z')}), (:CyWrite {i: 8, kind: 'list', value: [1, 2]})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'num' AND n.value + 1 > 2 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.value + 1 > 2 AND toLower(n.kind) = 'num' RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'num' AND n.value - 1 > 2 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.value - 1 > 2 AND toLower(n.kind) = 'num' RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'dt' AND date(n.value).year > 2000 RETURN n.i"
+        rows: [5]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE date(n.value).year > 2000 AND toLower(n.kind) = 'dt' RETURN n.i"
+        rows: [5]
+      - note: "In a statement that writes, the same: a node the other condition excludes doesn't fail it."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.value - 1 > 2 AND toLower(n.kind) = 'num' SET n.seen = 1"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE date(n.value).year > 2000 AND toLower(n.kind) = 'dt' SET n.seen = 2"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.seen IS NOT NULL RETURN [n.i, n.seen] ORDER BY n.i"
+        rows: [[1, 1], [5, 2]]
+      - note: "A node it keeps whose value arithmetic or date() takes none of fails it, as Neo4j fails it, and nothing is written."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'flag' SET n.seen = n.value + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'list' SET n.seen = date(n.value)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'dt' SET n.seen = n.value - 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'dt' SET n.seen = n.value - n.i"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.seen IS NOT NULL RETURN [n.i, n.seen] ORDER BY n.i"
+        rows: [[1, 1], [5, 2]]
+      - note: "In a statement that only reads, a SQL store gives null for it, where Neo4j fails it."
+        only: [sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) IN ['flag', 'list', 'moment'] RETURN [n.i, n.value + 1 IS NULL, date(n.value) IS NULL, n.value - 1 IS NULL] ORDER BY n.i"
+        rows: [[4, true, true, true], [7, true, false, true], [8, false, true, true]]
+
   - name: "A stored truth value beside a number"
-    description: "Arithmetic of a truth value a node holds and a number fails the statement as it runs, on Neo4j 2026.10.2 (Cannot add `Boolean` and `Long`) and on the SQL stores, where it gave null (liberation-data/drivine-cypher-spec#345). A number stored beside it is added as before. The graph engines other than Neo4j are not pinned here."
+    description: "Arithmetic of a truth value a node holds and a number fails the statement as it runs, on Neo4j 2026.10.2 (Cannot add `Boolean` and `Long`), and on the SQL stores in a statement that writes, which writes nothing (liberation-data/drivine-cypher-spec#345). In a statement that only reads a SQL store gives null, as Neo4j fails it only for a row its other conditions leave, where a SQL engine orders conditions as it likes, so a failure failed statements Neo4j runs for rows they exclude (#455). A number stored beside it is added as before. The graph engines other than Neo4j are not pinned here."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (n:CyWrite {flag: true}) WITH n RETURN n.flag + 1"
@@ -4113,10 +4289,13 @@ cases:
         rows: []
       - only: [sql]
         cypher: "MATCH (n:CyWrite {i: 1}) RETURN n.flag - 1"
+        rows: [null]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) SET n.x = n.flag - 1"
         error: true
       - only: [sql]
-        cypher: "MATCH (n:CyWrite {i: 1}) RETURN n.i + 1, 2 * n.i"
-        rows: [[2, 2]]
+        cypher: "MATCH (n:CyWrite {i: 1}) RETURN n.i + 1, 2 * n.i, n.x IS NULL"
+        rows: [[2, 2, true]]
 
   - name: "Arithmetic of a stored value in the properties of a relationship matched"
     description: "A relationship's properties matched, in a MERGE or an OPTIONAL MATCH, worked out of a value a node holds, are worked out for each row, and fail only where the row's value does: on Postgres every such statement failed as a truth value beside a number, whatever the values, as its planner worked out the failure of constants in the CASE before any row (liberation-data/drivine-cypher-spec#399)."
@@ -5540,7 +5719,7 @@ cases:
         note: "count of distinct doubles"
         rows: [6]
       - cypher: "MATCH (n:CyWrite) WHERE n.i IN [1, 2, 6, 7] RETURN n.k AS k, count(*) AS c ORDER BY k"
-        note: "grouped by a double. Oracle groups a number as JSON, through a decimal NUMBER, so 1e200 with -1e200 and 1e-200 with 1e-140 (drivine-cypher-spec#315)."
+        note: "grouped by a double. Oracle groups a number as JSON, through a decimal NUMBER, so 1e200 with -1e200 and 1e-200 with 1e-140 (drivine-cypher-spec#547)."
         except: [oracle]
         rows: [[-1.0e+200, 1], [1.0e-200, 1], [1.0e-140, 1], [1.0e+200, 1]]
 
@@ -5714,8 +5893,7 @@ cases:
       - note: "grouped by the value"
         cypher: "MATCH (n:CyWrite) WITH n.k AS k, count(*) AS c RETURN c ORDER BY c"
         rows: [2, 3]
-      - note: "WITH DISTINCT. SQLite keeps a number distinct by its text, so 1 from 1.0 and 0 from 0.0 (drivine-cypher-spec#315)."
-        except: [sqlite]
+      - note: "WITH DISTINCT"
         cypher: "MATCH (n:CyWrite) WITH DISTINCT n.k AS k RETURN count(*)"
         rows: [2]
       - note: "= a given -0.0"
@@ -5743,37 +5921,98 @@ cases:
         rows: [[-0.0, "-0.0"]]
 
   - name: "#309's remaining paths: a UNION's rows"
-    description: "A UNION keeps a double nearer 0 than a decimal holds apart from 0, and 1 and 1.0 as one, as Neo4j does. Oracle merges the double with 0, and SQLite keeps 1 and 1.0 apart, until #315."
+    description: "A UNION keeps a double nearer 0 than a decimal holds apart from 0, and 1 and 1.0 as one, as Neo4j does (drivine-cypher-spec#315)."
     steps:
       - cypher: "RETURN 1.0e-200 AS k UNION RETURN 0 AS k UNION RETURN 1 AS k UNION RETURN 1.0 AS k"
-        except: [oracle, sqlite]
         unordered: true
         rows: [1.0e-200, 0, 1]
+      - cypher: "RETURN 1 AS a, 'x' AS b UNION RETURN 1.0 AS a, 'x' AS b"
+        note: "Rows of several columns, one of them a number"
+        rows: [[1, "x"]]
+      - cypher: "RETURN 1.0e-200 AS a, 'x' AS b UNION RETURN 0 AS a, 'x' AS b"
+        unordered: true
+        rows: [[1.0e-200, "x"], [0, "x"]]
 
   - name: "#309's remaining paths: lists and maps holding 1 and 1.0"
-    description: "A list or a map holding 1 is one with one holding 1.0 in count(DISTINCT), as Neo4j does. SQLite counts them apart until #315."
+    description: "A list or a map holding 1 is one with one holding 1.0 in count(DISTINCT), grouped by, in DISTINCT, in a UNION and in collect(DISTINCT), as Neo4j does: the first of them is kept (drivine-cypher-spec#315)."
     steps:
       - cypher: "UNWIND [[1], [1.0], [2]] AS l RETURN count(DISTINCT l)"
-        except: [sqlite]
         rows: [2]
       - cypher: "UNWIND [{a: 1}, {a: 1.0}, {a: 2}] AS m RETURN count(DISTINCT m)"
-        except: [sqlite]
         rows: [2]
+      - cypher: "UNWIND [[1], [1.0], [2]] AS l WITH l, count(*) AS c RETURN c ORDER BY c"
+        rows: [1, 2]
+      - cypher: "UNWIND [{a: 1}, {a: 1.0}, {a: 2}] AS m WITH m, count(*) AS c RETURN c ORDER BY c"
+        rows: [1, 2]
+      - cypher: "UNWIND [[1], [1.0], [2]] AS l WITH DISTINCT l RETURN count(*)"
+        rows: [2]
+      - cypher: "UNWIND [[1], [1.0], [2]] AS l RETURN collect(DISTINCT l)"
+        rows: [[[1], [2]]]
+      - cypher: "RETURN COUNT { RETURN [1] AS k UNION RETURN [1.0] AS k }"
+        rows: [1]
+      - cypher: "RETURN COUNT { RETURN {a: 1} AS k UNION RETURN {a: 1.0} AS k }"
+        rows: [1]
 
   - name: "#309's remaining paths: a number past a decimal's range in a list or a map"
-    description: "A list or a map holding such a double is equal only to one holding that double, as Neo4j does. Oracle finds them equal to one holding 0 or the other sign until #315."
+    description: "A list or a map holding such a double is equal only to one holding that double, and a list is ordered and sorted by it, as Neo4j does: written, stored or given, in IN and beside a null (drivine-cypher-spec#315). On Oracle a statement that writes, and the step of a reduce(), call no function the query declares, and compare two such lists as JSON still, which finds them equal, and two that hold a null by the store's function, which reads their numbers as decimals (#537): those steps run on the other stores."
     steps:
       - cypher: "RETURN [[1.0e-200] = [0], {a: 1.0e-200} = {a: 0}, [1.0e200] = [-1.0e200]]"
-        except: [oracle]
         rows: [[false, false, false]]
+      - note: "Nested, equal to itself, an integer equal to its float, and <>"
+        cypher: "RETURN [[[1.0e-200]] = [[0]], {a: [1.0e-200]} = {a: [0]}, [1.0e-200] = [1.0e-200], [1] = [1.0], [1.0e-200] <> [0]]"
+        rows: [[false, false, true, true, true]]
+      - note: "Equal, holding a double and the empty text, alone and beside a null"
+        cypher: "RETURN [['', 1.5] = ['', 1.5], {a: '', b: 1.5} = {a: '', b: 1.5}, ['', 1.5, null] = ['', 1.5, null]]"
+        rows: [[true, true, null]]
+      - cypher: "CREATE (:CyWrite {i: 1, l: [1.0e-200]}), (:CyWrite {i: 2, l: [0]}), (:CyWrite {i: 3, l: [1.0e200]}), (:CyWrite {i: 4, l: [-1.0e200]}), (:CyWrite {i: 5, l: [1.0e-200]})"
+        rows: []
+      - note: "Two stored lists, ="
+        cypher: "MATCH (n:CyWrite), (m:CyWrite) WHERE n.i < m.i RETURN n.i, m.i, n.l = m.l ORDER BY n.i, m.i"
+        rows: [[1, 2, false], [1, 3, false], [1, 4, false], [1, 5, true], [2, 3, false], [2, 4, false], [2, 5, false], [3, 4, false], [3, 5, false], [4, 5, false]]
+      - note: "A stored list = a given one"
+        cypher: "MATCH (n:CyWrite) WHERE n.l = $p RETURN n.i ORDER BY n.i"
+        parameters: {p: [0]}
+        rows: [2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.l = $p RETURN n.i ORDER BY n.i"
+        parameters: {p: [-1.0e200]}
+        rows: [4]
+      - note: "A stored list <> a given one"
+        cypher: "MATCH (n:CyWrite) WHERE n.l <> $p RETURN n.i ORDER BY n.i"
+        parameters: {p: [0]}
+        rows: [1, 3, 4, 5]
+      - note: "A stored list IN a list of lists"
+        cypher: "MATCH (n:CyWrite) WHERE n.l IN [[0], [1.0e200]] RETURN n.i ORDER BY n.i"
+        rows: [2, 3]
+      - note: "Beside a null: null where no pair differs, false where one does"
+        cypher: "WITH $a AS a, $b AS b, $c AS c, $d AS d RETURN [a = b, c = d]"
+        parameters: {a: [1, null], b: [1.0, null], c: [1.0e-200, null], d: [0, null]}
+        rows: [[null, false]]
+      - note: "Ordered beside 0 and a number a decimal holds, in a comparison and nested"
+        cypher: "RETURN [[1.0e-200] < [1.0e-100], [1.0e-200] < [0], [0] < [1.0e-200], [[1.0e-200]] = [[0]]]"
+        rows: [[true, false, true, false]]
+      - note: "Sorted after 0 and before a number a decimal holds"
+        cypher: "UNWIND [[1.0e-100], [0], [1.0e-200]] AS l RETURN l ORDER BY l"
+        rows: [[0], [1.0e-200], [1.0e-100]]
+      - except: [oracle]
+        note: "In a statement that writes, which on Oracle compares two lists as JSON alone (#537)"
+        cypher: "MATCH (n:CyWrite {i: 1}) SET n.e = (n.l = [0]) RETURN n.e"
+        rows: [false]
+      - except: [oracle]
+        note: "In a reduce()'s step, which on Oracle compares two lists as JSON alone (#537)"
+        cypher: "RETURN reduce(s = true, x IN [[1.0e-200]] | x = [0])"
+        rows: [false]
+      - except: [oracle]
+        note: "In a reduce()'s step, two that hold a null, which on Oracle the store's function compares, its numbers as decimals (#537)"
+        cypher: "WITH $c AS c RETURN reduce(s = true, x IN [c] | x = [0, null])"
+        parameters: {c: [1.0e-200, null]}
+        rows: [false]
 
   - name: "#309's remaining paths: DISTINCT of float arithmetic"
-    description: "RETURN DISTINCT keeps 2 and 2.0 once, as Neo4j does. SQLite keeps them apart until #315."
+    description: "RETURN DISTINCT keeps 2 and 2.0 once, as Neo4j does (drivine-cypher-spec#315)."
     steps:
       - cypher: "CREATE (:CyWrite {k: 1}), (:CyWrite {k: 1.0})"
         rows: []
       - cypher: "MATCH (n:CyWrite) RETURN DISTINCT n.k + n.k AS s"
-        except: [sqlite]
         rows: [2]
 
   - name: "DISTINCT keeps the order its rows come in"
