@@ -15,9 +15,9 @@ jest.setTimeout(300_000);
 
 /**
  * Renumbered inline, a statement of these cases takes Oracle over a minute to plan, and a CI runner over two (#572): that
- * is what the era functions are for. Planned beside the other suites, two of them then failed with ORA-04036 (PGA limit),
- * so it is left out here: the SQL it compiles to without them is the SQL before them, which `OracleEraFunction.spec.ts`
- * pins. A statement of one `CALL` still runs inline below.
+ * is what the era functions are for. Planned beside the other suites, two of 'Temporal values from CALL' then failed with
+ * ORA-04036 (PGA limit), so these are left out here. That such a statement is compiled to call none of the graph's
+ * functions, `SharedCypherCompiler.spec.ts` checks without a store. A statement of one `CALL` still runs inline below.
  */
 const PLANNED_TOO_SLOWLY = new Set([
     'Temporal values from CALL',
@@ -134,7 +134,8 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
     });
 
     it('numbers a moment returned by a CALL as Neo4j does', async () => {
-        // One CALL deep, it is planned in well under a second inline; two deep, over a minute (PLANNED_TOO_SLOWLY).
+        // One CALL deep, it is planned in well under a second inline; two deep, over a minute ('Temporal values from CALL',
+        // in PLANNED_TOO_SLOWLY).
         await pm.execute(new QuerySpecification(`DELETE FROM ${GRAPH}_node`));
         await query("CREATE (:CyTemporal {id: 'a', day: date('2024-03-15')})");
         expect(
