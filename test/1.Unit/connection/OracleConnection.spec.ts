@@ -274,17 +274,23 @@ describe('OracleConnection', () => {
             ).rejects.toThrow(`calls ${g}_list_text, a function the Oracle graph '${g}' keeps`);
         });
 
-        it("should compile toString() of a property to write a list's text inline where the session may not call the store's function", async () => {
-            const g = graph();
-            const it = session('found', 'found', 'found', 904);
-            await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(
-                cypher('MATCH (n:T) RETURN toString(n.l)')
-            );
-            const run = it.execute.mock.calls.map(([sql]) => sql as string);
-            const statement = run[run.length - 1]!;
-            expect(statement).not.toContain(`${g}_list_text(`);
-            expect(statement).not.toContain(`${g}_temporal_arith(`);
-        });
+        it.each([
+            ["the list's text", 'found', 904],
+            ['temporal arithmetic', 904, 'found']
+        ] as const)(
+            "should compile toString() of a property to write a list's text inline where the session may not call the store's function of %s, which the one flag gates",
+            async (_, arithmetic, listText) => {
+                const g = graph();
+                const it = session('found', 'found', arithmetic, listText);
+                await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(
+                    cypher('MATCH (n:T) RETURN toString(n.l)')
+                );
+                const run = it.execute.mock.calls.map(([sql]) => sql as string);
+                const statement = run[run.length - 1]!;
+                expect(statement).not.toContain(`${g}_list_text(`);
+                expect(statement).not.toContain(`${g}_temporal_arith(`);
+            }
+        );
 
         it("should be refused, naming each of the graph's era functions, where it calls them and the session may not", async () => {
             const g = graph();
