@@ -82,8 +82,10 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
     <h2 id="until-it-is-ensured">Until the graph is ensured</h2>
     <ul>
         <li>
-            <strong>Postgres:</strong> a provider whose user may not ensure the graph fails on its first connection, with
-            an error that names the graph and links to this page. Ensure the graph as above, then connect again.
+            <strong>Postgres:</strong> connections are handed out as before, and Drivine warns once that it couldn't
+            ensure the graph. A statement that takes <code>toString()</code> of such a list fails, with an error that
+            names the graph and links to this page, and so does anything that ensures the graph itself as it starts, such
+            as drivine4j's object manager. Every other statement runs as before.
         </li>
         <li>
             <strong>Oracle:</strong> statements run. Drivine finds that the session may not call the function and
