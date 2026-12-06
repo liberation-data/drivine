@@ -197,9 +197,7 @@ export class OracleStoredFunctions {
         if (!this.warned.has(key)) {
             this.warned.add(key);
             this.logger.warn(
-                `The Oracle graph '${graph}' has no function ${listedNames(
-                    this.lacking.get(key) ?? [name]
-                )}, which the ` +
+                `The Oracle graph '${graph}' has no function ${listed(this.lacking.get(key) ?? [name])}, which the ` +
                     `graph is made with where its user may make a function (CREATE PROCEDURE, which the RESOURCE role ` +
                     `grants). ${lost}`
             );
@@ -227,7 +225,7 @@ function noFunction(graph: string): number[] {
     return storeStatements('oracle', graph).storedFunctions?.noFunction ?? [];
 }
 
-/** Names, as a sentence lists them: `a`, `a and b`, `a, b and c`. */
-function listedNames(names: string[]): string {
+/** Names, as a sentence lists them: `a`, `a and b`, `a, b and c`; what a warning and a refusal name functions by. */
+export function listed(names: string[]): string {
     return names.length <= 1 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }

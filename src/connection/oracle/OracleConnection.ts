@@ -13,7 +13,7 @@ import { CompiledRows } from '@/cypher/CompiledCypher';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
 import { missingListText } from '@/connection/StoreLayout';
-import { OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
+import { listed, OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
 import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedProperties';
 import { DrivineError } from '@/DrivineError';
 import { StoredFunctionCalls } from '@/backend/GraphStatement';
@@ -313,9 +313,4 @@ function implicitRows(rows: any[] | undefined, exact: boolean): any[] {
         }
         return out;
     });
-}
-
-/** The names, the last joined by `and`, the others by commas, as OracleStoredFunctions names the era functions. */
-function listed(names: string[]): string {
-    return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
 }
