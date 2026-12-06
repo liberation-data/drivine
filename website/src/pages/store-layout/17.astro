@@ -1,0 +1,84 @@
+---
+/**
+ * Store layout drivine:17, one page for all three libraries: Drivine for TypeScript, drivine4j and drivine-python each end
+ * the error they give for a graph that lacks `<graph>_list_text` with this page's address, so it keeps it. A later layout
+ * gets a page of its own beside this one (`/store-layout/18/`), and this page stays.
+ */
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+---
+
+<StarlightPage
+    hasSidebar={false}
+    frontmatter={{
+        title: 'Store layout drivine:17',
+        description:
+            'What Drivine 10 adds to a graph on Postgres and Oracle, who may add it, and how to ensure a graph an earlier Drivine made.'
+    }}
+>
+    <p>
+        Drivine 10 marks a graph on Postgres as store layout <code>drivine:17</code>, where the releases before it marked
+        it <code>drivine:16</code> or lower. The new layout adds one function to the graph on Postgres and on Oracle. It
+        rewrites no data: a graph an earlier Drivine made is read as it is once the graph is ensured. SQLite, Neo4j, Memgraph and FalkorDB
+        have nothing to add.
+    </p>
+
+    <h2 id="what-the-function-is-for">What <code>&lt;graph&gt;_list_text</code> is for</h2>
+    <p>
+        <code>toString()</code> of a list whose kind the statement doesn't know, such as a stored property, gives the
+        list's text as Neo4j writes it: <code>toString(n.tags)</code> of <code>['a', 'b']</code> is
+        <code>[a, b]</code>. The graph's function <code>&lt;graph&gt;_list_text</code> writes it: on Postgres
+        <code>&lt;graph&gt;_list_text(jsonb)</code>, on Oracle <code>&lt;graph&gt;_list_text(JSON)</code>, where
+        <code>&lt;graph&gt;</code> is the graph's name, as in its tables' names (<code>&lt;graph&gt;_node</code>).
+        Before Drivine 10, Postgres gave the list's JSON text there and Oracle gave null.
+    </p>
+
+    <h2 id="who-may-ensure-a-graph">Who may ensure a graph</h2>
+    <p>
+        Drivine ensures a graph on the first connection a provider makes to it: it makes what the graph lacks and marks
+        it. Adding the function takes rights that a user who only reads doesn't have:
+    </p>
+    <ul>
+        <li>
+            <strong>Postgres:</strong> the right to create a function in the graph's schema, and ownership of
+            <code>&lt;graph&gt;_node</code>, whose comment holds the layout. In practice, the user that made the graph.
+        </li>
+        <li>
+            <strong>Oracle:</strong> <code>CREATE PROCEDURE</code>, which the <code>RESOURCE</code> role grants, in the
+            graph's schema, as the graph's other functions take.
+        </li>
+    </ul>
+
+    <h2 id="ensure-the-graph">Ensure the graph</h2>
+    <ol>
+        <li>Upgrade the application to Drivine 10.</li>
+        <li>
+            Connect to the graph once as a user who may ensure it: start the application with that user's credentials,
+            or run any one statement through a provider built with them. The first connection adds
+            <code>&lt;graph&gt;_list_text</code> and, on Postgres, marks the graph <code>drivine:17</code>.
+        </li>
+        <li>
+            Check it. On Postgres,
+            <code>SELECT obj_description(to_regclass('&lt;graph&gt;_node'), 'pg_class');</code> gives
+            <code>drivine:17</code>. On Oracle, as the graph's owner,
+            <code>SELECT status FROM user_objects WHERE object_name = UPPER('&lt;graph&gt;_list_text');</code> gives
+            <code>VALID</code>.
+        </li>
+    </ol>
+    <p>
+        Connections after that, a read-only user's among them, find the graph ensured. On Oracle, a user who reads another
+        user's graph through synonyms needs <code>EXECUTE</code> on <code>&lt;graph&gt;_list_text</code> and a synonym
+        for it, as for the graph's other functions.
+    </p>
+
+    <h2 id="until-it-is-ensured">Until the graph is ensured</h2>
+    <ul>
+        <li>
+            <strong>Postgres:</strong> a provider whose user may not ensure the graph fails on its first connection, with
+            an error that names the graph and links to this page. Ensure the graph as above, then connect again.
+        </li>
+        <li>
+            <strong>Oracle:</strong> statements run. Drivine finds that the session may not call the function and
+            writes the list's text inside the statement instead, which makes the statement longer and slower to plan.
+        </li>
+    </ul>
+</StarlightPage>
