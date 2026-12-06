@@ -79,7 +79,7 @@ cases:
         result: 0
 
   - name: "drivine_add"
-    description: "drivine_add(a, b) is Cypher's a + b of two JSON values, as JSON text: NaN, as SQLite's JSON writes it, adds as a number, a sum of floats past a double's range is an infinity, written 9e999, and infinities of both signs sum to NaN; a text put together with NaN or an infinity writes it as Java does, and with a truth value as true or false (liberation-data/drivine-cypher-spec#341). Null where Cypher adds no such two, a map that is not exactly the tag of NaN among them, and a truth value beside a number, which Neo4j fails on as it runs: the compiled SQL fails first where it reads one beside a number the statement makes or gives (liberation-data/drivine-cypher-spec#345)."
+    description: "drivine_add(a, b) is Cypher's a + b of two JSON values, as JSON text: NaN, as SQLite's JSON writes it, adds as a number, a sum of floats past a double's range is an infinity, written 9e999, and infinities of both signs sum to NaN; a text put together with NaN or an infinity writes it as Java does, and with a truth value as true or false (liberation-data/drivine-cypher-spec#341). Null where Cypher adds no such two, a map that is not exactly the tag of NaN among them, and a truth value beside a number, which Neo4j fails on as it runs: the compiled SQL tests first where it reads one beside a number the statement makes or gives, and fails a statement that writes there (liberation-data/drivine-cypher-spec#345), where one that only reads gives null (#455)."
     pairs:
       writes.yaml: ["NaN worked out from stored infinities", "NaN and the infinities written"]
     steps:
@@ -142,7 +142,7 @@ cases:
       - function: "drivine_add"
         args: ['true', 'null']
         result: null
-      - note: "A truth value beside a number, which Neo4j fails on as it runs: null, as before (liberation-data/drivine-cypher-spec#341). The compiled SQL tests a side read beside a number the statement makes or gives for a truth value before it calls drivine_add (liberation-data/drivine-cypher-spec#345)."
+      - note: "A truth value beside a number, which Neo4j fails on as it runs: null, as before (liberation-data/drivine-cypher-spec#341). The compiled SQL tests a side read beside a number the statement makes or gives for a truth value before it calls drivine_add, which fails a statement that writes (liberation-data/drivine-cypher-spec#345) and is null in one that only reads (#455)."
         function: "drivine_add"
         args: ['true', '1']
         result: null
@@ -274,6 +274,128 @@ cases:
         args: ['null']
         result: 'null'
       - function: "drivine_canonical"
+        args: [null]
+        result: null
+
+  - name: "drivine_value_key"
+    description: "drivine_value_key(json) is a text that two JSON values Cypher finds equal share, and two it tells apart don't: drivine_canonical's, each map's keys in order, with each number in it, at any depth, written one way for its value. An integer is its digits; a float that is a whole number in a long's range, -2^63 up to but not 2^63, is the digits of that whole number, -0.0 among them 0; any other float as Java writes a double; an infinity 9e999 or -9e999, and NaN as SQLite's JSON writes it, as they are. A text, a truth value and a temporal value's tag, whose entries are texts, are themselves. Compiled SQL groups and compares a list or a map by it, so [1] and [1.0] are one, as in Neo4j, and never gives it back. Of JSON's null, the text given; of null, null."
+    pairs:
+      writes.yaml: ["#309's remaining paths: lists and maps holding 1 and 1.0"]
+    steps:
+      - function: "drivine_value_key"
+        args: ['[1.0]']
+        result: '[1]'
+      - note: "A zero of either sign, and a whole float, are the integer they equal."
+        function: "drivine_value_key"
+        args: ['[0.0,-0.0,0,1.00,-3.0]']
+        result: '[0,0,0,1,-3]'
+      - note: "At any depth, each map's keys in order."
+        function: "drivine_value_key"
+        args: ['{"b":[2.0,{"d":1.5,"c":-3.0}],"a":1}']
+        result: '{"a":1,"b":[2,{"c":-3,"d":1.5}]}'
+      - note: "Keys in order by their characters: a capital before a small letter."
+        function: "drivine_value_key"
+        args: ['{"b":1,"B":2,"a":3.0}']
+        result: '{"B":2,"a":3,"b":1}'
+      - note: "An integer past 2^53 is its digits, apart from the double nearest it; 2^53 + 1 written as a float is that double, 2^53."
+        function: "drivine_value_key"
+        args: ['[9007199254740993,9007199254740992.0,9007199254740991,9007199254740993.0]']
+        result: '[9007199254740993,9007199254740992,9007199254740991,9007199254740992]'
+      - note: "A float that is no whole number, or past a long's range, as Java writes it: 1e-200 is not 0."
+        function: "drivine_value_key"
+        args: ['[1e-200,1.0E-200,0.1,2.5,-1.5e300,1e19]']
+        result: '[1.0E-200,1.0E-200,0.1,2.5,-1.5E300,1.0E19]'
+      - note: "-2^63 is a long; 2^63, the float nearest a long's greatest, is past its range."
+        function: "drivine_value_key"
+        args: ['[-9223372036854775808.0,9223372036854775807.0]']
+        result: '[-9223372036854775808,9.223372036854776E18]'
+      - note: "An integer past a long's range is its digits."
+        function: "drivine_value_key"
+        args: ['[18446744073709551616]']
+        result: '[18446744073709551616]'
+      - note: "An infinity as SQLite's JSON writes it, either way."
+        function: "drivine_value_key"
+        args: ['[9e999,-9e999,9.0e+999]']
+        result: '[9e999,-9e999,9e999]'
+      - function: "drivine_value_key"
+        args: ['{"y":[{"$numberDouble":"NaN"}],"x":1.0}']
+        result: '{"x":1,"y":[{"$numberDouble":"NaN"}]}'
+      - note: "A temporal value's tag is itself, its keys in order; a text that spells a number stays a text."
+        function: "drivine_value_key"
+        args: ['[{"v":"2024-01-01","s":"10000020240101","$t":"date"},{"$t":"duration","v":"P1D"},"1.0","1",true,null]']
+        result: '[{"$t":"date","s":"10000020240101","v":"2024-01-01"},{"$t":"duration","v":"P1D"},"1.0","1",true,null]'
+      - note: "A number alone, which the compiled SQL keys by SQL, is keyed alike."
+        function: "drivine_value_key"
+        args: ['1.0']
+        result: '1'
+      - function: "drivine_value_key"
+        args: ['"a"']
+        result: '"a"'
+      - function: "drivine_value_key"
+        args: ['null']
+        result: 'null'
+      - function: "drivine_value_key"
+        args: [null]
+        result: null
+
+  - name: "drivine_list_text"
+    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, and a list as this writes one. Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Postgres and Oracle call a function of the store's whose body is the compiler's own SQL, and write alike. A list that holds a map, whose keys the other stores' SQL doesn't know, or a list nested three deep, fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
+    pairs:
+      queries.yaml: ["toString() of a list of open kind"]
+    steps:
+      - function: "drivine_list_text"
+        args: ['[1,2]']
+        result: '[1, 2]'
+      - function: "drivine_list_text"
+        args: ['[1.5,2.0]']
+        result: '[1.5, 2.0]'
+      - function: "drivine_list_text"
+        args: ['["a","b"]']
+        result: '[a, b]'
+      - function: "drivine_list_text"
+        args: ['[true,false]']
+        result: '[true, false]'
+      - note: "A temporal value's tag is its text, as Neo4j writes a temporal value in a list."
+        function: "drivine_list_text"
+        args: ['[{"$t":"date","s":"10000020240229","v":"2024-02-29"},{"$t":"duration","v":"P1DT2H"}]']
+        result: '[2024-02-29, P1DT2H]'
+      - note: "A text is written as it is: no quotes, and its own quotes kept."
+        function: "drivine_list_text"
+        args: ['["a\"b","c''d",""," x "]']
+        result: '[a"b, c''d, ,  x ]'
+      - function: "drivine_list_text"
+        args: ['[]']
+        result: '[]'
+      - note: "A float as Java writes a double; an integer past 2^53 as its digits."
+        function: "drivine_list_text"
+        args: ['[-0.0,1e20,0.1,1.0E-4,9007199254740993]']
+        result: '[-0.0, 1.0E20, 0.1, 1.0E-4, 9007199254740993]'
+      - note: "NaN and the infinities, as SQLite's JSON writes them, by Java's names."
+        function: "drivine_list_text"
+        args: ['[9e999,-9e999,{"$numberDouble":"NaN"}]']
+        result: '[Infinity, -Infinity, NaN]'
+      - note: "A list within, and a null."
+        function: "drivine_list_text"
+        args: ['[1,"a",["x",[2,"y"]],[1.0,null]]']
+        result: '[1, a, [x, [2, y]], [1.0, null]]'
+      - note: "A map's keys the other stores' SQL doesn't know (drivine-cypher-spec#301): it fails by name."
+        function: "drivine_list_text"
+        args: ['[1,{"a":1}]']
+        error: "toString() of a list or a map that holds a map read as the statement runs or a list nested deeper is not compiled to SQL yet: it holds a map"
+      - note: "Three lists deep is written; a fourth fails by name, as the compiler's SQL writes three."
+        function: "drivine_list_text"
+        args: ['[[[1]]]']
+        result: '[[[1]]]'
+      - function: "drivine_list_text"
+        args: ['[[[[1]]]]']
+        error: "it holds a list 3 deep"
+      - function: "drivine_list_text"
+        args: ['"a"']
+        result: null
+      - function: "drivine_list_text"
+        args: ['null']
+        result: null
+      - function: "drivine_list_text"
         args: [null]
         result: null
 
@@ -1238,4 +1360,4 @@ cases:
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 3
+        result: 5

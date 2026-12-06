@@ -7756,6 +7756,42 @@ cases:
         cypher: "WITH {a: 1} AS m RETURN toString(m)"
         rows: ["{a: 1}"]
 
+  - name: "toString() of a list of open kind"
+    description: "toString() of a value whose kind the statement leaves open, a node's or a relationship's property, coalesce() of one, or a variable an UNWIND binds, that is a list as the statement runs, is its text as Neo4j writes a list: each item as toString() writes it, a text without quotes, a float as Java writes a double, a temporal value as its text, null as null, after ', '. A SQL store gave its JSON text, and Oracle null (liberation-data/drivine-cypher-spec#346); it now writes it by a function the store keeps, called where the value is a list (see host.yaml's drivine_list_text)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (n:CyTest:Lists {i: [1, 2], f: [1.5, 2.0], s: ['a', 'b'], b: [true, false], d: [date('2024-02-29')], q: ['a\"b', \"c'd\"], e: [], g: [1e20, 0.1], big: [9007199254740993], w: ['', ' x '], z: [-0.0]})-[:HAS {l: [1, 2], s: ['a', 'b']}]->(:CyTest)"
+        rows: []
+      - note: "Neo4j 2026.10 gives these (captured)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:Lists) RETURN [toString(n.i), toString(n.f), toString(n.s), toString(n.b), toString(n.d), toString(n.q), toString(n.e), toString(n.g), toString(n.big), toString(n.w)]"
+        rows: [["[1, 2]", "[1.5, 2.0]", "[a, b]", "[true, false]", "[2024-02-29]", "[a\"b, c'd]", "[]", "[1.0E20, 0.1]", "[9007199254740993]", "[,  x ]"]]
+      - note: "Neo4j keeps -0.0's sign; a SQL store holds no negative zero (drivine4j#552, see \"A zero keeps the sign\")."
+        only: [neo4j]
+        cypher: "MATCH (n:Lists) RETURN toString(n.z)"
+        rows: ["[-0.0]"]
+      - only: [sql]
+        cypher: "MATCH (n:Lists) RETURN toString(n.z)"
+        rows: ["[0.0]"]
+      - note: "A relationship's list property, and coalesce() of a property."
+        only: [neo4j, sql]
+        cypher: "MATCH (:Lists)-[r:HAS]->() RETURN [toString(r.l), toString(r.s)]"
+        rows: [["[1, 2]", "[a, b]"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:Lists) RETURN [toString(coalesce(n.s, 'x')), toString(coalesce(n.nope, 'x')), toString(n.nope)]"
+        rows: [["[a, b]", "x", null]]
+      - note: "A variable an UNWIND binds to a list or a number, as Neo4j gives them (captured): a list within a list, a float and a null in one, and a temporal value in one."
+        only: [neo4j, sql]
+        cypher: "UNWIND [[1, 'a'], 2, ['x', [2, 'y']], [1.0, null], [date('2024-02-29')]] AS x RETURN toString(x)"
+        rows: ["[1, a]", "2", "[x, [2, y]]", "[1.0, null]", "[2024-02-29]"]
+      - note: "A map in a list of open kind: Neo4j writes it, as it writes toString([{a: 1}, 1]) (\"Lists, conversions and text tests\"); a SQL store fails by name, in the store's function on Postgres and Oracle, as a map's keys aren't known to its SQL (#301)."
+        only: [neo4j]
+        cypher: "UNWIND [[1, {a: 1}], 2] AS x RETURN toString(x)"
+        rows: ["[1, {a: 1}]", "2"]
+      - only: [sql]
+        cypher: "UNWIND [[1, {a: 1}], 2] AS x RETURN toString(x)"
+        error: true
+
   - name: "A walk sorted in a WITH"
     description: "A walk sorted by an expression of where it ends in a WITH, skipped and limited, keeps that order in the query that reads it."
     steps:
@@ -7804,6 +7840,27 @@ cases:
         rows: [[[{$repeat: "y", times: 5000}], "a"]]
       - cypher: "UNWIND [{a: 1, b: 2}, {b: 2, a: 1}] AS x RETURN collect(DISTINCT x)"
         rows: [[{a: 1, b: 2}]]
+
+  - name: "collect(DISTINCT) keeps a number by its value"
+    description: "collect(DISTINCT …) keeps 1 and 1.0 once, the first of them, and a double nearer 0 than a decimal holds apart from 0, as Neo4j does (drivine-cypher-spec#315)."
+    steps:
+      - cypher: "UNWIND [1, 1.0] AS x RETURN collect(DISTINCT x)"
+        rows: [[1]]
+      - cypher: "UNWIND [1.0e-200, 0, 1.0e-200] AS x RETURN collect(DISTINCT x)"
+        rows: [[1.0e-200, 0]]
+
+  - name: "A UNION in CALL { … } or COUNT { … } keeps a number by its value"
+    description: "A UNION in CALL { … } or COUNT { … } keeps 1 and 1.0 as one, and a double nearer 0 than a decimal holds apart from 0, as a statement's UNION does and as Neo4j does (drivine-cypher-spec#315)."
+    steps:
+      - cypher: "CALL { RETURN 1 AS k UNION RETURN 1.0 AS k } RETURN k"
+        rows: [1]
+      - cypher: "CALL { RETURN 1.0e-200 AS k UNION RETURN 0 AS k } RETURN k"
+        unordered: true
+        rows: [1.0e-200, 0]
+      - cypher: "RETURN COUNT { RETURN 1 AS k UNION RETURN 1.0 AS k }"
+        rows: [1]
+      - cypher: "RETURN COUNT { RETURN 1.0e-200 AS k UNION RETURN 0 AS k }"
+        rows: [2]
 
   - name: "A map parameter keyed with $"
     description: "A map parameter with a key that begins with $, such as extended JSON's $numberDouble, comes back the map it is, alone or beside a float that is a whole number."
@@ -8067,7 +8124,7 @@ cases:
         rows: [["NaN", "Infinity", "-Infinity"]]
 
   - name: "A truth value put together with a text or a list"
-    description: "+ puts a truth value together with a text, as its text, and with a list, as an item, as Neo4j 2026.10.2 gives each; with null it is null. The SQL stores gave null for a truth value beside a text (liberation-data/drivine-cypher-spec#341). Beside a number, a truth value or a map Neo4j refuses it as it plans the statement where it knows both kinds, as the SQL stores now do (refusals.yaml's \"Arithmetic of a value that isn't a number\"), and fails as it runs otherwise, as the SQL stores now do where a truth value is read beside a number the statement makes or gives (liberation-data/drivine-cypher-spec#345): they gave null. Read beside a value of a kind left open as well, a truth value still gives null on the SQL stores. The graph engines other than Neo4j are not pinned here."
+    description: "+ puts a truth value together with a text, as its text, and with a list, as an item, as Neo4j 2026.10.2 gives each; with null it is null. The SQL stores gave null for a truth value beside a text (liberation-data/drivine-cypher-spec#341). Beside a number, a truth value or a map Neo4j refuses it as it plans the statement where it knows both kinds, as the SQL stores now do (refusals.yaml's \"Arithmetic of a value that isn't a number\"), and fails as it runs otherwise. A truth value read beside a number the statement makes or gives is null on the SQL stores in a statement that only reads, as Neo4j fails it only for a row its other conditions leave, where a SQL engine orders conditions as it likes, so a failure failed statements Neo4j runs for rows they exclude (#455); in a statement that writes it fails the statement, as Neo4j fails it (writes.yaml, \"A stored truth value beside a number\"; #345). Read beside a value of a kind left open as well, a truth value gives null on the SQL stores. The graph engines other than Neo4j are not pinned here."
     steps:
       - only: [neo4j, sql]
         cypher: "RETURN 'a' + true"
@@ -8094,18 +8151,28 @@ cases:
         cypher: "UNWIND $l AS b RETURN 'a' + b"
         parameters: {l: [true]}
         rows: ["atrue"]
-      - note: "Read beside a number, a truth value fails the statement, on Neo4j as it plans it or as it runs, and on the SQL stores as it runs, where they gave null (liberation-data/drivine-cypher-spec#345). They test the side read alone: #341's test of each side's kind in every + made a sum of sums too long."
-        only: [neo4j, sql]
+      - note: "Read beside a number, a truth value fails the statement on Neo4j, as it plans it or as it runs. The SQL stores give null in a statement that only reads (#455). They test the side read alone: #341's test of each side's kind in every + made a sum of sums too long."
+        only: [neo4j]
         cypher: "UNWIND $l AS b RETURN b + 1"
         parameters: {l: [true]}
         error: true
-      - only: [neo4j, sql]
+      - only: [sql]
+        cypher: "UNWIND $l AS b RETURN b + 1"
+        parameters: {l: [true]}
+        rows: [null]
+      - only: [neo4j]
         cypher: "WITH collect(true) AS l RETURN l[0] - 1"
         error: true
+      - only: [sql]
+        cypher: "WITH collect(true) AS l RETURN l[0] - 1"
+        rows: [null]
       - note: "Of items of two kinds, Neo4j fails as it runs: Cannot add `Boolean` and `Long`."
-        only: [neo4j, sql]
+        only: [neo4j]
         cypher: "UNWIND [1, true] AS b RETURN b + 1"
         error: true
+      - only: [sql]
+        cypher: "UNWIND [1, true] AS b RETURN b + 1"
+        rows: [2, null]
       - only: [neo4j, sql]
         cypher: "UNWIND [null] AS b RETURN b + 1"
         rows: [null]
@@ -8113,19 +8180,19 @@ cases:
         only: [sql]
         cypher: "UNWIND $l AS b RETURN 1.5 + b"
         parameters: {l: [true]}
-        error: true
+        rows: [null]
       - only: [sql]
         cypher: "UNWIND $l AS b RETURN b * 2"
         parameters: {l: [false]}
-        error: true
+        rows: [null]
       - only: [sql]
         cypher: "UNWIND $l AS b RETURN 2 / b"
         parameters: {l: [true]}
-        error: true
+        rows: [null]
       - only: [sql]
         cypher: "RETURN $m.b + 1"
         parameters: {m: {b: true}}
-        error: true
+        rows: [null]
       - note: "A number or null read beside a number is added as before."
         only: [sql]
         cypher: "UNWIND $l AS b RETURN b + 1"
