@@ -39,7 +39,8 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
     </p>
     <ul>
         <li>
-            <strong>Postgres:</strong> the right to create a function in the graph's schema, and ownership of
+            <strong>Postgres:</strong> <code>CREATE</code> on the graph's schema, and ownership of the graph's tables and
+            functions: ensuring adds its tables' indexes where they lack them, replaces its functions and comments on
             <code>&lt;graph&gt;_node</code>, whose comment holds the layout. In practice, the user that made the graph.
         </li>
         <li>
@@ -65,7 +66,9 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
         </li>
     </ol>
     <p>
-        Connections after that, a read-only user's among them, find the graph ensured. On Oracle, a user who reads another
+        Connections after that, a read-only user's among them, find the graph ensured. On Postgres, a new function may be
+        called by every user unless the schema's default privileges revoke <code>EXECUTE</code> from
+        <code>PUBLIC</code>; then grant it on <code>&lt;graph&gt;_list_text</code>. On Oracle, a user who reads another
         user's graph through synonyms needs <code>EXECUTE</code> on <code>&lt;graph&gt;_list_text</code> and a synonym
         for it, as for the graph's other functions.
     </p>
@@ -79,6 +82,8 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
         <li>
             <strong>Oracle:</strong> statements run. Drivine finds that the session may not call the function and
             writes the list's text inside the statement instead, which makes the statement longer and slower to plan.
+            The same check gates the graph's function of temporal arithmetic, so until then arithmetic on a date, time or
+            duration read from the graph, of a kind the statement doesn't know, fails with an error that says so.
         </li>
     </ul>
 </StarlightPage>
