@@ -84,11 +84,11 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
     });
 
     /**
-     * Held until a statement is compiled to call the store's function of temporal arithmetic only where the session may
-     * (#758): that function calls the era functions this suite drops, so it is left invalid (ORA-06575).
+     * The store's function of temporal arithmetic calls the era functions this suite drops, so it is left invalid, and a
+     * statement is compiled to call none of it (#758). Arithmetic on a temporal value read from the store, of a kind the
+     * statement doesn't know, then fails by name, as drivine4j holds it on Oracle (liberation-data/drivine4j#418).
      */
-    const HELD_FOR_758 = new Set([
-        'Zoned kind in a list, and in a list of lists',
+    const HELD_FOR_418 = new Set([
         'Arithmetic on temporal values read from the store',
         'A nanosecond past the microsecond',
         'A duration divided, and its seconds written'
@@ -98,7 +98,7 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
     spec.cases
         .filter((cypherCase) => cypherCase.name !== PLANNED_TOO_SLOWLY)
         .forEach((cypherCase) =>
-            (HELD_FOR_758.has(cypherCase.name) ? it.failing : it)(cypherCase.name, async () => {
+            (HELD_FOR_418.has(cypherCase.name) ? it.failing : it)(cypherCase.name, async () => {
                 await pm.execute(new QuerySpecification(`DELETE FROM ${GRAPH}_node`));
                 if (spec.graph) {
                     await query(spec.graph);
