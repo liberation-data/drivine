@@ -48,7 +48,13 @@ export interface MarkerStatements {
 
 /** On Oracle, the statement that finds whether a session may call each of the graph's functions, by compiler flag. */
 export interface StoredFunctions {
+    /** For each compiler flag, the statement that calls every function the flag lets the compiler call. */
     probes: Record<string, string>;
+    /**
+     * For each compiler flag, each function it gates by its name, and a statement that calls that one alone, so a session
+     * found to call none is told which it lacks (drivine-cypher-spec#346).
+     */
+    functions?: Record<string, Record<string, string>>;
     /** The Oracle error numbers that mean a probe's function may not be called. */
     noFunction: number[];
 }

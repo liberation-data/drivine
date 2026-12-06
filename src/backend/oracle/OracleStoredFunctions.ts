@@ -34,6 +34,12 @@ export class OracleStoredFunctions {
     /** The function, and the database, user and graph, of each session that was said to have none. */
     private static readonly warned = new Set<string>();
 
+    /**
+     * Of a flag that gates several functions, the functions found missing when its probe failed, by the key of
+     * {@link absent}: what the warning and a refusal name.
+     */
+    private static readonly lacking = new Map<string, string[]>();
+
     /** Milliseconds, as `performance.now()` counts them: replaced by a test that lets {@link ABSENT_FOR_MS} pass. */
     static clock: () => number = () => performance.now();
 
@@ -95,7 +101,9 @@ export class OracleStoredFunctions {
             `${graph}_temporal_arith`,
             probe(graph, 'temporalArithmeticStored'),
             "Until the graph is ensured by such a user, an order of the query DSL by arithmetic of a property's value " +
-                'is refused.'
+                "is refused, and a Cypher statement writes a list's text, toString()'s, where it reads it, which is " +
+                'longer to plan.',
+            'temporalArithmeticStored'
         );
     }
 
@@ -109,9 +117,39 @@ export class OracleStoredFunctions {
     }
 
     /**
+     * The functions of the flag of temporal arithmetic that the session `database` was last found unable to call on
+     * `graph`, each called alone: `<graph>_temporal_arith`, `<graph>_list_text` or both (drivine-cypher-spec#346); the
+     * arithmetic function where none was found, or none of them failed alone.
+     */
+    static temporalArithmeticMissing(database: string, graph: string): string[] {
+        return this.lacking.get(`${graph}_temporal_arith|${database}|${graph}`) ?? [`${graph}_temporal_arith`];
+    }
+
+    /**
+     * The functions `flag` gates that `connection` may not call, each called alone by the module's statement for it
+     * (`storedFunctions.functions`), in the module's order.
+     */
+    private static async each(connection: Executes, graph: string, flag: string): Promise<string[]> {
+        const each = storeStatements('oracle', graph).storedFunctions?.functions?.[flag] ?? {};
+        const missing: string[] = [];
+        for (const [fn, statement] of Object.entries(each)) {
+            try {
+                await connection.execute(statement);
+            } catch (e) {
+                if (!noFunction(graph).includes((e as { errorNum?: number }).errorNum ?? -1)) {
+                    throw e;
+                }
+                missing.push(fn);
+            }
+        }
+        return missing;
+    }
+
+    /**
      * Whether `connection` may call `name`, the function or functions of `graph` that `query` calls, saying `lost`, what
      * a statement does without them, once where it may not. Remembered by the function, as well as the database, the
-     * user and the graph: a store made by an earlier version may have one function and not another.
+     * user and the graph: a store made by an earlier version may have one function and not another. Where `flag` gates
+     * several functions, each is called alone before it is said, so the warning names those the session may not call.
      */
     private static async asked(
         connection: Executes,
@@ -119,7 +157,8 @@ export class OracleStoredFunctions {
         graph: string,
         name: string,
         query: string,
-        lost: string
+        lost: string,
+        flag?: string
     ): Promise<boolean> {
         const key = `${name}|${database}|${graph}`;
         if (this.callable.has(key)) {
@@ -146,11 +185,22 @@ export class OracleStoredFunctions {
             return true;
         }
         this.absent.set(key, now + this.ABSENT_FOR_MS);
+        if (flag !== undefined) {
+            const found = await this.each(connection, graph, flag);
+            if (found.length > 0) {
+                this.lacking.set(key, found);
+            } else {
+                this.lacking.delete(key);
+            }
+        }
         if (!this.warned.has(key)) {
             this.warned.add(key);
             this.logger.warn(
-                `The Oracle graph '${graph}' has no function ${name}, which the graph is made with where its user may ` +
-                    `make a function (CREATE PROCEDURE, which the RESOURCE role grants). ${lost}`
+                `The Oracle graph '${graph}' has no function ${listedNames(
+                    this.lacking.get(key) ?? [name]
+                )}, which the ` +
+                    `graph is made with where its user may make a function (CREATE PROCEDURE, which the RESOURCE role ` +
+                    `grants). ${lost}`
             );
         }
         return false;
@@ -174,4 +224,9 @@ function probe(graph: string, flag: string): string {
  */
 function noFunction(graph: string): number[] {
     return storeStatements('oracle', graph).storedFunctions?.noFunction ?? [];
+}
+
+/** Names, as a sentence lists them: `a`, `a and b`, `a, b and c`. */
+function listedNames(names: string[]): string {
+    return names.length <= 1 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }

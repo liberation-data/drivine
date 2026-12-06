@@ -126,7 +126,12 @@ export class OracleConnection implements Connection {
             (await OracleStoredFunctions.nullsEqual(this.connection, this.database, this.graph));
         const era =
             !compiler.callsStoredEra || (await OracleStoredFunctions.era(this.connection, this.database, this.graph));
-        if (nullsEqual && era) {
+        // The function of temporal arithmetic and the list's text, toString()'s, which the one flag gates: a store made
+        // before the list's text function (drivine-cypher-spec#346) lacks it until the graph is ensured again.
+        const temporalArithmetic =
+            !compiler.callsStoredTemporalArithmetic ||
+            (await OracleStoredFunctions.temporalArithmetic(this.connection, this.database, this.graph));
+        if (nullsEqual && era && temporalArithmetic) {
             return compiled;
         }
         return compiledSpecification(
@@ -135,7 +140,8 @@ export class OracleConnection implements Connection {
                 name: this.graph,
                 indexedProperties,
                 nullsEqualStored: nullsEqual,
-                eraStored: era
+                eraStored: era,
+                temporalArithmeticStored: temporalArithmetic
             }),
             parameters
         );
@@ -158,7 +164,7 @@ export class OracleConnection implements Connection {
                 : []),
             ...(calls.temporalArithmetic &&
             !(await OracleStoredFunctions.temporalArithmetic(this.connection, this.database, calls.graph))
-                ? [`${calls.graph}_temporal_arith`]
+                ? OracleStoredFunctions.temporalArithmeticMissing(this.database, calls.graph)
                 : [])
         ];
         if (missing.length) {

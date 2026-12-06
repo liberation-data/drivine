@@ -25,6 +25,8 @@ export interface SharedGraph {
     name: string;
     nullsEqualStored?: boolean;
     eraStored?: boolean;
+    /** Whether the graph's stored functions of temporal arithmetic and a list's text may be called (Oracle). */
+    temporalArithmeticStored?: boolean;
     indexedProperties?: ReadonlyArray<readonly [string, string]>;
 }
 
@@ -89,6 +91,11 @@ export class SharedCypherCompiler implements CypherCompiler {
     callsStoredNullsEqual = false;
     /** Whether the last statement compiled calls the graph's stored `era` function (Oracle). */
     callsStoredEra = false;
+    /**
+     * Whether the last statement compiled calls the graph's stored function of temporal arithmetic or of a list's text,
+     * which the one flag gates (Oracle, drivine-cypher-spec#346).
+     */
+    callsStoredTemporalArithmetic = false;
 
     private readonly logger = new DrivineLogger(SharedCypherCompiler.name);
 
@@ -114,6 +121,7 @@ export class SharedCypherCompiler implements CypherCompiler {
         }
         this.callsStoredNullsEqual = answer.storedFunctions?.nullsEqual ?? false;
         this.callsStoredEra = answer.storedFunctions?.era ?? false;
+        this.callsStoredTemporalArithmetic = answer.storedFunctions?.temporalArithmetic ?? false;
         return {
             sql: answer.sql,
             parameters: counts(decoded(answer.parameters), parameters),
@@ -383,6 +391,7 @@ function graphJson(store: SharedStore, graph: SharedGraph): Record<string, any> 
         oracleReadsAsText: true,
         nullsEqualStored: graph.nullsEqualStored ?? true,
         eraStored: graph.eraStored ?? true,
+        temporalArithmeticStored: graph.temporalArithmeticStored ?? true,
         indexedProperties: (graph.indexedProperties ?? []).map(([label, property]) => [label, property])
     };
 }
@@ -393,7 +402,7 @@ interface Answer {
     setup?: string[];
     warnings?: string[];
     nonFinite?: boolean;
-    storedFunctions?: { nullsEqual?: boolean; era?: boolean };
+    storedFunctions?: { nullsEqual?: boolean; era?: boolean; temporalArithmetic?: boolean };
 }
 
 /** The compiler's answer, read: a whole number past 2^53 as a `bigint`, as Drivine binds a count of the Neo4j driver's Integer. */
