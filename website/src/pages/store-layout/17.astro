@@ -14,6 +14,12 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
         description:
             'What Drivine 10 adds to a graph on Postgres and Oracle, who may add it, and how to ensure a graph an earlier Drivine made.'
     }}
+    headings={[
+        { depth: 2, slug: 'what-the-function-is-for', text: 'What <graph>_list_text is for' },
+        { depth: 2, slug: 'who-may-ensure-a-graph', text: 'Who may ensure a graph' },
+        { depth: 2, slug: 'ensure-the-graph', text: 'Ensure the graph' },
+        { depth: 2, slug: 'until-it-is-ensured', text: 'Until the graph is ensured' }
+    ]}
 >
     <p>
         Drivine 10 marks a graph on Postgres as store layout <code>drivine:17</code>, where the releases before it marked
@@ -29,7 +35,7 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
         <code>[a, b]</code>. The graph's function <code>&lt;graph&gt;_list_text</code> writes it: on Postgres
         <code>&lt;graph&gt;_list_text(jsonb)</code>, on Oracle <code>&lt;graph&gt;_list_text(JSON)</code>, where
         <code>&lt;graph&gt;</code> is the graph's name, as in its tables' names (<code>&lt;graph&gt;_node</code>).
-        Before Drivine 10, Postgres gave the list's JSON text there and Oracle gave null.
+        Before Drivine 10, Postgres and SQLite gave the list's JSON text there and Oracle gave null.
     </p>
 
     <h2 id="who-may-ensure-a-graph">Who may ensure a graph</h2>
