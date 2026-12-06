@@ -452,7 +452,8 @@ describe('The Cypher compiler refuses', () => {
     });
 
     it.each([
-        ['a list comprehension', '[z IN [1] WHERE COUNT { (y)-->() } > z]'],
+        // A list alone is no condition since drivine-cypher-spec#546, as in Neo4j: its size is.
+        ['a list comprehension', 'size([z IN [1] WHERE COUNT { (y)-->() } > z]) > 0'],
         ['a reduce', 'reduce(s = 0, z IN [1] | s + COUNT { (y)-->() }) > 0'],
         ["a pattern's node properties", '(y)-[:S]->({k: COUNT { (y)-->() }})'],
         ["a pattern's relationship properties", '(y)-[:S {k: COUNT { (y)-->() }}]->()']
