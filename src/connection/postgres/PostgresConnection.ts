@@ -123,7 +123,7 @@ export class PostgresConnection implements Connection {
                 : await this.client.query(compiledSpec.statement, compiledSpec.parameters);
         } catch (e) {
             // A store made before the list's text function, toString()'s, says what to do about it.
-            throw (cypher && missingListText(e, 'Postgres', this.graph, spec)) || e;
+            throw (cypher && missingListText(e, this.graph, spec)) || e;
         }
         logger.log(spec, hrStart);
         const rows = cypher ? result.rows.map((it) => it.result) : result.rows;

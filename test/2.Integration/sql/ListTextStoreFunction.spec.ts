@@ -75,13 +75,10 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))(
                     ? `DROP FUNCTION ${graph}_list_text(jsonb)`
                     : `DROP FUNCTION ${graph}_list_text`
             );
+            // In drivine4j's and drivine-python's words.
             await expect(cypher(pm, 'MATCH (n:L) RETURN toString(n.l)')).rejects.toThrow(
-                `The ${
-                    store.type === DatabaseType.POSTGRES ? 'Postgres' : 'Oracle'
-                } graph '${graph}' has no function ${graph}_list_text`
-            );
-            await expect(cypher(pm, 'MATCH (n:L) RETURN toString(n.l)')).rejects.toThrow(
-                `needs ensuring by a user with DDL rights - see ${STORE_LAYOUT_URL}`
+                `The graph '${graph}' needs ensuring by a user with DDL rights: its function ${graph}_list_text, which ` +
+                    `toString() of a list calls, is missing (it came with the store layout drivine:17) - see ${STORE_LAYOUT_URL}`
             );
 
             // Ensured again by a user who may make functions: on Postgres, as a store of the version before.

@@ -202,7 +202,7 @@ export class OracleConnection implements Connection {
         } catch (e) {
             // A store made before the list's text function, toString()'s, which the session couldn't be told of by the
             // probe (a function dropped since), says what to do about it.
-            throw (cypher && missingListText(e, 'Oracle', this.graph, spec)) || e;
+            throw (cypher && missingListText(e, this.graph, spec)) || e;
         }
         new StatementLogger(this.sessionId()).log(spec, hrStart);
         const rows =
