@@ -120,8 +120,9 @@ const SKIPPED: Record<string, Record<string, [number[], Skip][]>> = {
     },
     'writes.yaml': {
         'Typical app round trip': [[[19, 20, 21], BEYOND_2_53]],
-        // The rows that give back a whole number past 2^53, which Neo4j's driver gives as an Integer that is no number
-        // (drivine-cypher-spec#595): a row unwound, an integer read back, and UNION's numbers by their values.
+        // Steps that give back a whole number of 2^53 or more, either sign, past a JavaScript number's safe ones, which
+        // Neo4j's driver gives as an Integer, not a number (drivine-cypher-spec#595, #547): a row unwound, min and max of
+        // an integer and a float, and UNION's 2^53 and -2^53.
         'An integer and a whole float past 2^53, equal as Neo4j finds them': [[[11], BEYOND_2_53]],
         'An integer and a float near 2^53, compared exactly': [[[23], BEYOND_2_53]],
         'An integer and a float below -2^53 and near 2^63, compared exactly': [[[4, 5, 6], BEYOND_2_53]],

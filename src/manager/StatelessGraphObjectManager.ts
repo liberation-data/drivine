@@ -444,7 +444,8 @@ export class StatelessGraphObjectManager {
     /**
      * The nodes matching `text` by the fragment's @FullTextIndex (a view's root's), as fragments or views, each with its
      * relevance, scaled so the best hit is 1, most relevant first. The text is the engine's full-text query language
-     * (Lucene on Neo4j), passed as it is: escape user input yourself.
+     * (Lucene on Neo4j), passed as it is: escape user input yourself. On FalkorDB it is read as Lucene's and rewritten in
+     * RediSearch's syntax, and a text with no word to look for, such as `-only`, is refused, as on the SQL stores.
      *
      * On Neo4j, Memgraph and FalkorDB, `topK` also bounds the hits the index yields, since each is held to scale the
      * scores: `topK` of them, or ten times `topK` where a `where`, a view's required relationships or paths, or a label

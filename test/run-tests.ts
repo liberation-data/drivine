@@ -12,7 +12,8 @@
  *
  * Jest runs on Node with a stack of JEST_STACK_KB, which its workers take too: the shared compiler's regular expressions
  * run on wasm, on JavaScript's stack, and the spec's host.yaml repeats a group 2,500 times, which needs more than Node's
- * 984 KB (drivine-cypher-spec#320; its README, "Host functions and readers"). `npx jest` alone fails that step by name.
+ * 984 KB (drivine-cypher-spec#320; its README, "Host functions and readers"). `npx jest` alone fails that step by name;
+ * package.json's test:unit, test:cov and the like run Jest through here, and test:debug gives node the same stack.
  *
  * CI splits the run over jobs, each with containers of its own (.github/workflows/ci.yml), and leaves the suites
  * NIGHTLY names out of a pull request's run. DRIVINE_TEST_PART names a job's part:
