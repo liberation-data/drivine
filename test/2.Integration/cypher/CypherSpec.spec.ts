@@ -183,6 +183,19 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
         await neo4jContainer?.stop();
     });
 
+    /**
+     * Ends the Oracle pool's sessions, which its next statement opens again. An Oracle session keeps the PGA it grew, and
+     * Oracle Free holds 2 GB of it for all sessions together: kept for the whole spec, the sessions the long literals and
+     * the hardest statements to plan grew ran the instance out of it, ORA-04036 and then ORA-00028, a few cases later
+     * (drivine-python#402 met the same, on the long literals). Ended after each file of the spec and after the long
+     * literals, the PGA goes back.
+     */
+    const endOracleSessions = async (): Promise<void> => {
+        if (store.type === DatabaseType.ORACLE) {
+            await DatabaseRegistry.getInstance().connectionProvider(store.connection)!.end();
+        }
+    };
+
     const query = async (cypher: string, parameters: Record<string, any> = {}): Promise<any[]> =>
         pm.query(
             new QuerySpecification({ text: trimIndent(cypher), language: 'CYPHER' }).bind(
@@ -234,6 +247,7 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
 
     describe.each(['queries.yaml', 'writes.yaml', 'temporal.yaml'])('%s', (file) => {
         const spec = loadSpec(file);
+        afterAll(endOracleSessions);
         spec.cases.forEach((cypherCase) =>
             it(cypherCase.name, async () => {
                 await clear();
@@ -464,6 +478,7 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
      * liberation-data/drivine4j#332, ported for #372. Not in the spec yet.
      */
     describe('long list and map literals', () => {
+        afterAll(endOracleSessions);
         /** The Cypher of the `i`th item of a long literal, and what it gives: of seven kinds in turn, a null among them. */
         const longItem = (i: number): [string, any] => {
             switch (i % 7) {
