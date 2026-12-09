@@ -1,6 +1,6 @@
 # The schema marker and the stamps: what each store keeps of the marker `_DrivineSchema` and of the store's stamp
 # `DrivineStore`, the statements that read and write them, the marker's inventory as it is written and read back, the
-# version token, and the node stamp's form. Captured from drivine4j, the reference, with no store. See README.md.
+# version token, the node stamp's form, the stamp a save hands back, and the Cypher that marks a node's stamp. Captured from drivine4j, the reference, with no store. See README.md.
 
 graph: "drivine"
 marker:
@@ -952,3 +952,42 @@ nodeStamps:
     - {stamp: "3fa9c1d27b40e8a6::", nodeToken: "3fa9c1d27b40e8a6", linksToken: ":", twoTokens: false, hasNodeToken: true, withoutLinks: "3fa9c1d27b40e8a6:"}
     - {stamp: "3FA9C1D27B40E8A6:91D0F4B2C7EE5A13", nodeToken: "3FA9C1D27B40E8A6", linksToken: "91D0F4B2C7EE5A13", twoTokens: true, hasNodeToken: true, withoutLinks: "3FA9C1D27B40E8A6:"}
     - {stamp: "0123456789abcdef0:123456789abcdef", nodeToken: "0123456789abcdef0", linksToken: "123456789abcdef", twoTokens: false, hasNodeToken: false, withoutLinks: "0123456789abcdef0:"}
+  # What a save hands back to an object, by the stamp it `carried` (null for none), the stamp the node was `found` with
+  # before the save wrote (empty for a node the save made, `neverStamped` for one without), and the stamp it carries `now`.
+  handedBack:
+    - {carried: null, found: "", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb"}  # made by the save, no stamp carried
+    - {carried: null, found: "-", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:"}  # found without a stamp, none carried
+    - {carried: null, found: "3333333333333333:4444444444444444", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:"}  # found stamped, none carried
+    - {carried: "1111111111111111:2222222222222222", found: "1111111111111111:2222222222222222", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb"}  # found as carried
+    - {carried: "1111111111111111:2222222222222222", found: "1111111111111111:9999999999999999", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:2222222222222222"}  # links changed by another writer
+    - {carried: "1111111111111111:2222222222222222", found: "9999999999999999:2222222222222222", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "1111111111111111:bbbbbbbbbbbbbbbb"}  # node data changed by another writer
+    - {carried: "1111111111111111:2222222222222222", found: "9999999999999999:8888888888888888", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "1111111111111111:2222222222222222"}  # both changed by another writer
+    - {carried: "1111111111111111:2222222222222222", found: "", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "1111111111111111:2222222222222222"}  # carried a stamp, the save made the node
+    - {carried: "1111111111111111:2222222222222222", found: "-", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "1111111111111111:2222222222222222"}  # carried a stamp, found none
+    - {carried: "1111111111111111:", found: "1111111111111111:2222222222222222", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:"}  # carried the node token alone, found it
+    - {carried: "1111111111111111:", found: "1111111111111111:", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb"}  # carried the node token alone, found as carried
+    - {carried: "1111111111111111:", found: "", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "1111111111111111:bbbbbbbbbbbbbbbb"}  # carried the node token alone, the save made the node
+    - {carried: "abc", found: "abc", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb"}  # carried and found the same stamp of another shape
+    - {carried: "abc", found: "-", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "abc:bbbbbbbbbbbbbbbb"}  # carried a stamp of another shape, found none
+    - {carried: "1111111111111111:2222222222222222", found: "1111111111111111:2222222222222222x", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:2222222222222222"}  # found a stamp of another shape after the carried node token
+    - {carried: "1111111111111111:2222222222222222", found: "1111111111111111:9999999999999999", now: "aaaaaaaaaaaaaaaa:", handedBack: "aaaaaaaaaaaaaaaa:2222222222222222"}  # now with a node token alone
+    - {carried: "1111111111111111:2222222222222222", found: "1111111111111111:2222222222222222", now: "aaaaaaaaaaaaaaaa", handedBack: "aaaaaaaaaaaaaaaa"}  # found as carried, now a node token alone with no colon
+  # The Cypher a save writes to mark a node's stamp on a graph engine, and the clauses a user's Cypher writes to mark one:
+  # each `clause` given its `aliases`, or its `alias` and, for restamp and relink, the `condition` and the stamp `offered`,
+  # writes `text`. A condition that is "true" is written with no CASE.
+  clauses:
+    - {clause: "lock", aliases: ["n"], text: "SET n.`__drivine.lock` = true REMOVE n.`__drivine.lock`"}
+    - {clause: "lock", aliases: ["a", "b"], text: "SET a.`__drivine.lock` = true, b.`__drivine.lock` = true REMOVE a.`__drivine.lock`, b.`__drivine.lock`"}
+    - {clause: "onCreate", alias: "n", text: "ON CREATE SET n.`__drivine.made` = true"}
+    - {clause: "unmark", alias: "n", text: "n.`__drivine.made`"}
+    - {clause: "foundOf", alias: "n", text: "CASE WHEN n.`__drivine.made` IS NOT NULL THEN '' ELSE coalesce(n.`__drivine.stamp`, '-') END"}
+    - {clause: "nodeTokenOf", alias: "n", text: "left(n.`__drivine.stamp`, 16)"}
+    - {clause: "linksTokenOf", alias: "n", text: "right(n.`__drivine.stamp`, 16)"}
+    - {clause: "twoTokensOf", alias: "n", text: "CASE WHEN size(n.`__drivine.stamp`) = 33 AND substring(n.`__drivine.stamp`, 16, 1) = ':' THEN n.`__drivine.stamp` ELSE null END"}
+    - {clause: "restamp", alias: "n", condition: "true", offered: "$_stamp", text: "n.`__drivine.stamp` = left($_stamp, 16) + coalesce(right(CASE WHEN size(n.`__drivine.stamp`) = 33 AND substring(n.`__drivine.stamp`, 16, 1) = ':' THEN n.`__drivine.stamp` ELSE null END, 17), right($_stamp, 17))"}
+    - {clause: "restamp", alias: "n", condition: "n.name <> $name", offered: "$_stamp", text: "n.`__drivine.stamp` = CASE WHEN (n.name <> $name) OR CASE WHEN size(n.`__drivine.stamp`) = 33 AND substring(n.`__drivine.stamp`, 16, 1) = ':' THEN n.`__drivine.stamp` ELSE null END IS NULL THEN left($_stamp, 16) + coalesce(right(CASE WHEN size(n.`__drivine.stamp`) = 33 AND substring(n.`__drivine.stamp`, 16, 1) = ':' THEN n.`__drivine.stamp` ELSE null END, 17), right($_stamp, 17)) ELSE n.`__drivine.stamp` END"}
+    - {clause: "restamp", alias: "t0", condition: "true", offered: "row.stamp", text: "t0.`__drivine.stamp` = left(row.stamp, 16) + coalesce(right(CASE WHEN size(t0.`__drivine.stamp`) = 33 AND substring(t0.`__drivine.stamp`, 16, 1) = ':' THEN t0.`__drivine.stamp` ELSE null END, 17), right(row.stamp, 17))"}
+    - {clause: "relink", alias: "n", condition: "true", offered: "$_stamp", text: "n.`__drivine.stamp` = coalesce(left(CASE WHEN size(n.`__drivine.stamp`) = 33 AND substring(n.`__drivine.stamp`, 16, 1) = ':' THEN n.`__drivine.stamp` ELSE null END, 17), left($_stamp, 17)) + right($_stamp, 16)"}
+    - {clause: "relink", alias: "n", condition: "size(gone) > 0", offered: "$_stamp", text: "n.`__drivine.stamp` = CASE WHEN (size(gone) > 0) OR CASE WHEN size(n.`__drivine.stamp`) = 33 AND substring(n.`__drivine.stamp`, 16, 1) = ':' THEN n.`__drivine.stamp` ELSE null END IS NULL THEN coalesce(left(CASE WHEN size(n.`__drivine.stamp`) = 33 AND substring(n.`__drivine.stamp`, 16, 1) = ':' THEN n.`__drivine.stamp` ELSE null END, 17), left($_stamp, 17)) + right($_stamp, 16) ELSE n.`__drivine.stamp` END"}
+    - {clause: "setClause", alias: "p", text: "p.`__drivine.stamp` = left(replace(randomUUID(), '-', ''), 16) + ':' + coalesce(right(CASE WHEN size(p.`__drivine.stamp`) = 33 AND substring(p.`__drivine.stamp`, 16, 1) = ':' THEN p.`__drivine.stamp` ELSE null END, 16), left(replace(randomUUID(), '-', ''), 16))"}
+    - {clause: "linksClause", alias: "a", text: "a.`__drivine.stamp` = coalesce(left(CASE WHEN size(a.`__drivine.stamp`) = 33 AND substring(a.`__drivine.stamp`, 16, 1) = ':' THEN a.`__drivine.stamp` ELSE null END, 16), left(replace(randomUUID(), '-', ''), 16)) + ':' + left(replace(randomUUID(), '-', ''), 16)"}

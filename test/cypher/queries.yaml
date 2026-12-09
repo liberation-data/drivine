@@ -48,6 +48,18 @@ cases:
       - cypher: "MATCH (p:Person) WHERE p.name IN ['Carrie', 'Hugo'] RETURN p.name ORDER BY p.name"
         rows: ["Carrie", "Hugo"]
 
+  - name: "A long constant list"
+    description: "A constant list of 16 values or more, which the SQL stores bind as a parameter (drivine4j#955), is read as the list written: by IN, unwound, or compared whole."
+    steps:
+      - cypher: "MATCH (p:Person) WHERE p.born IN [1950, 1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969] RETURN p.name ORDER BY p.name"
+        rows: ["Carrie", "Keanu", "Laurence"]
+      - cypher: "UNWIND [1950, 1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969] AS y MATCH (p:Person {born: y}) RETURN p.name ORDER BY p.name"
+        rows: ["Carrie", "Keanu", "Laurence"]
+      - cypher: "MATCH (m:Movie) WHERE m.title IN ['The Matrix', 'Johnny Mnemonic', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n'] RETURN m.title ORDER BY m.title"
+        rows: ["Johnny Mnemonic", "The Matrix"]
+      - cypher: "RETURN [1950, 1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969] = [1950, 1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969] AS same, size([1950, 1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969]) AS n"
+        rows: [[true, 20]]
+
   - name: "Whole number equals its float"
     description: "1964 equals 1964.0, in a pattern, a WHERE, an IN, a range or a RETURN, written or a parameter."
     steps:
@@ -248,6 +260,11 @@ cases:
       - cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN { zebra: p.name, apple: p.born, mango: 'm' }"
         keyOrder: true
         rows: [{zebra: "Keanu", apple: 1964, mango: "m"}]
+      - note: "A constant map of 16 values or more is bound as a parameter on Postgres and SQLite (drivine4j#955), and keeps its keys in order too. Neo4j (2026.10.1) and Oracle give a map of 16 keys in an order of their own, on Oracle bound or written into the SQL alike."
+        only: [postgres, sqlite]
+        cypher: "RETURN {zebra: 1, apple: 2, mango: 3, kiwi: 4, fig: 5, date: 6, banana: 7, cherry: 8, lime: 9, grape: 10, pear: 11, plum: 12, peach: 13, lemon: 14, melon: 15, olive: 16}"
+        keyOrder: true
+        rows: [{zebra: 1, apple: 2, mango: 3, kiwi: 4, fig: 5, date: 6, banana: 7, cherry: 8, lime: 9, grape: 10, pear: 11, plum: 12, peach: 13, lemon: 14, melon: 15, olive: 16}]
 
   - name: "Pattern comprehension view"
     description: "A pattern comprehension with a map projection reads a nested view in one statement."
@@ -542,6 +559,42 @@ cases:
       - cypher: "MATCH (:Person {name: 'Keanu'})-[r:ACTED_IN]->() RETURN [collect(DISTINCT {role: r.role}), collect(DISTINCT [r.role])]"
         unorderedLists: true
         rows: [[[{role: "Johnny"}, {role: "Neo"}], [["Johnny"], ["Neo"]]]]
+
+  - name: "x IN a list a WITH of one row collects"
+    description: "A list a WITH that groups nothing gathers, read by a WHERE: in where an item is equal, as everywhere (drivine-cypher-spec#528). Where the store joins such a list once, these pin that it still answers so: text is no number, a whole number equals its float, null is in nothing, a WHERE of the WITH that keeps no row keeps none after it, an OPTIONAL MATCH keeps its row, a WITH in a subquery gathers for each row the subquery is read for, and a NOT, an OR, a grouped WITH and a SKIP before it answer as they did."
+    steps:
+      - cypher: "MATCH (c:Code) WITH collect(c.code) AS cs MATCH (x:Code) WHERE x.code IN cs RETURN count(x)"
+        rows: [2]
+      - cypher: "MATCH (c:Code) WHERE c.code = 7 WITH collect(c.code) AS cs MATCH (x:Code) WHERE x.code IN cs RETURN x.code"
+        rows: [7]
+      - cypher: "UNWIND [1964.0, 1961, '1967'] AS y WITH collect(y) AS ys MATCH (p:Person) WHERE p.born IN ys RETURN p.name ORDER BY p.name"
+        rows: ["Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) WITH collect(p.born) AS bs, count(*) AS n MATCH (q:Person) WHERE q.born IN bs AND n > 3 RETURN q.name ORDER BY q.name"
+        rows: ["Carrie", "Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) WITH 1 AS one, collect(p.name) AS ns MATCH (m:Movie)<-[:ACTED_IN]-(q:Person) WHERE q.name IN ns RETURN DISTINCT q.name ORDER BY q.name"
+        rows: ["Carrie", "Keanu", "Laurence"]
+      - cypher: "MATCH (p:Nobody) WITH collect(p.name) AS ns MATCH (q:Person) WHERE q.name IN ns RETURN q.name"
+        rows: []
+      - cypher: "MATCH (p:Nobody) WITH max(p.names) AS ns MATCH (q:Person) WHERE q.name IN ns RETURN q.name"
+        rows: []
+      - cypher: "MATCH (p:Person) WITH collect(p.name) AS ns WHERE size(ns) > 10 MATCH (q:Person) WHERE q.name IN ns RETURN q.name"
+        rows: []
+      - cypher: "MATCH (p:Person) WITH collect(p.name) AS ns WHERE size(ns) > 2 MATCH (q:Person) WHERE q.name IN ns RETURN q.name ORDER BY q.name"
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
+      - cypher: "MATCH (m:Movie) WITH collect([m.released]) AS rs MATCH (n:Movie) WHERE [n.released] IN rs RETURN n.title ORDER BY n.title"
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (p:Person) WHERE p.born > 1962 WITH collect(p.name) AS ns MATCH (q:Person) WHERE NOT q.name IN ns RETURN q.name ORDER BY q.name"
+        rows: ["Hugo", "Laurence"]
+      - cypher: "MATCH (p:Person) WHERE p.born > 1962 WITH collect(p.name) AS ns MATCH (q:Person) WHERE q.name IN ns OR q.born < 1962 RETURN q.name ORDER BY q.name"
+        rows: ["Carrie", "Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) WITH p.born > 1962 AS late, collect(p.name) AS ns MATCH (q:Person) WHERE q.name IN ns AND late RETURN q.name ORDER BY q.name"
+        rows: ["Carrie", "Keanu"]
+      - cypher: "MATCH (p:Person) WITH p ORDER BY p.name SKIP 2 WITH collect(p.name) AS ns MATCH (q:Person) WHERE q.name IN ns RETURN q.name ORDER BY q.name"
+        rows: ["Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) WHERE p.born > 1962 WITH collect(p.name) AS ns OPTIONAL MATCH (q:Person) WHERE q.name IN ns AND q.born < 1965 RETURN q.name"
+        rows: ["Keanu"]
+      - cypher: "MATCH (p:Person) RETURN p.name, COUNT { MATCH (p)-[:ACTED_IN]->(m:Movie) WITH collect(m.title) AS ts MATCH (n:Movie) WHERE n.title IN ts RETURN n } AS c ORDER BY p.name"
+        rows: [["Carrie", 2], ["Hugo", 0], ["Keanu", 3], ["Laurence", 1]]
 
   - name: "collect skips nulls"
     description: "collect() leaves out nulls, including null nodes."
@@ -1021,8 +1074,12 @@ cases:
         cypher: "RETURN ['ab\\n' =~ 'ab', 'ab\\n' =~ 'ab\\n', 'ab\\n' =~ 'ab$']"
         rows: [[false, true, false]]
       - note: (?m) lets ^ and $ in the pattern match at a line break, and the whole text must still match.
-        cypher: "RETURN ['x\\nab' =~ '(?m)ab', 'ab\\nx' =~ '(?m)ab', 'x\\nab' =~ 'x$\\n^ab', 'x\\nab' =~ '(?m).*ab']"
-        rows: [[false, false, false, false]]
+        cypher: "RETURN ['x\\nab' =~ '(?m)ab', 'ab\\nx' =~ '(?m)ab', 'x\\nab' =~ '(?m).*ab']"
+        rows: [[false, false, false]]
+      - note: Nor ^ and $ without it. Oracle, which has no lookahead, refuses a $ that more of the pattern follows (#505).
+        except: [oracle]
+        cypher: "RETURN 'x\\nab' =~ 'x$\\n^ab'"
+        rows: [false]
       - note: Oracle's ^ and $ match at a line break only where nothing in the pattern reads past it, so a pattern that does is left out there.
         except: [oracle]
         cypher: "RETURN 'x\\nab' =~ '(?m)x$\\n^ab'"
@@ -1325,7 +1382,7 @@ cases:
         parameters: {b: "x"}
         rows: [[true, true]]
   - name: "A regular expression's escapes and classes"
-    description: "The escapes and classes of a pattern are Java's. Postgres and Oracle read many of them as something else, with no error: the compiler writes a pattern the statement gives as each reads the same, and refuses by name what one has nothing for (liberation-data/drivine-cypher-spec#504, #506). A pattern worked out as the statement runs isn't written over, so one that holds what a store misreads fails there. Words, \\w and \\b, are Unicode's on the SQL stores and ASCII's on Neo4j, and \\n the one line break . and $ know (#505), so neither is asked here."
+    description: "The escapes and classes of a pattern are Java's. Postgres and Oracle read many of them as something else, with no error: the compiler writes a pattern the statement gives as each reads the same, and refuses by name what one has nothing for (liberation-data/drivine-cypher-spec#504, #506). A pattern worked out as the statement runs isn't written over, so one that holds what a store misreads fails there. Words, \\w and \\b, are Unicode's on the SQL stores and ASCII's on Neo4j, so they aren't asked here; Java's line terminators are their own case (#505)."
     steps:
       - note: "Class escapes in a class, which Oracle has none of."
         only: [neo4j, sql]
@@ -1362,11 +1419,16 @@ cases:
         cypher: "RETURN [$v0 =~ $v1, $v0 =~ $v2, $v3 =~ $v4, $v0 =~ $v5, $v0 =~ $v6, $v0 =~ $v7, $v0 =~ $v8, $v0 =~ $v9, $v0 =~ $v10, $v0 =~ $v11, $v0 =~ $v12]"
         parameters: {v0: "\n", v1: "[^a]", v2: "[^a]*", v3: "a\nb", v4: "a[^b]*b", v5: "[^\\n]", v6: "[^\\s]", v7: "(?s)[^a]", v8: "(?m)[^a]", v9: "[^\n]", v10: ".", v11: "(?s).", v12: "\\P{Alpha}"}
         rows: [[true, true, true, false, false, true, true, false, false, true, true]]
-      - note: "$ before a line break that ends the text, where the pattern goes on to read it, and \\Z (#505)."
+      - note: "$ before a line break that ends the text, where the pattern goes on to read it, and \\Z (#505). Oracle, which has no lookahead, refuses either that more of the pattern follows."
+        only: [neo4j, postgres, sqlite]
+        cypher: "RETURN [$v0 =~ $v1, $v0 =~ $v3, $v0 =~ $v6]"
+        parameters: {v0: "a\n", v1: "a$\\n", v3: "(a$|b)\\n", v6: "a\\Z\\n"}
+        rows: [[true, true, true]]
+      - note: "$ and \\Z that end the pattern, or an alternative."
         only: [neo4j, sql]
-        cypher: "RETURN [$v0 =~ $v1, $v0 =~ $v2, $v0 =~ $v3, $v4 =~ $v5, $v0 =~ $v6, $v4 =~ $v7]"
-        parameters: {v0: "a\n", v1: "a$\\n", v2: "a$", v3: "(a$|b)\\n", v4: "a", v5: "^a$|^b$", v6: "a\\Z\\n", v7: "a\\Z"}
-        rows: [[true, false, true, true, true, true]]
+        cypher: "RETURN [$v0 =~ $v2, $v4 =~ $v5, $v4 =~ $v7]"
+        parameters: {v0: "a\n", v2: "a$", v4: "a", v5: "^a$|^b$", v7: "a\\Z"}
+        rows: [[false, true, true]]
       - note: "What (?x) skips: spaces and comments, in a class too."
         only: [neo4j, sql]
         cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v3, $v5 =~ $v6]"
@@ -1511,6 +1573,35 @@ cases:
         cypher: "WITH $a + $b AS p RETURN [$n =~ p, 'b' =~ p, 'a' =~ p]"
         parameters: {a: "[^", b: "a]", n: "\n"}
         rows: [[true, true, false]]
+  - name: "=~ and Java's line terminators, $ before the last of them, and a class within a class"
+    description: "Java's line terminators are \\n, \\r, \\r\\n, U+0085, U+2028 and U+2029: . matches none of them without (?s), and $ without (?m) matches before one that ends the text, as well as at its end. A class within a class is their union, and && their intersection. Postgres and Oracle read \\n alone as a line terminator: the compiler writes . and $ as Java reads them, and Oracle, which has no lookahead, refuses a $ or \\Z that more of the pattern follows (liberation-data/drivine-cypher-spec#505)."
+    steps:
+      - note: ". matches no line terminator but under (?s)."
+        only: [neo4j, sql]
+        cypher: "RETURN [$r =~ $all, $r =~ $line, $nel =~ $all, $ls =~ $all, $ps =~ $all, $crlf =~ $all, $r =~ $s]"
+        parameters: {r: "a\rb", nel: "a\u0085b", ls: "a\u2028b", ps: "a\u2029b", crlf: "a\r\nb", all: ".*", line: "^.*$", s: "(?s).*"}
+        rows: [[false, false, false, false, false, false, true]]
+      - note: "$ matches before a line terminator that ends the text, of each kind, and before no other. Oracle, which has no lookahead, refuses a $ or \\Z that more of the pattern follows (the compiler's PatternWriterTest)."
+        only: [neo4j, postgres, sqlite]
+        cypher: "RETURN [$n =~ $pn, $nn =~ $pnn, $r =~ $pr, $crlf =~ $pcrlf, $nel =~ $pnel, $ls =~ $pls, $nb =~ $pnb, $crlf =~ $pn, $crlf =~ $pmid]"
+        parameters: {n: "a\n", pn: "a$\n", nn: "a\n\n", pnn: "a\n$\n", r: "a\r", pr: "a$\r", crlf: "a\r\n", pcrlf: "a$\r\n", nel: "a\u0085", pnel: "a$\u0085", ls: "a\u2028", pls: "a$\u2028", nb: "a\nb", pnb: "a$\nb", pmid: "a\r$\n"}
+        rows: [[true, true, true, true, true, true, false, false, false]]
+      - note: "A $ that ends the pattern, or an alternative, on every store: =~ reads the whole text, so the line terminator Java's $ matches before is left unread."
+        only: [neo4j, sql]
+        cypher: "RETURN [$a =~ $p, $n =~ $p, $r =~ $p, $a =~ $alt, $b =~ $alt]"
+        parameters: {a: "a", b: "b", n: "a\n", r: "a\r", p: "a$", alt: "(a$)|b"}
+        rows: [[true, false, false, true, true]]
+      - note: "A class within a class is their union."
+        only: [neo4j, sql]
+        cypher: "RETURN ['b' =~ $p, 'c' =~ $p, 'x' =~ $q, '-' =~ $q]"
+        parameters: {p: "[a[b]]", q: "[[x-z][-]]"}
+        rows: [[true, false, true, true]]
+      - note: "A negated class within one, and && an intersection: the SQL stores refuse each by name (the compiler's PatternWriterTest), as neither has anything that reads it as Java does."
+        only: [neo4j]
+        cypher: "RETURN ['^' =~ $p1, 'b' =~ $p2, 'a' =~ $p2, 'a' =~ $p3]"
+        parameters: {p1: "[[^a]]", p2: "[[^a]b]", p3: "[[a]&&[b]]"}
+        rows: [[true, true, false, false]]
+
   - name: "A regular expression over the empty text"
     description: "The empty text matches a pattern that matches it whole, as Java's matches() reads it, and no other; a pattern that is null makes null. Oracle's empty text is null as SQL text, so its regular expressions gave null there (drivine4j#416)."
     steps:
@@ -6500,6 +6591,10 @@ cases:
       - cypher: "UNWIND [{a: null}, {b: 1}, {a: 1}] AS x RETURN x.a AS a, count(*) AS c ORDER BY a"
         only: [neo4j, sql]
         rows: [[1, 1], [null, 2]]
+      - note: "A constant map of 16 values within a list that isn't constant is written as the list is, not bound on its own as a long constant is (drivine4j#955): bound so, Oracle read the item's key in the group apart from the bound map's (ORA-00979)."
+        cypher: "UNWIND [{a: null}, {b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 7, i: 8, j: 9, k: 10, l: 11, m: 12, n: 13, o: 14, p: 15, q: 16}] AS x RETURN x.a, count(*)"
+        only: [neo4j, sql]
+        rows: [[null, 2]]
       - cypher: "UNWIND [{a: null}, {b: 1}] AS x WITH x.a AS a, count(*) AS c RETURN a, c"
         only: [neo4j, sql]
         rows: [[null, 2]]

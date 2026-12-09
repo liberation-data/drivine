@@ -777,7 +777,29 @@ tables:
                 LABEL edge PROPERTIES (eid, src, dst, type, props))
     functions:
       - |-
-        CREATE OR REPLACE FUNCTION drivine_nulls_equal(cy_x JSON, cy_y JSON) RETURN NUMBER IS -- drivine:ca86ed401a58
+        CREATE OR REPLACE FUNCTION drivine_nulls_equal(cy_x JSON, cy_y JSON) RETURN NUMBER IS -- drivine:c5e2c7c741b5
+            FUNCTION ext(v JSON) RETURN CLOB IS
+            BEGIN
+                RETURN REGEXP_REPLACE(JSON_SERIALIZE(v RETURNING CLOB EXTENDED), '\{"\$numberDouble":\s*(-?[0-9][0-9.Ee+-]*)\s*\}', '{"$numberDouble":"\1"}');
+            END;
+            FUNCTION dbl(a JSON_ELEMENT_T) RETURN BINARY_DOUBLE IS
+                o JSON_OBJECT_T;
+                s VARCHAR2(64);
+            BEGIN
+                IF NOT a.is_Object THEN RETURN NULL; END IF;
+                o := TREAT(a AS JSON_OBJECT_T);
+                IF o.get_Size <> 1 OR NOT o.has('$numberDouble') THEN RETURN NULL; END IF;
+                s := o.get_String('$numberDouble');
+                RETURN TO_BINARY_DOUBLE(CASE WHEN s = 'Nan' THEN 'NaN' ELSE s END DEFAULT NULL ON CONVERSION ERROR);
+            END;
+            FUNCTION past(a JSON_ELEMENT_T, d BINARY_DOUBLE) RETURN NUMBER IS
+                n NUMBER;
+            BEGIN
+                IF NOT a.is_Number THEN RETURN 0; END IF;
+                n := a.to_Number;
+                IF ABS(n) <= 9007199254740992 THEN RETURN 0; END IF;
+                RETURN n - (CAST(FLOOR(d / 4294967296) AS NUMBER) * 4294967296 + CAST(d - FLOOR(d / 4294967296) * 4294967296 AS NUMBER));
+            END;
             FUNCTION eq(a JSON_ELEMENT_T, b JSON_ELEMENT_T) RETURN NUMBER IS
                 r NUMBER := 1;
                 e NUMBER;
@@ -788,8 +810,17 @@ tables:
                 ks JSON_KEY_LIST;
                 too_long EXCEPTION;
                 PRAGMA EXCEPTION_INIT(too_long, -40478);
+                da BINARY_DOUBLE;
+                db BINARY_DOUBLE;
             BEGIN
                 IF a.is_Null OR b.is_Null THEN RETURN NULL; END IF;
+                IF (dbl(a) IS NOT NULL OR a.is_Number) AND (dbl(b) IS NOT NULL OR b.is_Number) THEN
+                    IF a.is_Number AND b.is_Number THEN RETURN CASE WHEN a.to_Number = b.to_Number THEN 1 ELSE 0 END; END IF;
+                    da := NVL(dbl(a), TO_BINARY_DOUBLE(a.to_Number));
+                    db := NVL(dbl(b), TO_BINARY_DOUBLE(b.to_Number));
+                    IF da IS NAN OR db IS NAN OR da <> db THEN RETURN 0; END IF;
+                    RETURN CASE WHEN past(a, da) = past(b, db) THEN 1 ELSE 0 END;
+                END IF;
                 IF a.is_Array AND b.is_Array THEN
                     la := TREAT(a AS JSON_ARRAY_T);
                     lb := TREAT(b AS JSON_ARRAY_T);
@@ -801,7 +832,7 @@ tables:
                     END LOOP;
                     RETURN r;
                 END IF;
-                IF a.is_Object AND b.is_Object THEN
+                IF a.is_Object AND b.is_Object AND dbl(a) IS NULL AND dbl(b) IS NULL THEN
                     oa := TREAT(a AS JSON_OBJECT_T);
                     ob := TREAT(b AS JSON_OBJECT_T);
                     IF oa.get_Size <> ob.get_Size THEN RETURN 0; END IF;
@@ -814,10 +845,9 @@ tables:
                     END LOOP;
                     RETURN r;
                 END IF;
-                IF a.is_Number AND b.is_Number THEN RETURN CASE WHEN a.to_Number = b.to_Number THEN 1 ELSE 0 END; END IF;
                 IF a.is_String AND b.is_String THEN
                     BEGIN
-                        RETURN CASE WHEN a.to_String = b.to_String THEN 1 ELSE 0 END;
+                        RETURN CASE WHEN a.to_String = b.to_String OR a.to_String IS NULL AND b.to_String IS NULL THEN 1 ELSE 0 END;
                     EXCEPTION WHEN too_long THEN
                         RETURN CASE WHEN DBMS_LOB.COMPARE(a.to_Clob, b.to_Clob) = 0 THEN 1 ELSE 0 END;
                     END;
@@ -826,7 +856,7 @@ tables:
                 RETURN 0;
             END;
         BEGIN
-            RETURN eq(JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_x RETURNING CLOB)), JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_y RETURNING CLOB)));
+            RETURN eq(JSON_ELEMENT_T.parse(ext(cy_x)), JSON_ELEMENT_T.parse(ext(cy_y)));
         END;
       - |-
         CREATE OR REPLACE FUNCTION drivine_era(t VARCHAR2) RETURN VARCHAR2 DETERMINISTIC IS -- drivine:09f7d49aa2ed
@@ -1086,9 +1116,31 @@ tables:
                   IF v_made = 0 THEN
                       make('ALTER TABLE drivine_node ADD (words JSON)');
                   END IF;
-                  SELECT COUNT(*) INTO v_made FROM user_objects o WHERE o.object_type = 'FUNCTION' AND o.object_name = 'DRIVINE_NULLS_EQUAL' AND o.status = 'VALID' AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1 AND INSTR(s.text, '-- drivine:ca86ed401a58') > 0);
+                  SELECT COUNT(*) INTO v_made FROM user_objects o WHERE o.object_type = 'FUNCTION' AND o.object_name = 'DRIVINE_NULLS_EQUAL' AND o.status = 'VALID' AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1 AND INSTR(s.text, '-- drivine:c5e2c7c741b5') > 0);
                   IF v_made = 0 THEN
-                      compile('DRIVINE_NULLS_EQUAL', 'CREATE OR REPLACE FUNCTION drivine_nulls_equal(cy_x JSON, cy_y JSON) RETURN NUMBER IS -- drivine:ca86ed401a58
+                      compile('DRIVINE_NULLS_EQUAL', 'CREATE OR REPLACE FUNCTION drivine_nulls_equal(cy_x JSON, cy_y JSON) RETURN NUMBER IS -- drivine:c5e2c7c741b5
+          FUNCTION ext(v JSON) RETURN CLOB IS
+          BEGIN
+              RETURN REGEXP_REPLACE(JSON_SERIALIZE(v RETURNING CLOB EXTENDED), ''\{"\$numberDouble":\s*(-?[0-9][0-9.Ee+-]*)\s*\}'', ''{"$numberDouble":"\1"}'');
+          END;
+          FUNCTION dbl(a JSON_ELEMENT_T) RETURN BINARY_DOUBLE IS
+              o JSON_OBJECT_T;
+              s VARCHAR2(64);
+          BEGIN
+              IF NOT a.is_Object THEN RETURN NULL; END IF;
+              o := TREAT(a AS JSON_OBJECT_T);
+              IF o.get_Size <> 1 OR NOT o.has(''$numberDouble'') THEN RETURN NULL; END IF;
+              s := o.get_String(''$numberDouble'');
+              RETURN TO_BINARY_DOUBLE(CASE WHEN s = ''Nan'' THEN ''NaN'' ELSE s END DEFAULT NULL ON CONVERSION ERROR);
+          END;
+          FUNCTION past(a JSON_ELEMENT_T, d BINARY_DOUBLE) RETURN NUMBER IS
+              n NUMBER;
+          BEGIN
+              IF NOT a.is_Number THEN RETURN 0; END IF;
+              n := a.to_Number;
+              IF ABS(n) <= 9007199254740992 THEN RETURN 0; END IF;
+              RETURN n - (CAST(FLOOR(d / 4294967296) AS NUMBER) * 4294967296 + CAST(d - FLOOR(d / 4294967296) * 4294967296 AS NUMBER));
+          END;
           FUNCTION eq(a JSON_ELEMENT_T, b JSON_ELEMENT_T) RETURN NUMBER IS
               r NUMBER := 1;
               e NUMBER;
@@ -1099,8 +1151,17 @@ tables:
               ks JSON_KEY_LIST;
               too_long EXCEPTION;
               PRAGMA EXCEPTION_INIT(too_long, -40478);
+              da BINARY_DOUBLE;
+              db BINARY_DOUBLE;
           BEGIN
               IF a.is_Null OR b.is_Null THEN RETURN NULL; END IF;
+              IF (dbl(a) IS NOT NULL OR a.is_Number) AND (dbl(b) IS NOT NULL OR b.is_Number) THEN
+                  IF a.is_Number AND b.is_Number THEN RETURN CASE WHEN a.to_Number = b.to_Number THEN 1 ELSE 0 END; END IF;
+                  da := NVL(dbl(a), TO_BINARY_DOUBLE(a.to_Number));
+                  db := NVL(dbl(b), TO_BINARY_DOUBLE(b.to_Number));
+                  IF da IS NAN OR db IS NAN OR da <> db THEN RETURN 0; END IF;
+                  RETURN CASE WHEN past(a, da) = past(b, db) THEN 1 ELSE 0 END;
+              END IF;
               IF a.is_Array AND b.is_Array THEN
                   la := TREAT(a AS JSON_ARRAY_T);
                   lb := TREAT(b AS JSON_ARRAY_T);
@@ -1112,7 +1173,7 @@ tables:
                   END LOOP;
                   RETURN r;
               END IF;
-              IF a.is_Object AND b.is_Object THEN
+              IF a.is_Object AND b.is_Object AND dbl(a) IS NULL AND dbl(b) IS NULL THEN
                   oa := TREAT(a AS JSON_OBJECT_T);
                   ob := TREAT(b AS JSON_OBJECT_T);
                   IF oa.get_Size <> ob.get_Size THEN RETURN 0; END IF;
@@ -1125,10 +1186,9 @@ tables:
                   END LOOP;
                   RETURN r;
               END IF;
-              IF a.is_Number AND b.is_Number THEN RETURN CASE WHEN a.to_Number = b.to_Number THEN 1 ELSE 0 END; END IF;
               IF a.is_String AND b.is_String THEN
                   BEGIN
-                      RETURN CASE WHEN a.to_String = b.to_String THEN 1 ELSE 0 END;
+                      RETURN CASE WHEN a.to_String = b.to_String OR a.to_String IS NULL AND b.to_String IS NULL THEN 1 ELSE 0 END;
                   EXCEPTION WHEN too_long THEN
                       RETURN CASE WHEN DBMS_LOB.COMPARE(a.to_Clob, b.to_Clob) = 0 THEN 1 ELSE 0 END;
                   END;
@@ -1137,7 +1197,7 @@ tables:
               RETURN 0;
           END;
       BEGIN
-          RETURN eq(JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_x RETURNING CLOB)), JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_y RETURNING CLOB)));
+          RETURN eq(JSON_ELEMENT_T.parse(ext(cy_x)), JSON_ELEMENT_T.parse(ext(cy_y)));
       END;');
                   END IF;
                   SELECT COUNT(*) INTO v_made FROM user_objects o WHERE o.object_type = 'FUNCTION' AND o.object_name = 'DRIVINE_ERA' AND o.status = 'VALID' AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1 AND INSTR(s.text, '-- drivine:09f7d49aa2ed') > 0);
@@ -1348,7 +1408,7 @@ generated:
     "drivine:16": "8d929eb4a1709a2fc70c7d894d7d46c855324ffb9143172fb52d5437673114ad"
     "drivine:17": "1c1c795dbd2c1e41657529bc239a207ecf991bccb4538611b38f0b99dc528090"
   oracleVersions:
-    drivine_nulls_equal: "ca86ed401a58"
+    drivine_nulls_equal: "c5e2c7c741b5"
     drivine_era: "09f7d49aa2ed"
     drivine_era_date: "5447820123db"
     drivine_temporal_key: "98bc9deef4c7"

@@ -10,6 +10,10 @@
  *
  * `npm test -- <jest arguments>` runs Jest on them alone, in one stage, as `npx jest` does.
  *
+ * Jest runs on Node with a stack of JEST_STACK_KB, which its workers take too: the shared compiler's regular expressions
+ * run on wasm, on JavaScript's stack, and the spec's host.yaml repeats a group 2,500 times, which needs more than Node's
+ * 984 KB (drivine-cypher-spec#320; its README, "Host functions and readers"). `npx jest` alone fails that step by name.
+ *
  * CI splits the run over jobs, each with containers of its own (.github/workflows/ci.yml), and leaves the suites
  * NIGHTLY names out of a pull request's run. DRIVINE_TEST_PART names a job's part:
  * - `parallel i/n`: shard i of n of stage 1 (Jest's `--shard`), without the Cypher spec and the nightly suites;
@@ -139,8 +143,16 @@ function stages(part: string | undefined): Stage[] {
     return parts[part];
 }
 
+/** Kilobytes of stack Jest and its workers run with: within the 8 MB a process's main thread has on macOS and Linux. */
+const JEST_STACK_KB = 4000;
+
 function jest(args: string[], env: Record<string, string> = {}): number {
-    return spawnSync('npx', ['jest', ...args], { stdio: 'inherit', env: { ...process.env, ...env } }).status ?? 1;
+    return (
+        spawnSync(process.execPath, [`--stack-size=${JEST_STACK_KB}`, require.resolve('jest/bin/jest'), ...args], {
+            stdio: 'inherit',
+            env: { ...process.env, ...env }
+        }).status ?? 1
+    );
 }
 
 async function main(): Promise<number> {
