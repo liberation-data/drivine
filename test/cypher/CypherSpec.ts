@@ -119,7 +119,13 @@ const SKIPPED: Record<string, Record<string, [number[], Skip][]>> = {
         'toFloat() of a text, as Neo4j reads it': [[[23, 26], BEYOND_2_53]]
     },
     'writes.yaml': {
-        'Typical app round trip': [[[19, 20, 21], BEYOND_2_53]]
+        'Typical app round trip': [[[19, 20, 21], BEYOND_2_53]],
+        // The rows that give back a whole number past 2^53, which Neo4j's driver gives as an Integer that is no number
+        // (drivine-cypher-spec#595): a row unwound, an integer read back, and UNION's numbers by their values.
+        'An integer and a whole float past 2^53, equal as Neo4j finds them': [[[11], BEYOND_2_53]],
+        'An integer and a float near 2^53, compared exactly': [[[23], BEYOND_2_53]],
+        'An integer and a float below -2^53 and near 2^63, compared exactly': [[[4, 5, 6], BEYOND_2_53]],
+        "#547's UNION and collect(DISTINCT): numbers by their values": [[[1, 2, 19], BEYOND_2_53]]
     },
     'refusals.yaml': {
         // LIMIT $s of s = 2.0, which Cypher refuses as a float, and a SQL store binds as the whole number 2, so takes.
@@ -164,16 +170,7 @@ export const HELD: Record<string, Record<string, Hold[]>> = {
         ],
         // The module's regexp on wasm refuses \R, a line break of any kind, where Neo4j answers it.
         "A regular expression's escapes and classes": [
-            { issue: 'drivine-cypher-spec#352', steps: [6, 17], on: ['sqlite'] }
-        ],
-        // The module's regexp on wasm overflows the stack on a group repeated 2,500 times.
-        'A text past 4000 bytes': [
-            {
-                issue: 'drivine-cypher-spec#320',
-                steps: [4],
-                on: ['sqlite'],
-                mayPass: "the wasm stack's depth differs by platform: the step overflows it on macOS, not on CI's Linux"
-            }
+            { issue: 'drivine-cypher-spec#352', steps: [6, 18], on: ['sqlite'] }
         ]
     }
 };
