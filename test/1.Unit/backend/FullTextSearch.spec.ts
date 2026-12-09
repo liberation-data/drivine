@@ -85,7 +85,7 @@ describe('Full-text search from the shared module', () => {
         }
     );
 
-    it.each([NEO4J_GRAMMAR, MEMGRAPH_GRAMMAR, FALKORDB_GRAMMAR])(
+    it.each([NEO4J_GRAMMAR, MEMGRAPH_GRAMMAR])(
         'should give the query to the index as it is on $engine, bound, ahead of the filters',
         (grammar) => {
             const statement = new CypherBackend(grammar).matching(shelf, search('-only'));
@@ -97,6 +97,28 @@ describe('Full-text search from the shared module', () => {
             );
         }
     );
+
+    it('should give FalkorDB the query in RediSearch’s syntax, bound, as the module writes it (liberation-data/drivine4j#666)', () => {
+        const backend = new CypherBackend(FALKORDB_GRAMMAR);
+        // Each term quoted, so it is matched word for word and not stemmed; the positive part in parentheses, then each
+        // excluded term.
+        expect(backend.matching(shelf, search('graph -relational')).bindings).toEqual({
+            _cy_ft1: '("graph") -"relational"'
+        });
+        // Scoring terms ORed, and all of them together ORed too, weighted, so a node that holds each ranks first.
+        expect(backend.matching(shelf, search('graph store')).bindings).toEqual({
+            _cy_ft1: '(("graph" "store") => { $weight: 10.0; } | "graph" | "store")'
+        });
+        const statement = backend.matching(shelf, search('kiw*'));
+        expect(statement.bindings).toEqual({ _cy_ft1: '(kiw*)' });
+        expect(statement.text.indexOf('$_cy_ft1')).toBeLessThan(statement.text.indexOf('MATCH (n) WHERE'));
+    });
+
+    it('should throw the module’s refusal of a query with no word to look for on FalkorDB', () => {
+        expect(() => new CypherBackend(FALKORDB_GRAMMAR).matching(shelf, search('-only'))).toThrow(
+            new DrivineError("A full-text query needs a word to look for: '-only' has none.")
+        );
+    });
 
     it.each([NEO4J_GRAMMAR, MEMGRAPH_GRAMMAR, FALKORDB_GRAMMAR])(
         'should write the index limit on $engine as a whole number in the statement, never bound, however large',

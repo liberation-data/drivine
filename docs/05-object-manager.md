@@ -438,7 +438,10 @@ await gom.loadMatching(ChunkView, 'graph databases', { topK: 20, threshold: 0.5,
 
 The index is the fragment's `@FullTextIndex`: on a property for one field, or on the class,
 `@FullTextIndex({ properties: ['title', 'body'] })`, for several. Name one with `property` when the fragment declares
-more than one. The text is the engine's full-text language (Lucene on Neo4j): escape user input yourself.
+more than one. The text is the engine's full-text language (Lucene on Neo4j): escape user input yourself. FalkorDB's
+index reads another language, RediSearch's, so the text is read as Lucene's and given to FalkorDB rewritten in that
+language: it finds what Neo4j finds, any of the words, each matched as it is, not stemmed. A text with no word to look
+for, such as `-only`, is refused there, as on the SQL stores.
 
 **Full-text scores on Postgres, SQLite and Oracle without Oracle Text changed after 3.4.1.** A hit scored by how often
 the query's terms occur in it. It now scores by BM25, as Neo4j's index scores it (see

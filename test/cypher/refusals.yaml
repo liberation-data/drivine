@@ -44,7 +44,7 @@ cases:
         error: "SKIP and LIMIT take a whole number of 0 or more, and $s is null, as in Neo4j."
 
   - name: "Arithmetic of a value that isn't a number"
-    description: "-, *, /, % and ^ take numbers, and -, * and / temporal values where the store takes them (see temporal.yaml). Where a side is a text, a truth value, a list or a map the statement writes, makes or binds, the statement is refused, as Neo4j refuses it; it gave null (liberation-data/drivine4j#420). + takes numbers, texts, lists and temporal values too, and puts a truth value together with a text or a list alone (queries.yaml's \"A truth value put together with a text or a list\"): where a side is a truth value the statement writes, makes or binds (a condition among them), and the other a number, a truth value, a map or a temporal value, or a side is a map and the other a number, the statement is refused, where it gave null (liberation-data/drivine-cypher-spec#341); so is a map beside a text or a temporal value, either side, and * or / of a temporal value other than a duration (liberation-data/drivine-cypher-spec#345). Neo4j 2026.10.1 refuses each of the -, *, /, % and ^, and Neo4j 2026.10.2 each of the + and true - 1, and each of #345's: Type mismatch: expected String or List<T> but was Integer, and so on. A side whose kind is left open is compiled as before, but for a truth value read beside a number, which fails a statement that writes as it runs, and is null in one that only reads (queries.yaml's \"A truth value put together with a text or a list\"; drivine-cypher-spec#455)."
+    description: "-, *, /, % and ^ take numbers, and -, * and / temporal values where the store takes them (see temporal.yaml). Where a side is a text, a truth value, a list or a map the statement writes, makes or binds, the statement is refused, as Neo4j refuses it; it gave null (liberation-data/drivine4j#420). + takes numbers, texts, lists and temporal values too, and puts a truth value together with a text or a list alone (queries.yaml's \"A truth value put together with a text or a list\"): where a side is a truth value the statement writes, makes or binds (a condition among them), and the other a number, a truth value, a map or a temporal value, or a side is a map and the other a number, the statement is refused, where it gave null (liberation-data/drivine-cypher-spec#341); so is a map beside a text or a temporal value, either side, and * or / of a temporal value other than a duration (liberation-data/drivine-cypher-spec#345). Neo4j 2026.10.1 refuses each of the -, *, /, % and ^, and Neo4j 2026.10.2 each of the + and true - 1, and each of #345's: Type mismatch: expected String or List<T> but was Integer, and so on. A side whose kind is left open is compiled as before in a statement that only reads; in one that writes, a truth value read beside a number fails as it runs (queries.yaml's \"A truth value put together with a text or a list\"; drivine-cypher-spec#455), and so does a text, a list, a map or a truth value read in -, *, /, % or ^ (writes.yaml's \"Arithmetic of a text, a list or a map the row tells writes nothing\"; liberation-data/drivine4j#420)."
     steps:
       - cypher: "RETURN 'a' - 1"
         error: "- takes numbers, not a text, as in Neo4j."
@@ -181,7 +181,7 @@ cases:
         error: "% takes numbers, not a text, as in Neo4j."
 
   - name: "toInteger() of a map, and toFloat() of a truth value, a list or a map"
-    description: "Neo4j documents toInteger() as taking a truth value, an integer, a float or a text, and toFloat() an integer, a float or a text, and refuses a map, and for toFloat() a truth value or a list, when it plans the statement. Where the statement writes or makes the argument as one, the statement is refused; it gave null (liberation-data/drivine4j#420). toInteger(true) is 1, as Neo4j gives it. A list given to toInteger() Neo4j plans, and refuses only as the row is read, so it is compiled to fail each row (see queries.yaml's \"toInteger() of a list\"); a parameter or a property, whose kind is left open here, is compiled as before; a node or a relationship is refused (above)."
+    description: "Neo4j documents toInteger() as taking a truth value, an integer, a float or a text, and toFloat() an integer, a float or a text, and refuses a map, and for toFloat() a truth value or a list, when it plans the statement. Where the statement writes or makes the argument as one, the statement is refused; it gave null (liberation-data/drivine4j#420). toInteger(true) is 1, as Neo4j gives it. A list given to toInteger() Neo4j plans, and refuses only as the row is read, so it is compiled to fail each row (see queries.yaml's \"toInteger() of a list\"); a parameter or a property, whose kind is left open here, is compiled as before in a statement that only reads, and fails one that writes as it runs where it is of a kind refused (writes.yaml's \"A conversion of a kind it doesn't take, which the row tells, writes nothing\"); a node or a relationship is refused (above)."
     steps:
       - cypher: "RETURN toInteger({})"
         error: "toInteger() takes a truth value, an integer, a float or a text, not a map, as in Neo4j."
@@ -1047,7 +1047,7 @@ cases:
         error: "An integer has no properties."
 
   - name: "Index of another kind"
-    description: "An item of a value the statement writes as no list or map, or a list's item or a map's entry by an index of a kind it isn't indexed by, is refused, as Neo4j refuses it. An index given as a parameter is of its value's kind, where Neo4j fails when a row reaches it."
+    description: "An item of a value the statement writes as no list or map, or a list's item or a map's entry by an index of a kind it isn't indexed by, is refused, as Neo4j refuses it. An index given as a parameter is of its value's kind, a list or a map among them, and so is a list given as one, as Neo4j refuses each when it plans the statement (#54)."
     steps:
       - cypher: "WITH true AS list, 0 AS idx RETURN list[idx]"
         error: "A truth value is not a list or a map, and is indexed as one, as in Neo4j."
@@ -1062,6 +1062,30 @@ cases:
       - cypher: "WITH [1] AS l RETURN l[$k]"
         parameters: {k: "a"}
         error: "A list is indexed by an integer, not a text, as in Neo4j."
+      # An index given as a parameter whose value is a list or a map, and a list given as a parameter, indexed by a parameter
+      # of another kind (#54): Neo4j refuses each when it plans the statement, where the SQL stores gave null or an item. A
+      # float index of 1.0 is refused too, but YAML's 1.0 reaches TypeScript as the integer 1: the compiler's own tests pin it.
+      - cypher: "RETURN [1, 2, 3][$i]"
+        parameters: {i: [1]}
+        error: "A list is indexed by an integer, not a list, as in Neo4j."
+      - cypher: "RETURN [1, 2, 3][$i]"
+        parameters: {i: {a: 1}}
+        error: "A list is indexed by an integer, not a map, as in Neo4j."
+      - cypher: "RETURN $l[$i]"
+        parameters: {l: [1, 2, 3], i: "1"}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "RETURN $l[$i]"
+        parameters: {l: [1, 2, 3], i: true}
+        error: "A list is indexed by an integer, not a truth value, as in Neo4j."
+      - cypher: "RETURN $l[$i]"
+        parameters: {l: [1, 2, 3], i: 1.7}
+        error: "A list is indexed by an integer, not a float, as in Neo4j."
+      - cypher: "RETURN $l[$i]"
+        parameters: {l: [1, 2, 3], i: [1]}
+        error: "A list is indexed by an integer, not a list, as in Neo4j."
+      - cypher: "RETURN $l[$i]"
+        parameters: {l: [1, 2, 3], i: {a: 1}}
+        error: "A list is indexed by an integer, not a map, as in Neo4j."
 
   - name: "A text key of a property or of a temporal value"
     description: "A property of a node or a relationship is a list or a single value, never a map, and a temporal value is no map, node or relationship: Neo4j refuses a text key of either when it plans the statement, whatever the store holds and over no rows, where the SQL stores read the value's stored layout (#484). A key is a text where it is written, given as a parameter, or a variable a WITH binds to one or an UNWIND gives of a list written of them. Only a temporal value the statement makes is refused: of a coalesce() or an item unwound beside other kinds, only the row tells. A map's entry, a node's or a relationship's property read by a key, and properties() read by one, are read as before (writes.yaml, \"A key of a node, a relationship or a map is read, beside a property's text key refused\")."

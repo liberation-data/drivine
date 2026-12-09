@@ -127,6 +127,6 @@ describe.each(stores())('fragments.yaml on $name', (store) => {
             `0 of ${checked} differ from Neo4j:\n`
         );
         // fragments.yaml's cases with rows, and its table.
-        expect([withRows.length, checked]).toEqual([26, 26 + conditions.length * positions.length + orders.length * 2]);
+        expect([withRows.length, checked]).toEqual([28, 28 + conditions.length * positions.length + orders.length * 2]);
     });
 });
