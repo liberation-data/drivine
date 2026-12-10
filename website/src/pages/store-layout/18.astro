@@ -12,7 +12,7 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
     frontmatter={{
         title: 'Store layout drivine:18',
         description:
-            'What Drivine 11 adds to a graph on Postgres, who may add it, and how to ensure a graph an earlier Drivine made.'
+            'What the Drivine release that brings layout drivine:18 adds to a graph on Postgres, who may add it, and how to ensure a graph an earlier Drivine made.'
     }}
     headings={[
         { depth: 2, slug: 'what-the-function-is-for', text: 'What <graph>_to_float is for' },
@@ -22,8 +22,8 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
     ]}
 >
     <p>
-        Drivine 11 marks a graph on Postgres as store layout <code>drivine:18</code>, where the releases before it marked
-        it <code>drivine:17</code> or lower. The new layout adds one function to the graph on Postgres. It rewrites no
+        The Drivine release that brings store layout <code>drivine:18</code> marks a graph on Postgres with it, where the
+        releases before it marked it <code>drivine:17</code> or lower. The new layout adds one function to the graph on Postgres. It rewrites no
         data: a graph an earlier Drivine made is read as it is once the graph is ensured. A graph of
         <code>drivine:16</code> or lower gains <a href="/store-layout/17/">layout 17's function</a> in the same step.
         Oracle's graph gains a function too, <code>&lt;graph&gt;_text_float</code>, ensured as its other functions are,
@@ -37,7 +37,7 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
         writes one, which takes <code>1_000</code>, <code>0x1F</code> and <code>0o17</code>. The graph's function
         <code>&lt;graph&gt;_to_float(text)</code> reads such a text on Postgres, where <code>&lt;graph&gt;</code> is the
         graph's name, as in its tables' names (<code>&lt;graph&gt;_node</code>). A plain decimal, such as
-        <code>'1.5'</code>, is still read without it. Before Drivine 11, Postgres gave null for a text Java reads but
+        <code>'1.5'</code>, is still read without it. Before layout 18, Postgres gave null for a text Java reads but
         Cypher doesn't write, such as <code>'1.5F'</code> or <code>'0x1.8p3'</code>, where Neo4j gives a number.
     </p>
 
@@ -60,7 +60,10 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 
     <h2 id="ensure-the-graph">Ensure the graph</h2>
     <ol>
-        <li>Upgrade the application to Drivine 11.</li>
+        <li>
+            Upgrade every application that uses the graph to the Drivine release that brings layout 18. An earlier
+            Drivine that connects with the rights to ensure the graph marks it as its own layout again.
+        </li>
         <li>
             Connect to the graph once as a user who may ensure it: start the application with that user's credentials,
             or run any one statement through a provider built with them. On Postgres, the first connection adds
