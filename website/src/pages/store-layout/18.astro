@@ -89,9 +89,10 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
     <ul>
         <li>
             <strong>Postgres:</strong> connections are handed out as before, and Drivine warns once that it couldn't
-            ensure the graph. A statement that takes <code>toFloat()</code> of anything, a number among them, fails with an
-            error that names the graph and links to this page, as Postgres looks the function up when it plans the
-            statement, whatever the rows hold. So does anything that ensures the graph itself as it starts, such as drivine4j's object manager.
+            ensure the graph. A statement that takes <code>toFloat()</code> of a value that may be a text, such as a
+            stored property, a text it writes, or a parameter given a text, fails with an error that names the graph
+            and links to this page, as Postgres looks the function up when it plans the statement, whatever the rows
+            hold. <code>toFloat()</code> of a number or <code>null</code> the statement writes or is given keeps working. So does anything that ensures the graph itself as it starts, such as drivine4j's object manager.
             Every other statement runs as before.
         </li>
         <li>
