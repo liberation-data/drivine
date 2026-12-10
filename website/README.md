@@ -55,6 +55,9 @@ The site at [drivine.org](https://drivine.org/), built with
 - `src/pages/store-layout/17.astro`: store layout `drivine:17` at `/store-layout/17/`, what it adds to a graph on
   Postgres and Oracle and how to ensure a graph an earlier release made. All three libraries end the error they give
   for a graph that lacks `<graph>_list_text` with its address, so it stays; a later layout gets a page of its own beside it.
+- `src/pages/store-layout/18.astro`: store layout `drivine:18` at `/store-layout/18/`, what it adds to a graph on
+  Postgres (`<graph>_to_float`) and Oracle (`<graph>_text_float`) and how to ensure a graph an earlier release made. All three
+  libraries end the error they give for a graph that lacks `<graph>_to_float` with its address, so it stays too.
 - The docs are generated, not written here: `scripts/import-readmes.mjs` turns this repository's `docs/` into the
   TypeScript docs (`/ts/`), drivine-python's into the Python docs (`/py/`) and drivine4j's into the Kotlin & Java docs
   (`/jvm/`). Each library's `docs/` holds its guide a file to each `##` section (or to a `#` title), after
