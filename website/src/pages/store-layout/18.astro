@@ -1,0 +1,105 @@
+---
+/**
+ * Store layout drivine:18, one page for all three libraries: Drivine for TypeScript, drivine4j and drivine-python each end
+ * the error they give for a graph that lacks `<graph>_to_float` with this page's address, so it keeps it. A later layout
+ * gets a page of its own beside this one (`/store-layout/19/`), and this page stays, as `/store-layout/17/` does.
+ */
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+---
+
+<StarlightPage
+    hasSidebar={false}
+    frontmatter={{
+        title: 'Store layout drivine:18',
+        description:
+            'What the Drivine release that brings layout drivine:18 adds to a graph on Postgres, who may add it, and how to ensure a graph an earlier Drivine made.'
+    }}
+    headings={[
+        { depth: 2, slug: 'what-the-function-is-for', text: 'What <graph>_to_float is for' },
+        { depth: 2, slug: 'who-may-ensure-a-graph', text: 'Who may ensure a graph' },
+        { depth: 2, slug: 'ensure-the-graph', text: 'Ensure the graph' },
+        { depth: 2, slug: 'until-it-is-ensured', text: 'Until the graph is ensured' }
+    ]}
+>
+    <p>
+        The Drivine release that brings store layout <code>drivine:18</code> marks a graph on Postgres with it, where the
+        releases before it marked it <code>drivine:17</code> or lower. The new layout adds one function to the graph on Postgres. It rewrites no
+        data: a graph an earlier Drivine made is read as it is once the graph is ensured. A graph of
+        <code>drivine:16</code> or lower gains <a href="/store-layout/17/">layout 17's function</a> in the same step.
+        Oracle's graph gains a function too, <code>&lt;graph&gt;_text_float</code>, ensured as its other functions are,
+        and runs without it until then. SQLite, Neo4j, Memgraph and FalkorDB have nothing to add.
+    </p>
+
+    <h2 id="what-the-function-is-for">What <code>&lt;graph&gt;_to_float</code> is for</h2>
+    <p>
+        <code>toFloat()</code> of a text reads it as Neo4j does: as Java reads a number, which takes
+        <code>1.5F</code>, <code>1e3d</code> and a hexadecimal float such as <code>0x1.8p3</code>, and then as Cypher
+        writes one, which takes <code>1_000</code>, <code>0x1F</code> and <code>0o17</code>. The graph's function
+        <code>&lt;graph&gt;_to_float(text)</code> reads such a text on Postgres, where <code>&lt;graph&gt;</code> is the
+        graph's name, as in its tables' names (<code>&lt;graph&gt;_node</code>). A plain decimal, such as
+        <code>'1.5'</code>, is still read without it. Before layout 18, Postgres gave null for such a text, such as <code>'1.5F'</code>,
+        <code>'0x1.8p3'</code> or <code>'1_000'</code>, where Neo4j gives a number.
+    </p>
+
+    <h2 id="who-may-ensure-a-graph">Who may ensure a graph</h2>
+    <p>
+        Drivine ensures a graph on the first connection a provider makes to it: it makes what the graph lacks and marks
+        it. Adding the function takes rights that a user who only reads doesn't have:
+    </p>
+    <ul>
+        <li>
+            <strong>Postgres:</strong> <code>CREATE</code> on the graph's schema, and ownership of the graph's tables and
+            functions: ensuring adds its tables' indexes where they lack them, replaces its functions and comments on
+            <code>&lt;graph&gt;_node</code>, whose comment holds the layout. In practice, the user that made the graph.
+        </li>
+        <li>
+            <strong>Oracle:</strong> the graph's owner, with <code>CREATE PROCEDURE</code>, which the <code>RESOURCE</code>
+            role grants, as the graph's other functions take.
+        </li>
+    </ul>
+
+    <h2 id="ensure-the-graph">Ensure the graph</h2>
+    <ol>
+        <li>
+            Upgrade every application that uses the graph to the Drivine release that brings layout 18. An earlier
+            Drivine that connects with the rights to ensure the graph marks it as its own layout again.
+        </li>
+        <li>
+            Connect to the graph once as a user who may ensure it: start the application with that user's credentials,
+            or run any one statement through a provider built with them. On Postgres, the first connection adds
+            <code>&lt;graph&gt;_to_float</code> and marks the graph <code>drivine:18</code>.
+        </li>
+        <li>
+            Check it. On Postgres,
+            <code>SELECT obj_description(to_regclass('&lt;graph&gt;_node'), 'pg_class');</code> gives
+            <code>drivine:18</code>. On Oracle, as the graph's owner,
+            <code>SELECT status FROM user_objects WHERE object_name = UPPER('&lt;graph&gt;_text_float');</code> gives
+            <code>VALID</code>.
+        </li>
+    </ol>
+    <p>
+        Connections after that, a read-only user's among them, find the graph ensured. On Postgres, a new function may be
+        called by every user unless the default privileges of the user who ensures the graph revoke <code>EXECUTE</code> from
+        <code>PUBLIC</code>; then grant it on <code>&lt;graph&gt;_to_float</code>. On Oracle, a user who reads another
+        user's graph through synonyms needs <code>EXECUTE</code> on <code>&lt;graph&gt;_text_float</code> and a synonym
+        for it, as for the graph's other functions.
+    </p>
+
+    <h2 id="until-it-is-ensured">Until the graph is ensured</h2>
+    <ul>
+        <li>
+            <strong>Postgres:</strong> connections are handed out as before, and Drivine warns once that it couldn't
+            ensure the graph. A statement that takes <code>toFloat()</code> of a value that may be a text, such as a
+            stored property, a text it writes, or a parameter given a text, fails with an error that names the graph
+            and links to this page, as Postgres looks the function up when it plans the statement, whatever the rows
+            hold. <code>toFloat()</code> of a number or <code>null</code> the statement writes or is given keeps working.
+            Every other statement runs as before.
+        </li>
+        <li>
+            <strong>Oracle:</strong> statements run. Drivine finds that the session may not call the function and
+            declares one inside the statement instead, which makes the statement longer and slower to plan. A statement
+            that writes, and a <code>reduce()</code>'s step, declare none: there a text is read as before, and
+            <code>'1_000'</code> or <code>'0x10'</code> is null.
+        </li>
+    </ul>
+</StarlightPage>
