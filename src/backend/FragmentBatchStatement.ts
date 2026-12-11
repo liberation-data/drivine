@@ -1,5 +1,5 @@
 import { labelExpression, quoteName } from '@/backend/Cypher';
-import { changes, LOCK, restamp, STAMP } from '@/backend/CypherStamps';
+import { changes, lock, restamp, STAMP } from '@/backend/CypherStamps';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { idOf, objectProps } from '@/backend/SaveStatementBuilder';
 import { DrivineError } from '@/DrivineError';
@@ -45,7 +45,7 @@ export class FragmentBatchStatement {
             const writes = [...vectors.sets, ...LowerCopies.clauses('n', group.model.lowerCopied)];
             parts.push(
                 `FOREACH (row IN $rows${i} | MERGE (n${labelExpression(group.model.labels)} {${id}: row.id}) ` +
-                    `SET n.${LOCK} = true REMOVE n.${LOCK} SET ${restamp(
+                    `${lock('n')} SET ${restamp(
                         'n',
                         changed
                     )} SET n += row.props ${writes.join(' ')})`

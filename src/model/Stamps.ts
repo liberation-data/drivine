@@ -10,7 +10,8 @@ const ENGINE_TOKEN = `left(replace(randomUUID(), '-', ''), ${TOKEN})`;
  *
  * The data token speaks for the node's own properties and labels, the links token for its relationships, of every
  * type and in both directions. To mark a node is to replace one of its tokens. The format is drivine4j's, so a store
- * written from the JVM and from Node is checked alike.
+ * written from the JVM and from Node is checked alike. So is the Cypher that marks a node's stamp: the shared module's
+ * StampClauses writes it, and `backend/CypherStamps.ts` keeps a copy of its text, which marker.yaml's `nodeStamps` pins.
  */
 export const Stamps = {
     PROPERTY: '__drivine.stamp',
@@ -24,6 +25,11 @@ export const Stamps = {
 
     dataToken(stamp: string): string {
         return stamp.split(':')[0];
+    },
+
+    /** `stamp` with its data token alone: it speaks for the node's own data and for none of its relationships. */
+    withoutLinks(stamp: string): string {
+        return `${Stamps.dataToken(stamp)}:`;
     },
 
     linksToken(stamp: string): string | undefined {
@@ -44,7 +50,7 @@ export const Stamps = {
         if (carried == null) {
             // A node the save made is the object's whole. Of one that was there, the object's lists didn't come from
             // the store, so it is handed the data token alone.
-            return found === '' ? now : `${Stamps.dataToken(now)}:`;
+            return found === '' ? now : Stamps.withoutLinks(now);
         }
         if (carried === found) {
             return now;
