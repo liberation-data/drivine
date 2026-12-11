@@ -167,6 +167,13 @@ function wholeFloats(value: any): any {
 }
 
 /**
+ * The time a spec case may take, by store, where it isn't jest's default. Oracle plans a few of the spec's statements
+ * slowly: "Values worked out beside values stored, compared whole" takes about a minute on a fast machine, so the default
+ * two minutes is close on CI's.
+ */
+const CASE_TIMEOUT: Record<string, number | undefined> = { oracle: 300_000 };
+
+/**
  * A Cypher statement written for a graph engine runs on a SQL store, compiled to its SQL, and gives the same rows: the
  * spec's statements (`test/cypher`), run on Neo4j, Postgres and Oracle, give the rows it says on each.
  */
@@ -249,19 +256,23 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
         const spec = loadSpec(file);
         afterAll(endOracleSessions);
         spec.cases.forEach((cypherCase) =>
-            it(cypherCase.name, async () => {
-                await clear();
-                if (spec.graph) {
-                    await query(spec.graph);
-                }
-                for (let i = 0; i < cypherCase.steps.length; i++) {
-                    if (runsOn(cypherCase.steps[i], store.name) && !skipped(file, cypherCase, i, store.name)) {
-                        await check(file, cypherCase, i, store.name, async (step) =>
-                            query(step.cypher, step.parameters ?? {})
-                        );
+            it(
+                cypherCase.name,
+                async () => {
+                    await clear();
+                    if (spec.graph) {
+                        await query(spec.graph);
                     }
-                }
-            })
+                    for (let i = 0; i < cypherCase.steps.length; i++) {
+                        if (runsOn(cypherCase.steps[i], store.name) && !skipped(file, cypherCase, i, store.name)) {
+                            await check(file, cypherCase, i, store.name, async (step) =>
+                                query(step.cypher, step.parameters ?? {})
+                            );
+                        }
+                    }
+                },
+                CASE_TIMEOUT[store.name]
+            )
         );
     });
 
