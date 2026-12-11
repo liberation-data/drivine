@@ -167,9 +167,9 @@ function wholeFloats(value: any): any {
 }
 
 /**
- * The time a spec case may take, by store, where it isn't jest's default. Oracle plans a few of the spec's statements
- * slowly: "Values worked out beside values stored, compared whole" takes about a minute on a fast machine, so the default
- * two minutes is close on CI's.
+ * The time a spec case may take, by store, where it isn't the file's jest.setTimeout. Oracle plans a few of the spec's
+ * statements slowly: "Values worked out beside values stored, compared whole" takes about a minute on a fast machine, so
+ * the file's two minutes is close on CI's.
  */
 const CASE_TIMEOUT: Record<string, number | undefined> = { oracle: 300_000 };
 
