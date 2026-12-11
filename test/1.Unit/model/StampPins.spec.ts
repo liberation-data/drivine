@@ -29,6 +29,7 @@ describe("The spec's marker.yaml nodeStamps pins", () => {
 
     // Each case is compared with what it was asked, so a failure names the pin.
     it('should take each stamp apart', () => {
+        expect(PINS.stamps.length).toBeGreaterThan(0);
         for (const pin of PINS.stamps) {
             const stamp: string = pin.stamp;
             expect({
@@ -43,6 +44,7 @@ describe("The spec's marker.yaml nodeStamps pins", () => {
     });
 
     it('should hand back what each pin says', () => {
+        expect(PINS.handedBack.length).toBeGreaterThan(0);
         for (const { carried, found, now, handedBack } of PINS.handedBack) {
             expect({ carried, found, now, handedBack: Stamps.handedBack(carried ?? undefined, found, now) }).toEqual({
                 carried,
@@ -54,6 +56,7 @@ describe("The spec's marker.yaml nodeStamps pins", () => {
     });
 
     it('should write each clause as pinned', () => {
+        expect(PINS.clauses.length).toBeGreaterThan(0);
         for (const pin of PINS.clauses) {
             const written: Record<string, () => string> = {
                 lock: () => lock(...pin.aliases),
