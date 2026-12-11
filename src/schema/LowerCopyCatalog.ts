@@ -1,5 +1,5 @@
 import { labelExpression, quoteName } from '@/backend/Cypher';
-import { LOCK } from '@/backend/CypherStamps';
+import { lock } from '@/backend/CypherStamps';
 import { catalogProperties } from '@/backend/sql/SqlCatalog';
 import { DrivineLogger } from '@/logger';
 import { LowerCopies } from '@/model/LowerCopies';
@@ -68,7 +68,7 @@ export const CYPHER_LOWER_COPIES: LowerCopyStatements = {
         return {
             statement: [
                 "MATCH (s:DrivineStore {key: 'singleton'})",
-                `SET s.${LOCK} = true REMOVE s.${LOCK}`,
+                lock('s'),
                 `SET s.${LOWERED_LIST} = [e IN coalesce(s.${LOWERED_LIST}, []) WHERE e <> $entry] + $entry`
             ].join('\n'),
             bindings: { entry: loweredEntry(label, property) }

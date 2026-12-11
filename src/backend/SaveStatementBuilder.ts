@@ -18,7 +18,7 @@ import { plainToInstance } from 'class-transformer';
 import { splitVectors, vectorClauses } from '@/backend/VectorWrites';
 import { ModelRegistry } from '@/model/ModelRegistry';
 import { ClassKind } from '@/annotation/Metadata';
-import { changes, EXPECTED, LOCK, MADE, relink, restamp, STAMP } from '@/backend/CypherStamps';
+import { changes, EXPECTED, foundOf, lock, LOCK, MADE, onCreate, relink, restamp, STAMP, unmark } from '@/backend/CypherStamps';
 import { jsonText } from '@/utils/JsonText';
 
 /** A stamped fragment among the related nodes a save writes, and its place in the statement. */
@@ -225,23 +225,23 @@ export class SaveStatementBuilder {
                 );
             }
             return [
-                `MERGE (n${labels} ${id}) ON CREATE SET n.${MADE} = true`,
+                `MERGE (n${labels} ${id}) ${onCreate('n')}`,
                 // Found rather than made: there already, or made by another writer at the same moment.
                 `WITH n WHERE n.${MADE} IS NOT NULL`,
                 `WITH n, '' AS _found`,
                 ...write,
-                `REMOVE n.${MADE}`
+                `REMOVE ${unmark('n')}`
             ].join('\n');
         }
         if (expected == null) {
             return [
-                `MERGE (n${labels} ${id}) ON CREATE SET n.${MADE} = true`,
+                `MERGE (n${labels} ${id}) ${onCreate('n')}`,
                 // The lock is taken unchecked too, so that what the save says it changed is true while another writer
                 // is changing the same node.
-                `SET n.${LOCK} = true REMOVE n.${LOCK}`,
-                `WITH n, CASE WHEN n.${MADE} IS NOT NULL THEN '' ELSE coalesce(n.${STAMP}, '${Stamps.NEVER_STAMPED}') END AS _found`,
+                lock('n'),
+                `WITH n, ${foundOf('n')} AS _found`,
                 ...write,
-                `REMOVE n.${MADE}`
+                `REMOVE ${unmark('n')}`
             ].join('\n');
         }
         this.bindings._expected = expected;

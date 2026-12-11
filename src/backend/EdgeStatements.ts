@@ -1,6 +1,6 @@
 import { Direction } from '@/annotation/Metadata';
 import { labelExpression, quoteName } from '@/backend/Cypher';
-import { LOCK, relink } from '@/backend/CypherStamps';
+import { lock, relink } from '@/backend/CypherStamps';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { DrivineError } from '@/DrivineError';
 import { FragmentModel } from '@/model/FragmentModel';
@@ -43,7 +43,7 @@ export class EdgeStatements {
                 ...written.map(([key], i) => `coalesce(x.${quoteName(key)} = $_rel${i}, false)`)
             ];
             parts.push(
-                `SET a.${LOCK} = true, b.${LOCK} = true REMOVE a.${LOCK}, b.${LOCK}`,
+                lock('a', 'b'),
                 'WITH a, b',
                 `OPTIONAL MATCH (a)-[x:${quoteName(type)}]->(b)`,
                 `WITH a, b, count(x) AS _had, sum(CASE WHEN ${same.join(' AND ')} THEN 1 ELSE 0 END) AS _same`

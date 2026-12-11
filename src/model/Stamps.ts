@@ -26,6 +26,11 @@ export const Stamps = {
         return stamp.split(':')[0];
     },
 
+    /** `stamp` with its data token alone: it speaks for the node's own data and for none of its relationships. */
+    withoutLinks(stamp: string): string {
+        return `${Stamps.dataToken(stamp)}:`;
+    },
+
     linksToken(stamp: string): string | undefined {
         const index = stamp.indexOf(':');
         return index >= 0 && index < stamp.length - 1 ? stamp.slice(index + 1) : undefined;
@@ -44,7 +49,7 @@ export const Stamps = {
         if (carried == null) {
             // A node the save made is the object's whole. Of one that was there, the object's lists didn't come from
             // the store, so it is handed the data token alone.
-            return found === '' ? now : `${Stamps.dataToken(now)}:`;
+            return found === '' ? now : Stamps.withoutLinks(now);
         }
         if (carried === found) {
             return now;

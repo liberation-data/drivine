@@ -1,5 +1,5 @@
 import { labelExpression, quoteName } from '@/backend/Cypher';
-import { changes, LOCK, OFFERED, restamp, STAMP, twoTokensOf } from '@/backend/CypherStamps';
+import { changes, lock, OFFERED, restamp, STAMP, twoTokensOf } from '@/backend/CypherStamps';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { DrivineError } from '@/DrivineError';
 import { FragmentModel } from '@/model/FragmentModel';
@@ -22,7 +22,7 @@ export class PatchStatements {
         return new GraphStatement(
             [
                 `OPTIONAL MATCH (f${labels} ${id})`,
-                `SET f.${LOCK} = true REMOVE f.${LOCK}`,
+                lock('f'),
                 'WITH f',
                 `OPTIONAL MATCH (n${labels} ${id})${where ? ` WHERE ${where}` : ''}`,
                 ...PatchStatements.write(model, grammar, '$set', '$vectors'),
@@ -39,7 +39,7 @@ export class PatchStatements {
             [
                 'UNWIND $rows AS row',
                 `OPTIONAL MATCH (f${labels} {${quoteName(idProperty(model))}: row.id})`,
-                `SET f.${LOCK} = true REMOVE f.${LOCK}`,
+                lock('f'),
                 'WITH row, f, f AS n',
                 ...PatchStatements.write(model, grammar, 'row.props', 'row.vectors', 'row'),
                 'RETURN {id: row.id, found: f IS NOT NULL, changed: changed} AS result'
