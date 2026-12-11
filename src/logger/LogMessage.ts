@@ -1,4 +1,5 @@
 import { LogLevel } from '@/logger/LogLevel';
+import { jsonText } from '@/utils/JsonText';
 
 export class LogMessage {
     constructor(
@@ -12,10 +13,11 @@ export class LogMessage {
         stream.write(this.toConsole());
     }
 
+    /** The message as a line of the console, an object as its JSON, a `bigint` in it, such as a parameter, its digits. */
     toConsole(): string {
         let messageText;
         if (typeof this.message === 'object' && this.message !== null) {
-            messageText = this.level.color(JSON.stringify(this.message, undefined, 2));
+            messageText = this.level.color(jsonText(this.message, undefined, 2));
         } else {
             messageText = this.level.color(this.message);
         }

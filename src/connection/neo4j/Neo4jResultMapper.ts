@@ -1,4 +1,5 @@
 import { Integer } from 'neo4j-driver';
+import { exactWhole } from '@/utils/Integers';
 import { GraphResultMapper } from '@/mapper/GraphResultMapper';
 import neo4j from "neo4j-driver";
 
@@ -25,7 +26,10 @@ export class Neo4jResultMapper extends GraphResultMapper {
             return val;
         }
         if (neo4j.isInt(val)) {
-            return this.toNumberOrThrow(<Integer>val);
+            // A number where a JavaScript number holds it exactly, or else a bigint of its digits, as the SQL stores
+            // give one past 2^53 (#735, #942): a node's id on Neo4j's block format, the default of a new 2026.11
+            // database, is past 2^53. A bigint bound as a parameter is sent as an integer, so it can be given back.
+            return exactWhole(<Integer>val);
         }
         if (Array.isArray(val)) {
             return val.map((a) => this.toNative(a));
@@ -63,12 +67,5 @@ export class Neo4jResultMapper extends GraphResultMapper {
             out[key] = fn(obj[key]);
         });
         return out;
-    }
-
-    private toNumberOrThrow(val: Integer): number {
-        if (val.inSafeRange()) {
-            return val.toNumber();
-        }
-        throw new Error(`${val} is not in safe range to convert to number`);
     }
 }

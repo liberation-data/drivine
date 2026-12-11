@@ -150,7 +150,7 @@ one a Cypher statement wrote read back alike.
   refusal comes before anything is written, `patchAll`'s first statement included.
 
 A load gives a field's whole numbers the type the model declares, not one their size picks. A field declared a
-`bigint` loads each as a `bigint`, with the digits Postgres and SQLite kept. Three things declare it:
+`bigint` loads each as a `bigint`, with the digits Postgres, SQLite, Neo4j and Memgraph kept. Three things declare it:
 
 - a decorated field TypeScript records as `bigint`, such as `@NodeId() id: bigint`;
 - a field the class initializes with a `bigint`, such as `count: bigint = 0n`;
