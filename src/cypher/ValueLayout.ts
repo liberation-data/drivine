@@ -2,7 +2,7 @@ import { DrivineError } from '@/DrivineError';
 import { CypherFloat } from '@/cypher/CypherFloat';
 import { cypherCompilerModule, parametersJson, SharedStore } from '@/cypher/SharedCypherCompiler';
 import { parseExactIntegers } from '@/utils/ExactIntegers';
-import { isInt } from '@/utils/Integers';
+import { exactWhole, isInt } from '@/utils/Integers';
 import { jsonText } from '@/utils/JsonText';
 
 /**
@@ -348,8 +348,7 @@ function settled(value: any, tags: string[]): any {
         return Object.is(value, -0) ? new CypherFloat(-0) : value;
     }
     if (isInt(value)) {
-        const whole = BigInt(value.toString());
-        return Number.isSafeInteger(Number(whole)) ? Number(whole) : whole;
+        return exactWhole(value);
     }
     if (keptForModule(value)) {
         return value;

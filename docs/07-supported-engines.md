@@ -16,6 +16,11 @@ The same models, queries and DSL run on each graph store. Switch the engine with
 
 The default. Port 7687. `DATABASE_NAME` selects the database, `neo4j` unless given.
 
+A whole number in a row is a number, or past 2^53 a `bigint` of its digits, as on the SQL stores, on Neo4j,
+Memgraph and Neptune alike ([#942](https://github.com/liberation-data/drivine/issues/942)): a node's `id(n)` on Neo4j's block
+format, the default of a new 2026.11 database, is past 2^53. A `bigint` bound as a parameter is sent as an integer, so
+one read can be given back. Before, one past 2^53 threw `… is not in safe range to convert to number`.
+
 ### Memgraph
 
 Bolt-compatible, so Drivine runs it on the Neo4j driver; only the Cypher differs. Port 7687, and empty credentials by

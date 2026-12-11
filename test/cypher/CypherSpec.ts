@@ -55,12 +55,12 @@ interface Skip {
 
 /**
  * A JavaScript number holds no whole number beyond 2^53: these steps bind or expect one, such as 9007199254740993.
- * The SQL stores give one back as a bigint of its digits (liberation-data/drivine#735, on Oracle #737), so they run
- * them; the graph engines' drivers are left out.
+ * The SQL stores give one back as a bigint of its digits (liberation-data/drivine#735, on Oracle #737), and so do Neo4j
+ * and Memgraph (#942), so they run them; FalkorDB's and Neptune's are left out.
  */
 const BEYOND_2_53: Skip = {
     why: 'a number beyond 2^53',
-    on: ['graph'],
+    on: ['falkordb', 'neptune'],
     holds: (step) => /[0-9]{16}/.test(JSON.stringify(step, replacer))
 };
 
@@ -120,9 +120,9 @@ const SKIPPED: Record<string, Record<string, [number[], Skip][]>> = {
     },
     'writes.yaml': {
         'Typical app round trip': [[[19, 20, 21], BEYOND_2_53]],
-        // Steps that give back a whole number of 2^53 or more, either sign, past a JavaScript number's safe ones, which
-        // Neo4j's driver gives as an Integer, not a number (drivine-cypher-spec#595, #547): a row unwound, min and max of
-        // an integer and a float, and UNION's 2^53 and -2^53.
+        // Steps that give back a whole number of 2^53 or more, either sign, past a JavaScript number's safe ones
+        // (drivine-cypher-spec#595, #547): a row unwound, min and max of an integer and a float, and UNION's 2^53 and
+        // -2^53.
         'An integer and a whole float past 2^53, equal as Neo4j finds them': [[[11], BEYOND_2_53]],
         'An integer and a float near 2^53, compared exactly': [[[23], BEYOND_2_53]],
         'An integer and a float below -2^53 and near 2^63, compared exactly': [[[4, 5, 6], BEYOND_2_53]],
