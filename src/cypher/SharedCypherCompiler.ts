@@ -23,6 +23,7 @@ export interface CypherCompiler {
  */
 export interface SharedGraph {
     name: string;
+    /** Whether the graph's stored functions of nulls_equal and a text's float, toFloat()'s, may be called (Oracle). */
     nullsEqualStored?: boolean;
     eraStored?: boolean;
     /** Whether the graph's stored functions of temporal arithmetic and a list's text may be called (Oracle). */
