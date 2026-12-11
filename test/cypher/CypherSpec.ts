@@ -113,7 +113,7 @@ const SKIPPED: Record<string, Record<string, [number[], Skip][]>> = {
         // fails or gives null as one by an integer zero does, where a float zero gives NaN or an infinity.
         'NaN worked out': [[[5, 6, 37], WHOLE_FLOAT_PARAMETER]],
         // toString($l) of l = [1.0, NaN, Infinity, -Infinity], whose 1.0 a SQL store binds as the whole number 1.
-        'NaN and the infinities as parameters': [[[11], WHOLE_FLOAT_PARAMETER]],
+        'NaN and the infinities as parameters': [[[12], WHOLE_FLOAT_PARAMETER]],
         // toInteger() of texts to the greatest and the least whole numbers, and to ±(2^53 + 1) with blanks around it,
         // which the rows give as numbers past 2^53.
         'toFloat() of a text, as Neo4j reads it': [[[23, 26], BEYOND_2_53]]
