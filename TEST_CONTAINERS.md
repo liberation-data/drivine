@@ -53,7 +53,7 @@ Each type is chosen alone: a local Neo4j can run beside a FalkorDB container. `<
 
 | Backend  | Image                             | Container's settings                                         |
 |----------|-----------------------------------|--------------------------------------------------------------|
-| Neo4j    | `neo4j:latest`                    | user `neo4j`, password `drivine-test`                        |
+| Neo4j    | `neo4j:2026.10.2` (until the spec moves to 2026.11.0, #941) | user `neo4j`, password `drivine-test`                        |
 | Memgraph | `memgraph/memgraph:latest`        | no auth                                                      |
 | FalkorDB | `falkordb/falkordb:latest`        | the graph is the datasource's `DATABASE_NAME`                |
 | Postgres | `pgvector/pgvector:pg16`          | user `drivine`, password `drivine-test`, the datasource's database |
@@ -64,17 +64,19 @@ that tag (23.26.4) crashes its server mid-statement (ORA-03113). `ORACLE_TEST_IM
 runs the tag instead; a tag of a version is pulled only where it is missing, so `docker pull` it first for the
 current build.
 
-Neo4j, Memgraph and FalkorDB run their `latest` images, as drivine4j's and drivine-python's containers do, so a new
-engine release reaches the tests as soon as it is out. Drivine's own suite runs these defaults, the same images
-`@liberation-data/drivine/testing` starts for your tests (see [In Your Own Tests](#in-your-own-tests)), so an engine
-release that changes what Drivine reads or writes shows up at once. To hold an engine back, pin it with
-`<TYPE>_TEST_IMAGE`, for instance `MEMGRAPH_TEST_IMAGE=memgraph/memgraph:3.14.0`.
+Memgraph and FalkorDB run their `latest` images, as drivine4j's and drivine-python's containers do. Drivine's own
+suite runs these defaults, the same images `@liberation-data/drivine/testing` starts for your tests (see
+[In Your Own Tests](#in-your-own-tests)), so a release of either that changes what Drivine reads or writes shows up at
+once. Neo4j runs 2026.10.2 for now, the last release the Cypher spec passes on: 2026.11.0 gives other rows for a float
+divided or taken `%` by an integer zero, `toString()` of a list of one kind and a duration's field that is NaN, and the
+three libraries move to it together, with the spec (#941). `NEO4J_TEST_IMAGE=neo4j:latest` runs the newest. To hold an
+engine back, pin it with `<TYPE>_TEST_IMAGE`, for instance `MEMGRAPH_TEST_IMAGE=memgraph/memgraph:3.14.0`.
 
 An image of a moving tag, `latest`, no tag, or a tag with no digit in it (`edge`), is pulled each time its container
 starts, so a copy pulled long ago can't stand in for today's `latest`; an image of a version, a digest or a local image
 id is pulled only where it is missing. An image of a moving tag that is only on your machine, built and not pushed,
 can't be pulled: give it a version tag. `npm test` prints the digest of the image each container ran, or its local id
-where it has none, whatever `DRIVINE_LOG_LEVEL` is (`neo4j:latest is neo4j@sha256:…`). `DrivineTestContainers.start()`
+where it has none, whatever `DRIVINE_LOG_LEVEL` is (`memgraph/memgraph:latest is memgraph/memgraph@sha256:…`). `DrivineTestContainers.start()`
 keeps the same in its result's `ran`, for a runner of your own to print, and logs it at `INFO`.
 
 CI holds FalkorDB at the last release that passes, with `FALKORDB_TEST_IMAGE` in [`ci.yml`](.github/workflows/ci.yml):
@@ -95,8 +97,8 @@ newest release. A FalkorDB release that breaks a pull request's run is pinned th
 
 The Cypher spec's suite (`test/2.Integration/cypher`, run from `test/cypher`, see AGENTS.md) runs its statements on
 Neo4j, Postgres and Oracle. On Postgres and Oracle it writes a graph of its own, `cypher`, so no other suite's nodes are
-among its rows. On Neo4j it starts a container of its own, `neo4j:latest`, as drivine4j does, so a Neo4j release that
-gives other rows shows up at once. It can't share the other suites' Neo4j: its statements match labels they write
+among its rows. On Neo4j it starts a container of its own, of the test container's image, 2026.10.2 for now (#941), as
+drivine4j pins its own. It can't share the other suites' Neo4j: its statements match labels they write
 (`Person`, `Movie`) while they run, and Neo4j 5, which the other suites run on when `NEO4J_TEST_IMAGE` names it,
 refuses two of its statements.
 `CYPHER_SPEC_NEO4J_IMAGE` picks another image; with `USE_LOCAL_NEO4J=true` it runs on your Neo4j instead, which should
