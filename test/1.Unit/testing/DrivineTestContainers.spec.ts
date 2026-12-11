@@ -43,8 +43,8 @@ describe('DrivineTestContainers', () => {
     });
 
     describe('image', () => {
-        it('is the latest Neo4j, Memgraph and FalkorDB by default, and pins Postgres and Oracle', () => {
-            expect(DrivineTestContainers.image(DatabaseType.NEO4J, {})).toBe('neo4j:latest');
+        it('is the latest Memgraph and FalkorDB by default, and pins Neo4j, Postgres and Oracle', () => {
+            expect(DrivineTestContainers.image(DatabaseType.NEO4J, {})).toBe('neo4j:2026.10.2');
             expect(DrivineTestContainers.image(DatabaseType.MEMGRAPH, {})).toBe('memgraph/memgraph:latest');
             expect(DrivineTestContainers.image(DatabaseType.FALKORDB, {})).toBe('falkordb/falkordb:latest');
             expect(DrivineTestContainers.image(DatabaseType.POSTGRES, {})).toBe('pgvector/pgvector:pg16');
@@ -84,7 +84,7 @@ describe('DrivineTestContainers', () => {
         });
 
         it('is the default where <TYPE>_TEST_IMAGE is blank, as in drivine-python', () => {
-            expect(DrivineTestContainers.image(DatabaseType.NEO4J, { NEO4J_TEST_IMAGE: '' })).toBe('neo4j:latest');
+            expect(DrivineTestContainers.image(DatabaseType.NEO4J, { NEO4J_TEST_IMAGE: '' })).toBe('neo4j:2026.10.2');
         });
 
         it('is undefined for a type without a container', () => {
