@@ -36,6 +36,10 @@ export const Stamps = {
      * as the object's stamp said when the save began; otherwise the object keeps the token it had, and a save that
      * compares it is refused until the object is loaded again.
      *
+     * An object that carried no stamp, or a stamp with no links token, vouches for none of the node's relationships: of
+     * a node that was there it is handed no links token, whether or not the node had one, unless it carried the stamp the
+     * node was found with. Of a node the save made it is handed the new one.
+     *
      * @param carried the stamp the object carried, or undefined
      * @param found what the node carried before the save: '' when the save made it, '-' when it had no stamp
      * @param now what the node carries after the save
