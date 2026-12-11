@@ -98,8 +98,10 @@ earlier version made gains those it lacks the next time a connection to the grap
 makes the graph may not make a function, the graph is made without them, and Drivine logs a warning once for the graph
 when a statement would call one, and looks for it again a minute later. Without `<graph>_nulls_equal`, a statement that
 writes, or the step of a `reduce`, compares two lists or maps that hold a null and differ as JSON as false, where Cypher
-may give null (`[null] = [1]`), and a read declares the function itself. `<graph>_text_float` goes with it: without
-it, a read declares it too, and a statement that writes, or a `reduce`'s step, reads `'1_000'` or `'0x10'` as null.
+may give null (`[null] = [1]`), and a read declares the function itself. `<graph>_text_float` goes with it, as the
+compiler calls the two or neither: without either, as on a store made before `<graph>_text_float`, a read declares
+both, and a statement that writes, or the step of a `reduce`, also reads a text in `toFloat()` that isn't a plain
+decimal (`'1_000'`, `'0x10'`) as null.
 Without the era functions, a statement gives
 the same rows, renumbering a year inline, but Oracle takes longer to plan one of temporal arithmetic: seconds, and over
 a minute for a moment two `CALL`s deep. Without `<graph>_temporal_arith` or `<graph>_list_text`, which the compiler
