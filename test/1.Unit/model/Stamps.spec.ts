@@ -24,6 +24,19 @@ describe('Stamps', () => {
         expect(Stamps.handedBack(undefined, `${d1}:${l1}`, `${d2}:${l1}`)).toEqual(`${d2}:`);
         expect(Stamps.handedBack(undefined, '-', `${d2}:${l2}`)).toEqual(`${d2}:`);
     });
+
+    // drivine-cypher-spec#581: as the SQL stores compare them, two missing links tokens are not equal ones.
+    it('should hand an object whose stamp has no links token the node token alone of a node it found', () => {
+        expect(Stamps.handedBack('abc', '-', `${d2}:${l2}`)).toEqual('abc:');
+        expect(Stamps.handedBack(`${d1}:`, '-', `${d2}:${l2}`)).toEqual(`${d1}:`);
+        expect(Stamps.handedBack(`${d1}:`, d1, `${d2}:${l2}`)).toEqual(`${d2}:`);
+        expect(Stamps.handedBack(`${d1}:`, `${d1}:${l1}`, `${d2}:${l2}`)).toEqual(`${d2}:`);
+    });
+
+    it('should hand an object whose stamp has no links token the links token of a node the save made', () => {
+        expect(Stamps.handedBack(`${d1}:`, '', `${d2}:${l2}`)).toEqual(`${d1}:${l2}`);
+        expect(Stamps.handedBack(`${d1}:`, `${d1}:`, `${d2}:${l2}`)).toEqual(`${d2}:${l2}`);
+    });
 });
 
 describe('@NodeStamp', () => {

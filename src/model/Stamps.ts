@@ -51,10 +51,12 @@ export const Stamps = {
         }
         const data =
             Stamps.dataToken(carried) === Stamps.dataToken(found) ? Stamps.dataToken(now) : Stamps.dataToken(carried);
-        const links =
-            Stamps.linksToken(carried) === Stamps.linksToken(found)
-                ? Stamps.linksToken(now)
-                : Stamps.linksToken(carried);
+        // A links token vouches for the object's lists only where it is there to compare: two missing ones say nothing of
+        // the node's relationships, as no stamp carried says nothing of them (above), and as a SQL store compares them,
+        // where a null equals no null (drivine-cypher-spec#581). A node the save made has no relationships to differ from.
+        const carriedLinks = Stamps.linksToken(carried);
+        const vouched = carriedLinks === undefined ? found === '' : carriedLinks === Stamps.linksToken(found);
+        const links = vouched ? Stamps.linksToken(now) : carriedLinks;
         return `${data}:${links ?? ''}`;
     },
 
