@@ -1225,9 +1225,17 @@ cases:
       - note: "A null read by a key worked out at run time is null, whatever the key's kind."
         cypher: "OPTIONAL MATCH (x:Nobody) UNWIND [0, 'a'] AS k RETURN x[k]"
         rows: [null, null]
-      - note: "An item taken out of another value is read with no test of its kind as the statement runs: testing it at each level of a list of lists made the statement grow faster than its depth. A map so taken and read by a number is null here, where Neo4j fails; Oracle's JSON path reads a map as a list of one, and is left out."
-        only: [postgres, sqlite]
+      - note: "An item taken out of another value is read with no test of its kind as the statement runs: testing it at each level of a list of lists made the statement grow faster than its depth. A map so taken and read by a number is null here, where Neo4j fails. Oracle reads such an item only where it is a list, as its lax JSON path reads a map as a list of one, and gave the map itself (drivine4j#698)."
+        only: [sql]
         cypher: "UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][0]"
+        rows: [null, 5]
+      - note: "So is one read by a number the row gives."
+        only: [sql]
+        cypher: "UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][i]"
+        rows: [null, 6]
+      - note: "So is a text so taken, where Oracle's lax JSON path gave the text itself. Postgres still gives the text (liberation-data/drivine-cypher-spec#644)."
+        only: [oracle, sqlite]
+        cypher: "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][0]"
         rows: [null, 5]
 
   - name: "The empty text searched for and measured"
@@ -8566,6 +8574,25 @@ cases:
         cypher: "RETURN [abs($p), sign($p), round($p), round($p, 1), round($p, 2, 'HALF_DOWN'), abs($n), sign($i), sign($n), round($n, 1)]"
         parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
         rows: [[{$float: "NaN"}, 0, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, 1, -1, {$float: "-Infinity"}]]
+      - note: "floor() and ceil() keep NaN and the infinities, and the functions of a number give what Java's Math does for them (liberation-data/drivine-cypher-spec#628): SQLite gave null for each of NaN."
+        only: [neo4j, sql]
+        cypher: "RETURN [floor($p), ceil($p), floor($i), ceil($n), sqrt($p), sqrt($i), sqrt($n), exp($i), exp($n), log($i), log($n), log10($p)]"
+        parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, {$float: "-Infinity"}, {$float: "NaN"}, {$float: "Infinity"}, {$float: "NaN"}, {$float: "Infinity"}, 0.0, {$float: "Infinity"}, {$float: "NaN"}, {$float: "NaN"}]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [sin($p), cos($i), tan($n), cot($p), asin($i), acos($n), atan($p), atan($i), atan($n), degrees($i), radians($n), haversin($i)]"
+        parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 1.5707963267948966, -1.5707963267948966, {$float: "Infinity"}, {$float: "-Infinity"}, {$float: "NaN"}]]
+      - note: "atan2() is NaN where either number is, and an angle where one is an infinity and the other a number, null where it is null."
+        only: [neo4j, sql]
+        cypher: "RETURN [atan2($p, 1.0), atan2(1, $p), atan2($i, 1.0), atan2(1.0, $n), atan2(-1, $n), atan2(2, $i), atan2($i, $i), atan2($n, $n), atan2($i, $n), atan2($n, null), atan2(null, $p)]"
+        parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, 1.5707963267948966, 3.141592653589793, -3.141592653589793, 0.0, 0.7853981633974483, -2.356194490192345, 2.356194490192345, null, null]]
+      - note: "`^` of NaN or an infinity is what Java's pow gives: NaN for 1 or -1 to an infinity and for NaN to any power but 0, and 1.0 for NaN to 0 (liberation-data/drivine-cypher-spec#647)."
+        only: [neo4j, sql]
+        cypher: "RETURN [1 ^ $i, 1 ^ $n, (-1) ^ $i, $p ^ 0, 1 ^ $p, $p ^ 1, 2 ^ $i, 0.5 ^ $i, 2 ^ $n, $i ^ 2, $n ^ 2, $i ^ 0.5, $i ^ -1]"
+        parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 1.0, {$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, 0.0, 0.0, {$float: "Infinity"}, {$float: "Infinity"}, {$float: "Infinity"}, 0.0]]
       - only: [neo4j, sql]
         cypher: "RETURN [$l = $l, $l <> $l, [$p] = [$p], $m = $m, {x: $p} = {x: $p}, $m.x = $m.x, [$p, 1] = [$p, 2], [$p, null] = [$p, null]]"
         parameters: {p: {$float: "NaN"}, l: [1.0, {$float: "NaN"}], m: {x: {$float: "NaN"}}}

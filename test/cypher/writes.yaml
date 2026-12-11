@@ -1972,6 +1972,14 @@ cases:
         only: [neo4j, oracle, sqlite]
         cypher: "MATCH (n:CyWrite) WITH n, n.b + n.c[0] AS x RETURN [abs(x), sign(x), round(x), round(x, 2), round(x, 1, 'UP'), abs(n.c[0]), sign(n.b), sign(n.c[0])]"
         rows: [[{$float: "NaN"}, 0, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, 1, -1]]
+      - note: "floor(), ceil() and the functions of a number of NaN worked out and of a stored infinity, as Java's Math gives them (liberation-data/drivine-cypher-spec#628)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:CyWrite) WITH n, n.b + n.c[0] AS x RETURN [floor(x), ceil(n.b), floor(n.c[0]), sqrt(x), sqrt(n.b), exp(n.c[0]), log(n.c[0]), sin(n.b), atan(n.c[0]), atan2(x, 1), atan2(n.b, n.c[0])]"
+        rows: [[{$float: "NaN"}, {$float: "Infinity"}, {$float: "-Infinity"}, {$float: "NaN"}, {$float: "Infinity"}, 0.0, {$float: "NaN"}, {$float: "NaN"}, -1.5707963267948966, {$float: "NaN"}, 2.356194490192345]]
+      - note: "`^` of a stored infinity and of NaN worked out, as Java's pow gives it (#647): SQLite gave 1.0 for 1 to an infinity, equal to itself."
+        only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:CyWrite) WITH n, n.b + n.c[0] AS x RETURN [1 ^ n.b, (-1) ^ n.c[0], n.b ^ 0, x ^ 0, 1 ^ x, 2 ^ n.c[0], n.b ^ 2, (1 ^ n.b) = (1 ^ n.b)]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, 1.0, 1.0, {$float: "NaN"}, 0.0, {$float: "Infinity"}, false]]
       - note: "Written as text in a statement that writes, as Neo4j writes it."
         only: [neo4j, oracle, sqlite]
         cypher: "MATCH (n:CyWrite) WITH n, n.b + n.c[0] AS x SET n.za = toString(abs(x)), n.zr = toString(round(x)) RETURN [n.za, n.zr, sign(x)]"
@@ -1981,6 +1989,10 @@ cases:
       - only: [neo4j, oracle]
         cypher: "MATCH (n:CyWrite) SET n.x = n.b + n.c[0] RETURN [n.x, n.x = n.x]"
         rows: [[{$float: "NaN"}, false]]
+      - note: "floor(), ceil() and the functions of a number of NaN stored, as of NaN worked out (#628)."
+        only: [neo4j, oracle]
+        cypher: "MATCH (n:CyWrite) RETURN [floor(n.x), ceil(n.x), sqrt(n.x), exp(n.x), cos(n.x), degrees(n.x), atan2(n.x, n.b)]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}]]
       - note: "abs(), sign() and round() of NaN stored, as of NaN worked out (#627)."
         only: [neo4j, oracle]
         cypher: "MATCH (n:CyWrite) RETURN [abs(n.x), sign(n.x), round(n.x), round(n.x, 1, 'DOWN'), sign(n.b), abs(n.c[0])]"
@@ -6958,6 +6970,38 @@ cases:
         note: "under a range index, MERGE of the float 2^63: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
         only: [postgres, oracle]
         parameters: {g: 9223372036854775808.0}
+        rows: [5, 6]
+      - cypher: "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MATCH of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        rows: [5]
+      - cypher: "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MATCH of Long max a row holds: as = finds them, both, the index's test taking either key (#603)"
+        only: [postgres, oracle]
+        rows: [5, 6]
+      - cypher: "UNWIND [9223372036854775807] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        rows: [5]
+      - cypher: "UNWIND [9223372036854775807] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of Long max a row holds: as = finds them, both (#603); MERGE reads no index key"
+        only: [postgres, oracle]
+        rows: [5, 6]
+      - cypher: "UNWIND [9223372036854775808.0] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MATCH of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        rows: [6]
+      - cypher: "UNWIND [9223372036854775808.0] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MATCH of the float 2^63 a row holds: as = finds them, both, the index's test taking either key (#603)"
+        only: [postgres, oracle]
+        rows: [5, 6]
+      - cypher: "UNWIND [9223372036854775808.0] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        rows: [6]
+      - cypher: "UNWIND [9223372036854775808.0] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of the float 2^63 a row holds: as = finds them, both (#603); MERGE reads no index key"
+        only: [postgres, oracle]
         rows: [5, 6]
       - only: [neo4j, sql]
         cypher: "DROP INDEX cy_write_k595"

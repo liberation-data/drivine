@@ -157,6 +157,12 @@ describe('The Cypher compiler refuses', () => {
                     ['RETURN $p.num', { p: 1 }, 'An integer has no properties, as in Neo4j.'],
                     // A parameter given a map, read as a condition, through a WITH too (drivine-cypher-spec#532).
                     ['WITH $p AS x RETURN x AND true', { p: { a: 1 } }, 'A map is not a condition, as in Neo4j.'],
+                    // Indexed by a key of the other kind through a WITH too, as Neo4j plans it (drivine-cypher-spec#487).
+                    [
+                        'WITH $p AS x RETURN x[0]',
+                        { p: { a: 1 } },
+                        'A map is indexed by a text, not an integer, as in Neo4j.'
+                    ],
                     // A value carried across a write is of the kind the statement made it.
                     ['WITH 1 AS x CREATE (n) RETURN x.num', {}, 'An integer has no properties.']
                 ] as const
@@ -184,13 +190,14 @@ describe('The Cypher compiler refuses', () => {
                         'WITH 1 AS x RETURN [x IN [{a: 1}] | x.a], [x IN [true] WHERE x], any(x IN [true] WHERE x), reduce(x = true, y IN [true] | x AND y)',
                         {}
                     ],
-                    // A CASE, a coalesce(), a list joined, an item of a list or a map written, or a parameter, is of no kind known.
+                    // A CASE, a coalesce(), a list joined, or an item of a list or a map written is of no kind known; a
+                    // parameter is of its value's kind, so a map's is read by its keys.
                     [
                         'WITH CASE WHEN true THEN {a: 1} ELSE 1 END AS x, coalesce(null, {a: 1}) AS y, [1] + [{a: 1}] AS z RETURN x.a, y.a, z[1]',
                         {}
                     ],
                     ["RETURN [{a: 1}][0].a, [true][0] AND true, {a: true}.a AND true, {a: [1]}['a'][0]", {}],
-                    ['WITH $p AS x RETURN x.a, x[0], 1 IN x, properties(x)', { p: { a: 1 } }],
+                    ["WITH $p AS x RETURN x.a, x['a'], properties(x)", { p: { a: 1 } }],
                     ['WITH [1] AS l, {a: 1} AS m RETURN l[$i], m[$k]', { i: 0, k: 'a' }],
                     ['WITH {a: 1} AS m CREATE (n) RETURN m.a', {}],
                     // A name a WITH or an UNWIND binds again after a write is of the kind that one makes it.

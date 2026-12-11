@@ -211,6 +211,91 @@ cases:
       - cypher: "RETURN [x IN [[1]] | toFloat(x)]"
         error: "toFloat() takes an integer, a float or a text, not a list, as in Neo4j."
 
+  - name: "A function of numbers given a value of another kind the statement knows"
+    description: "abs(), sign(), round(), ceil(), floor(), sqrt(), exp(), log(), log10(), the trigonometric functions, degrees(), radians() and haversin() take numbers, and Neo4j refuses another kind when it plans the statement, in a read as in a write (22N27). The SQL stores gave null (drivine-cypher-spec#607): a text, a truth value, a list or a map written or given as a parameter, or arithmetic of such, which is never null, a temporal value a temporal function makes, a node, a relationship, a path and a truth value a condition makes are refused here, by kind. round()'s mode is a text. Null written gives null. A parameter's key, which Neo4j fails only as a row reads it, and a value Neo4j types as any value (a property), are compiled as before. A value Neo4j types through a variable, a CASE, an UNWIND, a function or an operator is the next case's."
+    steps:
+      - cypher: "RETURN abs('a')"
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "RETURN sqrt([1])"
+        error: "sqrt() takes a number, not a list, as in Neo4j."
+      - cypher: "RETURN sign(true)"
+        error: "sign() takes a number, not a truth value, as in Neo4j."
+      - cypher: "RETURN floor({a: 1})"
+        error: "floor() takes a number, not a map, as in Neo4j."
+      - cypher: "RETURN round(2.5, 'a')"
+        error: "round() takes numbers, not a text, as in Neo4j."
+      - cypher: "RETURN atan2(1, [1])"
+        error: "atan2() takes numbers, not a list, as in Neo4j."
+      - cypher: "RETURN sin($p)"
+        parameters: {p: "a"}
+        error: "sin() takes a number, not a text, as in Neo4j."
+      - cypher: "RETURN exp('a' + 1)"
+        error: "exp() takes a number, not a text, as in Neo4j."
+      - cypher: "RETURN degrees(1 > 0)"
+        error: "degrees() takes a number, not a truth value, as in Neo4j."
+      - cypher: "RETURN ceil(date('2020-01-01'))"
+        error: "ceil() takes a number, not a date, as in Neo4j."
+      - cypher: "MATCH (n) RETURN abs(n)"
+        error: "abs() takes a number, not a node, as in Neo4j."
+      - cypher: "CREATE (:T {v: log('a')})"
+        error: "log() takes a number, not a text, as in Neo4j."
+      - cypher: "MATCH (n) SET n.v = haversin({a: 1})"
+        error: "haversin() takes a number, not a map, as in Neo4j."
+
+  - name: "A function of numbers given a value Neo4j types as no number"
+    description: "Neo4j types a value when it plans the statement through what makes it, not only where it is written or given: a variable a WITH, an UNWIND, a CALL or a comprehension binds keeps its value's type; a CASE or a coalesce() of values of one type is of it, with no ELSE too, and of several types none a number is of none (an explicit ELSE null, a property or a number among them makes it any value); a + of a text and a value of any type is a text or a list, and a temporal value and a duration give a temporal value; a text's, a list's and a temporal function's value is of its type; and a reduce() is of its accumulator's first value. Neo4j refuses a function of numbers of such a value that is no number, in a read as in a write, over no row too (22N27, measured on Neo4j 2026.10). The SQL stores gave null (drivine-cypher-spec#632). A value Neo4j types as any value, a property, a parameter's key, or one that may be a number, is compiled as before."
+    steps:
+      - cypher: "WITH 'a' AS s RETURN abs(s)"
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "WITH $s AS s RETURN sqrt(s)"
+        parameters: {s: "a"}
+        error: "sqrt() takes a number, not a text, as in Neo4j."
+      - cypher: "UNWIND ['a'] AS x RETURN abs(x)"
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "UNWIND $l AS x RETURN abs(x)"
+        parameters: {l: ["a"]}
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "CALL { RETURN 'a' AS s } RETURN abs(s)"
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "RETURN [x IN ['a'] | abs(x)]"
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "MATCH (n) RETURN abs(CASE WHEN n.x THEN 'a' END)"
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "MATCH (n) RETURN abs(CASE WHEN n.x THEN 'a' ELSE true END)"
+        error: "abs() takes a number, not a text or a truth value, as in Neo4j."
+      - cypher: "RETURN abs(coalesce('a', 'b'))"
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "MATCH (n) RETURN abs(n.name + 'x')"
+        error: "abs() takes a number, not a text or a list, as in Neo4j."
+      - cypher: "MATCH (n) RETURN abs([1] + n.x)"
+        error: "abs() takes a number, not a list, as in Neo4j."
+      - cypher: "RETURN abs(-$s)"
+        parameters: {s: "a"}
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "MATCH (n) RETURN abs(toString(n.x))"
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "MATCH (n) RETURN round(toUpper(n.name), 1)"
+        error: "round() takes numbers, not a text, as in Neo4j."
+      - cypher: "RETURN abs(head(['a']))"
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "MATCH (n) RETURN abs(keys(n))"
+        error: "abs() takes a number, not a list, as in Neo4j."
+      - cypher: "RETURN abs(reduce(a = '', x IN [1] | a + 'b'))"
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "RETURN abs(date() + duration('P1D'))"
+        error: "abs() takes a number, not a date, as in Neo4j."
+      - cypher: "MATCH (n) RETURN abs(duration('P1D') * n.x)"
+        error: "abs() takes a number, not a duration, as in Neo4j."
+      - cypher: "MATCH (n) RETURN abs(n.x AND true)"
+        error: "abs() takes a number, not a truth value, as in Neo4j."
+      - cypher: "WITH {a: 'a'} AS m RETURN abs(m.a)"
+        error: "abs() takes a number, not a text, as in Neo4j."
+      - cypher: "RETURN atan2(1, $l[0])"
+        parameters: {l: ["a"]}
+        error: "atan2() takes numbers, not a text, as in Neo4j."
+      - cypher: "MATCH (n) WITH n, toString(n.x) AS s SET n.v = abs(s)"
+        error: "abs() takes a number, not a text, as in Neo4j."
+
   - name: "Value used as the wrong kind"
     description: "Using a value as something it isn't (a number as a node, a path's property) is refused."
     steps:
@@ -821,6 +906,8 @@ cases:
         error: "A quantified relationship that has a range of its own is Cypher, and is not compiled to SQL yet."
       - cypher: "MATCH (n) WITH collect(n) AS ns RETURN ns.name"
         error: "A list has no properties."
+      - cypher: "MATCH (n) WITH collect(n) AS ns RETURN reduce(s = 0, x IN [1] | ns.name)"
+        error: "A list has no properties."
       - cypher: "RETURN split('a,b')"
         error: "split() takes a text and a separator."
 
@@ -1060,7 +1147,7 @@ cases:
         error: "An integer has no properties."
 
   - name: "Index of another kind"
-    description: "An item of a value the statement writes as no list or map, or a list's item or a map's entry by an index of a kind it isn't indexed by, is refused, as Neo4j refuses it. An index given as a parameter is of its value's kind, a list or a map among them, and so is a list given as one, as Neo4j refuses each when it plans the statement (#54). So is a property of a node or a relationship, never a map, read by a truth value, a list, a map or a float the statement writes, and a list sliced by a bound that is a text, a truth value, a list or a map (drivine4j#566)."
+    description: "An item of a value the statement writes as no list or map, or a list's item or a map's entry by an index of a kind it isn't indexed by, is refused, as Neo4j refuses it. An index given as a parameter is of its value's kind, a list or a map among them, and so is a list given as one, as Neo4j refuses each when it plans the statement (#54). So is a property of a node or a relationship, never a map, read by a truth value, a list, a map or a float the statement writes, and a list sliced by a bound that is a text, a truth value, a list or a map (drivine4j#566). A subject or an index given as a parameter is of its value's kind where a WITH or a CALL's RETURN carries it too, as Neo4j types it when it plans the statement, over no rows too, where the SQL stores gave null in a CALL or the step of a reduce() and failed as a row reached it elsewhere (#487), and a list of nodes or relationships is refused a truth value, a list or a map given as its index itself, where the SQL stores compiled it (#649)."
     steps:
       - cypher: "WITH true AS list, 0 AS idx RETURN list[idx]"
         error: "A truth value is not a list or a map, and is indexed as one, as in Neo4j."
@@ -1132,6 +1219,41 @@ cases:
       - cypher: "RETURN [1, 2, 3][$i..]"
         parameters: {i: {a: 1}}
         error: "A list is sliced by integers, not a map, as in Neo4j."
+      # A subject or an index given as a parameter keeps its kind through a WITH or a CALL's RETURN (#487).
+      - cypher: "WITH $l AS l RETURN l['a']"
+        parameters: {l: [1, 2]}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "CALL { RETURN $l AS l } RETURN l['a']"
+        parameters: {l: [1, 2]}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "WITH $l AS l RETURN reduce(s = 0, x IN [1] | l['a'])"
+        parameters: {l: [1]}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "WITH $l AS l RETURN l['a'] LIMIT 0"
+        parameters: {l: [1, 2]}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "WITH $k AS k RETURN [1][k]"
+        parameters: {k: "a"}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "WITH $m AS m RETURN m[0]"
+        parameters: {m: {a: 1}}
+        error: "A map is indexed by a text, not an integer, as in Neo4j."
+      - cypher: "WITH $s AS s RETURN s[0]"
+        parameters: {s: "abc"}
+        error: "A text is not a list or a map, and is indexed as one, as in Neo4j."
+      - cypher: "CALL { RETURN $l AS l } WITH l CREATE (:Z {v: l['a']})"
+        parameters: {l: [1, 2]}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      # A list of nodes or relationships, given a truth value, a list or a map as its index itself (#649).
+      - cypher: "MATCH (n) WITH collect(n) AS l RETURN l[$k]"
+        parameters: {k: true}
+        error: "A list is indexed by an integer, not a truth value, as in Neo4j."
+      - cypher: "MATCH ()-[r]->() WITH collect(r) AS l RETURN l[$k]"
+        parameters: {k: [0]}
+        error: "A list is indexed by an integer, not a list, as in Neo4j."
+      - cypher: "MATCH (n) WITH collect(n) AS l RETURN l[$k] LIMIT 0"
+        parameters: {k: {a: 0}}
+        error: "A list is indexed by an integer, not a map, as in Neo4j."
 
   - name: "A text key of a property or of a temporal value"
     description: "A property of a node or a relationship is a list or a single value, never a map, and a temporal value is no map, node or relationship: Neo4j refuses a text key of either when it plans the statement, whatever the store holds and over no rows, where the SQL stores read the value's stored layout (#484). A key is a text where it is written, given as a parameter, or a variable a WITH binds to one or an UNWIND gives of a list written of them. Only a temporal value the statement makes is refused: of a coalesce() or an item unwound beside other kinds, only the row tells. A map's entry, a node's or a relationship's property read by a key, and properties() read by one, are read as before (writes.yaml, \"A key of a node, a relationship or a map is read, beside a property's text key refused\")."

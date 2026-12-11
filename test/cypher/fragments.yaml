@@ -521,11 +521,11 @@ table:
     - form: "floor(n.age / 7) = $f"
       parameters: {"f": 5}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
-      digests: {"postgres": ["cec17eece270e884", "591d2e76d454b53a", "d1e9acf79944f8f6", "7f66ab50dccb1c78"], "oracle": ["0e73649281ae5104", "b06a416c603c43d5", "23ec507468a5fbf4", "5f8309a8cbda1957"], "sqlite": ["04ad369e5e83d13e", "68385c3927c5fea5", "de932da64280cf27", "000ae5d32b8f191a"]}
+      digests: {"postgres": ["cec17eece270e884", "591d2e76d454b53a", "d1e9acf79944f8f6", "7f66ab50dccb1c78"], "oracle": ["3e3da22df96938d7", "97e671099bd26988", "f1f52e68103becdc", "ffc71472b7c5e0c1"], "sqlite": ["e5aed9b7b42c29c0", "7c2bfeebe9a42940", "698c98bc691926f1", "77b106c592950816"]}
     - form: "toInteger(n.age) = $i AND toFloat(n.age) = $x"
       parameters: {"i": 36, "x": 36.0}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
-      digests: {"postgres": ["5b252b2c3e164f5a", "de35310350ba0231", "e5c6e0d7a830e149", "2274969fbb714cb0"], "oracle": ["011b3cbf3b0a8a0c", "6092549dda4c1b02", "6e45bd46b1dccfe1", "8f583e00b328cee1"], "sqlite": ["1fce57f734e25fcb", "42139a76a1574dbb", "0ab29e624a87b79e", "7afd87d6eacea41a"]}
+      digests: {"postgres": ["92c8a2750604ff1d", "0e7c2708210fbd38", "f644079b45ae90a5", "bb2f7c590d52190e"], "oracle": ["011b3cbf3b0a8a0c", "6092549dda4c1b02", "6e45bd46b1dccfe1", "8f583e00b328cee1"], "sqlite": ["1fce57f734e25fcb", "42139a76a1574dbb", "0ab29e624a87b79e", "7afd87d6eacea41a"]}
     - form: "n.name = $p XOR n.age > $a"
       parameters: {"p": "Ada", "a": 50}
       rows: [["p1", "p2"], ["p3"], ["p1", "p2", "p5"], ["p1", "p2"]]
@@ -541,7 +541,7 @@ table:
     - form: "exp(n.age - n.age) = $one"
       parameters: {"one": 1.0}
       rows: [["p1", "p2", "p3"], [], ["p1", "p2", "p3", "p5"], ["p1", "p2", "p3"]]
-      digests: {"postgres": ["60d181860c1cfa89", "065bac151de20b11", "dd9d17d77d6ddd61", "eea9db76072eb071"], "oracle": ["6203a53b29926f0b", "c17dfc04ccd3e8c2", "510e0438a16eb68e", "f0ca989007e0337e"], "sqlite": ["deb35fc995a73b52", "db7eead1310e6536", "7282b9538abf76f2", "feb2d18b2b9ba2ab"]}
+      digests: {"postgres": ["60d181860c1cfa89", "065bac151de20b11", "dd9d17d77d6ddd61", "eea9db76072eb071"], "oracle": ["b1f3a05571a7aec7", "a57fb2124e40fca4", "a967fb1323b0ad4b", "8da9980395393d07"], "sqlite": ["c0328a49899acfd4", "c1a3963b992cddb2", "d88d36ddbb6d34fe", "bb611cbfa55ccac7"]}
     - form: "-n.age < $a"
       parameters: {"a": -40}
       rows: [["p2"], ["p1", "p3"], ["p2", "p5"], ["p2"]]
@@ -584,11 +584,11 @@ table:
     - form: "floor(-n.age / 7) = $f"
       parameters: {"f": -5}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["04ef789f06281a9f", "27a2c668de85da67", "6d8bab2cf97cc27d", "c36b31dfb6e3ab8e"], "oracle": ["153885efd926d43b", "12d25d3a91c87448", "9487339e1dbc534b", "18f37abf348f6c96"], "sqlite": ["6e038bca9ebb9f8b", "6666d8440d7511fb", "ce83d913cdda05d4", "a6ade57dacdbf7fe"]}
+      digests: {"postgres": ["04ef789f06281a9f", "27a2c668de85da67", "6d8bab2cf97cc27d", "c36b31dfb6e3ab8e"], "oracle": ["0b95ee36b2e97430", "e31e1c74c000a22a", "3537a1004b583e26", "68bf730f78891ea9"], "sqlite": ["633a1ae5fc979fc1", "643ef8721cd1ac66", "81531e86794e386c", "10d2d40c2c5bcc16"]}
     - form: "exp(-n.age) < $e"
       parameters: {"e": 1.0e-20}
       rows: [["p2"], ["p1", "p3"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["4016e82c1b9c6892", "0acbf9f1ff4b787b", "defc2cc345d5c199", "b6a15c6da5ad4299"], "oracle": ["fe1d1c237ced94c7", "f3ec48a5040bab51", "0d543ec759f795b4", "3c6600a5482b7a87"], "sqlite": ["36969cf1422df0cf", "0838cb85600ba033", "2c29c75701c731ef", "c88b58f10a4bedd5"]}
+      digests: {"postgres": ["4016e82c1b9c6892", "0acbf9f1ff4b787b", "defc2cc345d5c199", "b6a15c6da5ad4299"], "oracle": ["ef4bf1ebc2a96246", "360186cad6844d93", "59b7b9594dff2ffb", "392ca64fdc41265d"], "sqlite": ["078eec0c7b51a617", "8a15f54ee6cf146d", "38d86f1986a17ac1", "28667a40b6c72ba6"]}
     - form: "n.seen.epochMillis / 1000.0 > $s"
       parameters: {"s": 0}
       rows: [["p2", "p3"], ["p1"], ["p2", "p3", "p5"], ["p2", "p3"]]
