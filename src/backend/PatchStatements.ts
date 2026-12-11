@@ -1,5 +1,5 @@
 import { labelExpression, quoteName } from '@/backend/Cypher';
-import { changes, lock, OFFERED, restamp, STAMP, twoTokensOf } from '@/backend/CypherStamps';
+import { ALWAYS, changes, lock, OFFERED, restamp, STAMP, twoTokensOf } from '@/backend/CypherStamps';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { DrivineError } from '@/DrivineError';
 import { FragmentModel } from '@/model/FragmentModel';
@@ -68,7 +68,7 @@ export class PatchStatements {
             `WITH ${kept}f, n, CASE WHEN n IS NULL THEN false ELSE ${changed} END AS changed`,
             `FOREACH (x IN CASE WHEN changed THEN [n] ELSE [] END | SET ${restamp(
                 'x',
-                'true'
+                ALWAYS
             )} SET x += ${props} ${sets})`,
             ...copies,
             `FOREACH (x IN CASE WHEN f IS NOT NULL AND ${twoTokensOf(

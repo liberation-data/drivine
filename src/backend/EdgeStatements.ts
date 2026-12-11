@@ -1,6 +1,6 @@
 import { Direction } from '@/annotation/Metadata';
 import { labelExpression, quoteName } from '@/backend/Cypher';
-import { lock, relink } from '@/backend/CypherStamps';
+import { ALWAYS, lock, relink } from '@/backend/CypherStamps';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { DrivineError } from '@/DrivineError';
 import { FragmentModel } from '@/model/FragmentModel';
@@ -33,7 +33,7 @@ export class EdgeStatements {
         written.forEach(([, value], i) => (bindings[`_rel${i}`] = value));
         const sets = written.map(([key], i) => `r.${quoteName(key)} = $_rel${i}`);
         const merges = mode === RelateMode.MERGE;
-        const changed = merges ? '_had = 0 OR _same < _had' : 'true';
+        const changed = merges ? '_had = 0 OR _same < _had' : ALWAYS;
         const parts = [`MATCH ${pattern('a', from, '$_fromId')}`, `MATCH ${pattern('b', to, '$_toId')}`];
         if (merges) {
             // Both locks are taken before the relationships between the two are counted, so the count still holds

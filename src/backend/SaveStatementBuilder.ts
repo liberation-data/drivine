@@ -18,7 +18,21 @@ import { plainToInstance } from 'class-transformer';
 import { splitVectors, vectorClauses } from '@/backend/VectorWrites';
 import { ModelRegistry } from '@/model/ModelRegistry';
 import { ClassKind } from '@/annotation/Metadata';
-import { changes, EXPECTED, foundOf, lock, LOCK, MADE, onCreate, relink, restamp, STAMP, unmark } from '@/backend/CypherStamps';
+import {
+    changes,
+    EXPECTED,
+    foundOf,
+    linksTokenOf,
+    lock,
+    LOCK,
+    MADE,
+    nodeTokenOf,
+    onCreate,
+    relink,
+    restamp,
+    STAMP,
+    unmark
+} from '@/backend/CypherStamps';
 import { jsonText } from '@/utils/JsonText';
 
 /** A stamped fragment among the related nodes a save writes, and its place in the statement. */
@@ -246,9 +260,9 @@ export class SaveStatementBuilder {
         }
         this.bindings._expected = expected;
         const T = Stamps.TOKEN;
-        const ok = [`left(n.${STAMP}, ${T}) = left(${EXPECTED}, ${T})`];
+        const ok = [`${nodeTokenOf('n')} = left(${EXPECTED}, ${T})`];
         if (replacing) {
-            ok.push(`size(${EXPECTED}) = ${2 * T + 1} AND right(n.${STAMP}, ${T}) = right(${EXPECTED}, ${T})`);
+            ok.push(`size(${EXPECTED}) = ${2 * T + 1} AND ${linksTokenOf('n')} = right(${EXPECTED}, ${T})`);
         }
         // The fields as loaded are compared only where a load may have been handed a stamp newer than its data.
         if (this.options.loaded != null && this.grammar.readsWithoutSnapshot) {
