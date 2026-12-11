@@ -12,7 +12,7 @@ import { CompiledSpecification, compiledSpecification, cypherParameters } from '
 import { CompiledRows } from '@/cypher/CompiledCypher';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
-import { missingListText } from '@/connection/StoreLayout';
+import { missingStoreFunction } from '@/connection/StoreLayout';
 import { listed, OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
 import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedProperties';
 import { DrivineError } from '@/DrivineError';
@@ -201,8 +201,9 @@ export class OracleConnection implements Connection {
             });
         } catch (e) {
             // A store made before the list's text function, toString()'s, which the session couldn't be told of by the
-            // probe (a function dropped since), says what to do about it.
-            throw (cypher && missingListText(e, this.graph, spec)) || e;
+            // probe (a function dropped since), says what to do about it. The text's float, toFloat()'s, is the
+            // store's on Postgres alone: Oracle's, <graph>_text_float, is declared in the statement where it's missing.
+            throw (cypher && missingStoreFunction(e, this.graph, spec)) || e;
         }
         new StatementLogger(this.sessionId()).log(spec, hrStart);
         const rows =

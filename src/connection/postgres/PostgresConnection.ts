@@ -12,7 +12,7 @@ import { CompiledSpecification, compiledSpecification } from '@/cypher/CompiledS
 import { nonFiniteTypes, exactIntegerTypes, TypeParsers } from '@/connection/postgres/PostgresNonFinite';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
-import { missingListText } from '@/connection/StoreLayout';
+import { missingStoreFunction } from '@/connection/StoreLayout';
 
 const PgCursor = require('pg-cursor');
 
@@ -122,8 +122,9 @@ export class PostgresConnection implements Connection {
                   })
                 : await this.client.query(compiledSpec.statement, compiledSpec.parameters);
         } catch (e) {
-            // A store made before the list's text function, toString()'s, says what to do about it.
-            throw (cypher && missingListText(e, this.graph, spec)) || e;
+            // A store made before the list's text function, toString()'s, or the text's float, toFloat()'s, says what
+            // to do about it.
+            throw (cypher && missingStoreFunction(e, this.graph, spec)) || e;
         }
         logger.log(spec, hrStart);
         const rows = cypher ? result.rows.map((it) => it.result) : result.rows;

@@ -29,8 +29,13 @@ function session(
             : Promise.reject(Object.assign(new Error(`ORA-${it}`), { errorNum: it }));
     return {
         execute: jest.fn(async (sql: string) => {
-            if (sql.startsWith('SELECT ') && sql.includes("(JSON('[1]'), JSON('[1]')) FROM DUAL")) {
+            // nulls_equal's flag gates the text's float too (drivine-cypher-spec#624): its probe calls both, and each
+            // one's statement calls it alone. The text's float is found, as on a store this version ensured.
+            if (sql.startsWith('SELECT ') && sql.includes("_nulls_equal(JSON('[1]'), JSON('[1]'))")) {
                 return outcome(check);
+            }
+            if (sql.startsWith('SELECT ') && sql.includes("_text_float('1')")) {
+                return outcome('found');
             }
             if (sql.startsWith('SELECT ') && sql.includes("_era('0000-01-01')")) {
                 return outcome(era);
