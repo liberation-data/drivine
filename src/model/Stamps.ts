@@ -10,7 +10,8 @@ const ENGINE_TOKEN = `left(replace(randomUUID(), '-', ''), ${TOKEN})`;
  *
  * The data token speaks for the node's own properties and labels, the links token for its relationships, of every
  * type and in both directions. To mark a node is to replace one of its tokens. The format is drivine4j's, so a store
- * written from the JVM and from Node is checked alike.
+ * written from the JVM and from Node is checked alike. So is the Cypher that marks a node's stamp: the shared module's
+ * StampClauses writes it, and `backend/CypherStamps.ts` keeps a copy of its text, which marker.yaml's `nodeStamps` pins.
  */
 export const Stamps = {
     PROPERTY: '__drivine.stamp',
