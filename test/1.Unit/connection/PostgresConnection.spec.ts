@@ -5,6 +5,8 @@ import { DrivineLogger } from '@/logger';
 import { STORE_LAYOUT_URL } from '@/connection/StoreLayout';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { QuerySpecification } from '@/query/QuerySpecification';
+import { div, ModelRegistry, PostgresBackend, PostgresGraph, TargetModel } from '@liberation-data/drivine';
+import { Movie } from '../golden/GoldenModels';
 
 type Released = { connection: PostgresConnection; release: jest.Mock };
 
@@ -50,8 +52,8 @@ describe('PostgresConnection release', () => {
 
 /**
  * A store made before the store layout drivine:18 has no `<graph>_to_float`, which a Cypher statement's toFloat() of a
- * text calls on Postgres (drivine-cypher-spec#633): the statement fails saying what to do, and plain SQL's failure is
- * its own.
+ * text calls on Postgres (drivine-cypher-spec#633), as does the query DSL's div(): the statement fails saying what to
+ * do, and plain SQL's failure is its own.
  */
 describe('PostgresConnection on a store an earlier version made', () => {
     /** A connection to the graph `g` whose every statement fails as Postgres does where `<g>_to_float` is missing. */
@@ -70,6 +72,17 @@ describe('PostgresConnection on a store an earlier version made', () => {
         await expect(missing().query(new QuerySpecification({ text, language: 'CYPHER' }))).rejects.toThrow(
             `The graph 'g' needs ensuring by a user with DDL rights: its function g_to_float, which toFloat() of a ` +
                 `text calls, is missing (it came with the store layout drivine:18) - see ${STORE_LAYOUT_URL}`
+        );
+    });
+
+    it("should say so of the object manager's own statement, a query DSL order by div() calling the text's float", async () => {
+        const backend = new PostgresBackend(new PostgresGraph('g'));
+        const target: TargetModel = { kind: 'NODE_FRAGMENT', model: new ModelRegistry().fragment(Movie) };
+        const rendered = backend.renderQuery((q: any) => ({ orderBy: [div(q.released, 2).desc()] }), target);
+        const statement = backend.loadAllFragments(target.model, rendered.where, { orderBy: rendered.orderBy });
+        expect(statement.text).toContain('g_to_float(');
+        await expect(missing().query(statement.spec())).rejects.toThrow(
+            `its function g_to_float, which toFloat() of a text calls, is missing (it came with the store layout drivine:18)`
         );
     });
 
