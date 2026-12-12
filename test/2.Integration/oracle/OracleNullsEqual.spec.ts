@@ -41,15 +41,20 @@ async function run(statements: string[], user?: string): Promise<void> {
     }
 }
 
-/** What drops the graph `graph`'s store, its functions among it. */
+/** The statement that makes the graph `graph`'s function `name` (see `OracleGraph.functions`). */
+function making(graph: string, name: string): string {
+    return new OracleGraph(graph).functions.find((it) => it.startsWith(`CREATE OR REPLACE FUNCTION ${name}(`))!;
+}
+
+/** What drops the graph `graph`'s store, all its functions among it. */
 function dropping(graph: string): string[] {
-    const it = new OracleGraph(graph);
+    const functions = new OracleGraph(graph).functions.map((it) => /^CREATE OR REPLACE FUNCTION (\w+)\(/.exec(it)![1]);
     return [
         `DROP PROPERTY GRAPH IF EXISTS ${graph}`,
         `DROP TABLE IF EXISTS ${graph}_edge PURGE`,
         `DROP TABLE IF EXISTS ${graph}_node PURGE`,
         `DROP TABLE IF EXISTS ${graph}_schema PURGE`,
-        ...[it.nullsEqual, it.era, it.eraDate].map((name) => `DROP FUNCTION IF EXISTS ${name}`)
+        ...functions.map((name) => `DROP FUNCTION IF EXISTS ${name}`)
     ];
 }
 
@@ -210,6 +215,34 @@ describeOnOracle('The function an Oracle graph compares values that may hold a n
         expect(await cypher(pm, WRITE)).toEqual([['null', 'null']]);
     });
 
+    it("is taken as missing with the text's float, which a store made before that lacks, until the graph is ensured again", async () => {
+        // A store ensured before drivine-cypher-spec#624 has nulls_equal and not <graph>_text_float, which the same flag
+        // gates: a statement that writes calls neither, and a read declares both. A graph of its own, as what a session
+        // found is remembered for the process.
+        const g = `${graph}_tf`;
+        await run(dropping(g));
+        try {
+            const pm = managerFor('ORACLE_NO_TEXT_FLOAT', g);
+            await pm.query(new QuerySpecification('SELECT 1 FROM DUAL'));
+            await run([`DROP FUNCTION ${g}_text_float`]);
+            const written =
+                "CREATE (n:CyWrite {s: '1_000'}) WITH n, [null] AS a, [1] AS b RETURN [coalesce(a = b, 'null'), toFloat(n.s)]";
+            // The narrow read of a statement that writes: a text that isn't a plain decimal is null.
+            expect(await cypher(pm, written)).toEqual([[false, null]]);
+            expect(await cypher(pm, "MATCH (n:CyWrite {s: '1_000'}) RETURN toFloat(n.s) LIMIT 1")).toEqual([1000]);
+            const connection = await session();
+            try {
+                await new OracleGraph(g).ensure(connection);
+            } finally {
+                await connection.close();
+            }
+            expect(await cypher(pm, written)).toEqual([['null', 1000]]);
+        } finally {
+            await DatabaseRegistry.getInstance().connectionProvider('ORACLE_NO_TEXT_FLOAT')?.end();
+            await run(dropping(g));
+        }
+    });
+
     it('is made by sessions at once, while others call it, and all succeed', async () => {
         // Two pools first ensuring a graph whose function is missing both run CREATE OR REPLACE FUNCTION.
         await run([new OracleGraph(graph).ensuring]);
@@ -287,11 +320,13 @@ describeOnOracle(
         };
 
         it('is not asked again of a session found to call none until a minute passes', async () =>
-            withGraph('fresh_absent', async () => {
+            withGraph('fresh_absent', async (f) => {
                 // A store without the function would otherwise pay a query and a second compile on every statement.
                 const g = 'fresh_absent';
                 expect(await OracleStoredFunctions.nullsEqual(connection, database, g)).toBe(false);
-                await connection.execute(new OracleGraph(g).functions[0]);
+                // The flag gates the text's float too (drivine-cypher-spec#624): both are made.
+                await connection.execute(making(g, f));
+                await connection.execute(making(g, `${g}_text_float`));
                 expect(await OracleStoredFunctions.nullsEqual(connection, database, g)).toBe(false);
                 const now = performance.now();
                 OracleStoredFunctions.clock = () => now + OracleStoredFunctions.ABSENT_FOR_MS + 1;
@@ -308,7 +343,8 @@ describeOnOracle(
 
         it('takes a function that is not valid as missing', async () =>
             withGraph('fresh_invalid', async (f) => {
-                // Calling it gives ORA-06575.
+                // Calling it gives ORA-06575. The text's float, which the probe calls too, is made and valid.
+                await connection.execute(making('fresh_invalid', 'fresh_invalid_text_float'));
                 await connection.execute(
                     `CREATE OR REPLACE FUNCTION ${f}(a JSON, b JSON) RETURN NUMBER IS BEGIN RETURN nope; END;`
                 );
@@ -318,7 +354,9 @@ describeOnOracle(
         it('takes only the errors of a function there is none of as missing, and reports any other', async () =>
             withGraph('fresh_failing', async (f) => {
                 // Only the errors of a function there is none of (ORA-00904, ORA-06575…) mean none: this one, like a
-                // connection lost, is reported.
+                // connection lost, is reported. The text's float, which the probe calls too, is made, as otherwise the
+                // probe fails as ORA-00904 before either is run.
+                await connection.execute(making('fresh_failing', 'fresh_failing_text_float'));
                 await connection.execute(
                     `CREATE OR REPLACE FUNCTION ${f}(a JSON, b JSON) RETURN NUMBER IS BEGIN RAISE_APPLICATION_ERROR(-20001, 'failed'); END;`
                 );

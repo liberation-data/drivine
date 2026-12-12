@@ -12,7 +12,7 @@ import { CompiledSpecification, compiledSpecification, cypherParameters } from '
 import { CompiledRows } from '@/cypher/CompiledCypher';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
-import { missingListText } from '@/connection/StoreLayout';
+import { missingStoreFunction } from '@/connection/StoreLayout';
 import { listed, OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
 import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedProperties';
 import { DrivineError } from '@/DrivineError';
@@ -121,7 +121,8 @@ export class OracleConnection implements Connection {
         const indexedProperties = await OracleIndexedProperties.of(this.connection, this.database, this.graph);
         const compiler = new SharedCypherCompiler('oracle', { name: this.graph, indexedProperties });
         const compiled = compiledSpecification(given, compiler, parameters);
-        // Each is asked of apart: a store an earlier version made may have the one and not the others.
+        // Each is asked of apart: a store an earlier version made may have the one and not the others. nulls_equal's
+        // flag gates the text's float, toFloat()'s, too (drivine-cypher-spec#624).
         const nullsEqual =
             !compiler.callsStoredNullsEqual ||
             (await OracleStoredFunctions.nullsEqual(this.connection, this.database, this.graph));
@@ -158,7 +159,7 @@ export class OracleConnection implements Connection {
         const missing = [
             ...(calls.nullsEqual &&
             !(await OracleStoredFunctions.nullsEqual(this.connection, this.database, calls.graph))
-                ? [`${calls.graph}_nulls_equal`]
+                ? OracleStoredFunctions.nullsEqualMissing(this.database, calls.graph)
                 : []),
             ...(calls.era && !(await OracleStoredFunctions.era(this.connection, this.database, calls.graph))
                 ? [`${calls.graph}_era`, `${calls.graph}_era_date`, `${calls.graph}_temporal_key`]
@@ -201,8 +202,9 @@ export class OracleConnection implements Connection {
             });
         } catch (e) {
             // A store made before the list's text function, toString()'s, which the session couldn't be told of by the
-            // probe (a function dropped since), says what to do about it.
-            throw (cypher && missingListText(e, this.graph, spec)) || e;
+            // probe (a function dropped since), says what to do about it. Oracle's text's float, toFloat()'s, goes with
+            // nulls_equal's flag: where the session may not call it, the statement is compiled to call neither.
+            throw (cypher && missingStoreFunction(e, this.graph, spec)) || e;
         }
         new StatementLogger(this.sessionId()).log(spec, hrStart);
         const rows =

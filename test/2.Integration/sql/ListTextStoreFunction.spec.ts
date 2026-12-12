@@ -33,8 +33,9 @@ const sql = async (pm: PersistenceManager, text: string): Promise<void> => {
 
 /**
  * toString() of a list of open kind calls the graph's function of a list's text, `<graph>_list_text`, on Postgres and
- * Oracle (drivine-cypher-spec#346). A store made by an earlier version has none until the graph is ensured by a user who
- * may make functions: a statement that calls it says what to do, and an ensure makes it.
+ * Oracle (drivine-cypher-spec#346), and toFloat() of a text `<graph>_to_float` on Postgres (drivine-cypher-spec#633). A
+ * store made by an earlier version has none until the graph is ensured by a user who may make functions: a statement
+ * that calls it says what to do, and an ensure makes it.
  */
 describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))(
     "The graph's list's text function on $name",
@@ -89,5 +90,30 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))(
             expect(await cypher(again, 'MATCH (n:L) RETURN toString(n.l)')).toEqual(['[1, 2]']);
             expect(await cypher(pm, 'MATCH (n:L) RETURN toString(n.s)')).toEqual(['[a, b]']);
         });
+
+        // toFloat() of a text calls the graph's function of a text's float, `<graph>_to_float`, on Postgres
+        // (drivine-cypher-spec#633). Oracle's, `<graph>_text_float`, goes with nulls_equal's flag: see OracleNullsEqual.spec.ts.
+        (store.type === DatabaseType.POSTGRES ? it : it.skip)(
+            "reads a stored text's float as Neo4j does, says what to do where the store has no function, and is given one by an ensure",
+            async () => {
+                const pm = manager('float');
+                await cypher(pm, "CREATE (:F {s: '1_000'})");
+                expect(await cypher(pm, 'MATCH (n:F) RETURN toFloat(n.s)')).toEqual([1000]);
+
+                // As a store an earlier version made: no text's float function.
+                await sql(pm, `DROP FUNCTION ${graph}_to_float(text)`);
+                // In drivine4j's and drivine-python's words.
+                await expect(cypher(pm, 'MATCH (n:F) RETURN toFloat(n.s)')).rejects.toThrow(
+                    `The graph '${graph}' needs ensuring by a user with DDL rights: its function ${graph}_to_float, which ` +
+                        `toFloat() of a text calls, is missing (it came with the store layout drivine:18) - see ${STORE_LAYOUT_URL}`
+                );
+                // toFloat() of a number names no function, so it runs on such a store.
+                expect(await cypher(pm, 'RETURN toFloat(1)')).toEqual([1]);
+
+                // Ensured again by a user who may make functions, as a store of the version before.
+                await sql(pm, `COMMENT ON TABLE ${graph}_node IS 'drivine:17'`);
+                expect(await cypher(manager('float_again'), 'MATCH (n:F) RETURN toFloat(n.s)')).toEqual([1000]);
+            }
+        );
     }
 );

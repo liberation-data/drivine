@@ -44,9 +44,11 @@ export class OracleStoredFunctions {
     static clock: () => number = () => performance.now();
 
     /**
-     * Whether `connection` may call the function the graph `graph` compares two values that may hold a null by. It
-     * calls the function: one another user's store keeps, read through a synonym, is called as the graph's tables are.
-     * A query that fails rolls back only itself, so a transaction open on `connection` is left as it was.
+     * Whether `connection` may call the function the graph `graph` compares two values that may hold a null by, and the
+     * function of a text's float, `<graph>_text_float`, which `toFloat()` of a text calls and the one flag gates
+     * (drivine-cypher-spec#624). It calls the functions: one another user's store keeps, read through a synonym, is
+     * called as the graph's tables are. A query that fails rolls back only itself, so a transaction open on
+     * `connection` is left as it was.
      *
      * @param database the database and the user the session is of, which with the graph keys what is remembered
      * @throws where calling it fails for any reason but there being no function it may call
@@ -59,7 +61,9 @@ export class OracleStoredFunctions {
             `${graph}_nulls_equal`,
             probe(graph, 'nullsEqualStored'),
             'Until the graph is ensured by such a user, a Cypher statement that writes, or the step of a reduce(), ' +
-                'compares two lists or maps that hold a null and differ as JSON as false, where Cypher may give null.'
+                'compares two lists or maps that hold a null and differ as JSON as false, where Cypher may give null, ' +
+                "and reads a text in toFloat() that isn't a plain decimal, such as '1_000' or '0x10', as null.",
+            'nullsEqualStored'
         );
     }
 
@@ -124,6 +128,15 @@ export class OracleStoredFunctions {
      */
     static temporalArithmeticMissing(database: string, graph: string): string[] {
         return this.lacking.get(`${graph}_temporal_arith|${database}|${graph}`) ?? [`${graph}_temporal_arith`];
+    }
+
+    /**
+     * The functions of nulls_equal's flag that the session `database` was last found unable to call on `graph`, each
+     * called alone: `<graph>_nulls_equal`, `<graph>_text_float` or both (drivine-cypher-spec#624); nulls_equal where
+     * none was found, or none of them failed alone.
+     */
+    static nullsEqualMissing(database: string, graph: string): string[] {
+        return this.lacking.get(`${graph}_nulls_equal|${database}|${graph}`) ?? [`${graph}_nulls_equal`];
     }
 
     /**

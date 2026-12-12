@@ -399,6 +399,59 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_to_float"
+    description: "drivine_to_float(text) is the text as Neo4j's toFloat() reads it, as JSON: first as Java's Double.parseDouble reads it, on the text with U+0000 to the space taken off its ends, a decimal that may end in a type's letter and a hexadecimal float with its power of 2; else as a number Cypher writes, with Cypher's spaces and comments around it and between a minus and it, a decimal with a _ between digits, or a whole number in hexadecimal or octal, to a long's ends. A double past a double's range is an infinity, as SQLite's JSON writes one. Null where it reads no number, and of null. Java's names of NaN and the infinities are null here: compiled SQL reads those itself, and a plain decimal, and calls this for any other text, where SQLite gave null (drivine4j#696). Postgres and Oracle call a function of the store's that reads alike."
+    pairs:
+      queries.yaml: ["toFloat() of a text, as Neo4j reads it"]
+    steps:
+      - note: "A number Cypher writes, with a _ between digits, in hexadecimal or in octal."
+        function: "drivine_to_float"
+        args: ["1_000"]
+        result: "1000.0"
+      - function: "drivine_to_float"
+        args: ["0x10"]
+        result: "16.0"
+      - function: "drivine_to_float"
+        args: ["- 0o17"]
+        result: "-15.0"
+      - note: "Java's forms: a type's letter, and a hexadecimal float with its power of 2."
+        function: "drivine_to_float"
+        args: ["1.5F"]
+        result: "1.5"
+      - function: "drivine_to_float"
+        args: ["0x1.8p1"]
+        result: "3.0"
+      - note: "Cypher's spaces and comments around a number."
+        function: "drivine_to_float"
+        args: ["\u00A01.5\u3000"]
+        result: "1.5"
+      - function: "drivine_to_float"
+        args: ["/*a*/1 //x"]
+        result: "1.0"
+      - note: "Past a double's range, an infinity as SQLite's JSON writes one."
+        function: "drivine_to_float"
+        args: ["0x1p1024"]
+        result: "9e999"
+      - function: "drivine_to_float"
+        args: ["\u00A0-1e400"]
+        result: "-9e999"
+      - note: "No number: more than one, a whole number past a long's range, or Java's name of NaN, which compiled SQL reads itself."
+        function: "drivine_to_float"
+        args: ["1+1"]
+        result: null
+      - function: "drivine_to_float"
+        args: ["0x8000000000000000"]
+        result: null
+      - function: "drivine_to_float"
+        args: ["NaN"]
+        result: null
+      - function: "drivine_to_float"
+        args: [" -Infinity"]
+        result: null
+      - function: "drivine_to_float"
+        args: [null]
+        result: null
+
   - name: "drivine_round"
     description: "drivine_round(number, precision, mode) rounds a SQL number to as many decimal places by the rounding mode, in decimal, as Neo4j's round(value, precision, mode) does; an infinity, which SQLite stores, is itself. Null where the number or the precision is."
     pairs:
@@ -1364,4 +1417,4 @@ cases:
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 5
+        result: 6

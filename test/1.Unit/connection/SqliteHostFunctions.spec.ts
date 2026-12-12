@@ -78,7 +78,7 @@ describe('SqliteHostFunctions', () => {
                 BigInt(1),
                 '9007199254740994'
             ]);
-            expect(row('SELECT drivine_host_version()')).toEqual([BigInt(5)]);
+            expect(row('SELECT drivine_host_version()')).toEqual([BigInt(6)]);
         });
 
         it('gives null back as null, and a float back as a float', () => {
