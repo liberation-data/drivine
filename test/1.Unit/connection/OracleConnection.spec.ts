@@ -14,37 +14,38 @@ import { OracleResultMapper } from '@/connection/oracle/OracleResultMapper';
 import { QuerySpecification } from '@/query/QuerySpecification';
 
 /**
- * A session whose check of the graph's nulls_equal gives `check`, of its era functions `era`, and of its temporal
- * arithmetic `arithmetic`, and whose every other statement gives no rows.
+ * A session whose check of the graph's nulls_equal gives `check`, of its era functions `era`, of its temporal
+ * arithmetic `arithmetic`, of its list's text `listText` and of its text's float `textFloat`, and whose every other
+ * statement gives no rows.
  */
 function session(
     check: 'found' | number,
     era: 'found' | number = 'found',
     arithmetic: 'found' | number = 'found',
-    listText: 'found' | number = 'found'
+    listText: 'found' | number = 'found',
+    textFloat: 'found' | number = 'found'
 ): { execute: jest.Mock } {
     const outcome = async (it: 'found' | number): Promise<unknown> =>
         it === 'found'
             ? Promise.resolve({ rows: [[1]] })
             : Promise.reject(Object.assign(new Error(`ORA-${it}`), { errorNum: it }));
+    // What each function's call gives, by the text that calls it. A flag's probe calls every function the flag gates,
+    // and each one's statement calls it alone: nulls_equal's flag gates the text's float (drivine-cypher-spec#624), the
+    // era's the era functions, and temporal arithmetic's the list's text (drivine-cypher-spec#346).
+    const calls: Array<[string, 'found' | number]> = [
+        ["_nulls_equal(JSON('[1]'), JSON('[1]'))", check],
+        ["_text_float('1')", textFloat],
+        ["_era('0000-01-01')", era],
+        ["_temporal_arith('+', JSON(", arithmetic],
+        ["_list_text(JSON('[1]'))", listText]
+    ];
     return {
         execute: jest.fn(async (sql: string) => {
-            if (sql.startsWith('SELECT ') && sql.includes("(JSON('[1]'), JSON('[1]')) FROM DUAL")) {
-                return outcome(check);
+            const called = sql.startsWith('SELECT ') ? calls.filter(([text]) => sql.includes(text)) : [];
+            if (called.length === 0) {
+                return Promise.resolve({ rows: [] });
             }
-            if (sql.startsWith('SELECT ') && sql.includes("_era('0000-01-01')")) {
-                return outcome(era);
-            }
-            // The flag's probe calls both functions it gates; each one's statement calls it alone.
-            const callsArithmetic = sql.startsWith('SELECT ') && sql.includes("_temporal_arith('+', JSON(");
-            const callsListText = sql.startsWith('SELECT ') && sql.includes("_list_text(JSON('[1]'))");
-            if (callsArithmetic || callsListText) {
-                const failed = [callsArithmetic ? arithmetic : 'found', callsListText ? listText : 'found'].find(
-                    (it) => it !== 'found'
-                );
-                return outcome(failed ?? 'found');
-            }
-            return Promise.resolve({ rows: [] });
+            return outcome(called.map(([, it]) => it).find((it) => it !== 'found') ?? 'found');
         })
     };
 }
@@ -116,9 +117,28 @@ describe('OracleConnection', () => {
         const it = session(904);
         await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(cypher(COMPARED));
         const run = it.execute.mock.calls.map(([sql]) => sql as string);
-        expect(run).toHaveLength(2);
-        expect(run[1]).not.toContain(`${g}_nulls_equal`);
-        expect(run[1]).toContain('cy_nulls_equal(');
+        // The flag's probe, then each function it gates alone, to name the one the session may not call.
+        expect(run).toHaveLength(4);
+        expect(run[3]).not.toContain(`${g}_nulls_equal`);
+        expect(run[3]).toContain('cy_nulls_equal(');
+    });
+
+    it("should compile again to call neither nulls_equal nor the text's float where the session may call only nulls_equal", async () => {
+        // A store ensured before drivine-cypher-spec#624 has nulls_equal and not the text's float, which the same flag
+        // gates: a statement that writes and calls both is compiled to call neither.
+        const g = graph();
+        const it = session('found', 'found', 'found', 'found', 904);
+        const text = "CREATE (n:T {s: '1_000'}) WITH n, [null] AS a, [1] AS b RETURN [a = b, toFloat(n.s)]";
+        expect(new SharedCypherCompiler('oracle', { name: g }).compile(text).sql).toContain(`${g}_text_float(`);
+        await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(cypher(text));
+        const run = it.execute.mock.calls.map(([sql]) => sql as string);
+        expect(run.slice(1, 3)).toEqual([
+            expect.stringContaining(`${g}_nulls_equal(JSON('[1]'), JSON('[1]')) FROM DUAL`),
+            expect.stringContaining(`${g}_text_float('1') FROM DUAL`)
+        ]);
+        const statement = run[run.length - 1]!;
+        expect(statement).not.toContain(`${g}_nulls_equal(`);
+        expect(statement).not.toContain(`${g}_text_float(`);
     });
 
     it('should bind an iterator in a parameter as its items when it compiles again, as the first compile does (#662)', async () => {
@@ -133,9 +153,9 @@ describe('OracleConnection', () => {
                 cypher(text).bind({ p: { ids: items } })
             );
             const run = it.execute.mock.calls;
-            expect(run).toHaveLength(2);
-            expect(run[1][0]).toContain('cy_nulls_equal(');
-            return run[1][1];
+            expect(run).toHaveLength(4);
+            expect(run[3][0]).toContain('cy_nulls_equal(');
+            return run[3][1];
         };
         expect(await bound(ids())).toEqual(await bound(['a', 'b']));
     });
@@ -153,12 +173,14 @@ describe('OracleConnection', () => {
             await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(cypher(BOTH));
             const run = it.execute.mock.calls.map(([sql]) => sql as string);
             // toString() of a property calls the list's text function where its value is a list, which the flag of
-            // temporal arithmetic gates (drivine-cypher-spec#346): asked of third.
-            expect(run).toHaveLength(4);
+            // temporal arithmetic gates (drivine-cypher-spec#346): asked of third. nulls_equal's probe is followed by
+            // each function its flag gates alone where it fails.
+            const nullsEqualAsked = nullsEqual === 'found' ? 1 : 3;
+            expect(run).toHaveLength(nullsEqualAsked + 3);
             expect(run[0]).toContain(`${g}_nulls_equal(JSON('[1]')`);
-            expect(run[1]).toContain(`${g}_era('0000-01-01')`);
-            expect(run[2]).toContain(`${g}_list_text(JSON('[1]'))`);
-            const statement = run[3]!;
+            expect(run[nullsEqualAsked]).toContain(`${g}_era('0000-01-01')`);
+            expect(run[nullsEqualAsked + 1]).toContain(`${g}_list_text(JSON('[1]'))`);
+            const statement = run[nullsEqualAsked + 2]!;
             expect(statement.includes(`${g}_nulls_equal(`)).toBe(callsNullsEqual);
             expect(statement.includes(`${g}_era(`) && statement.includes(`${g}_era_date(`)).toBe(callsEra);
             expect(statement.includes(`${g}_era`)).toBe(callsEra);
@@ -235,7 +257,19 @@ describe('OracleConnection', () => {
             ).rejects.toThrow(
                 `calls ${g}_nulls_equal, a function the Oracle graph '${g}' keeps, which this session may not call`
             );
-            expect(it.execute).toHaveBeenCalledTimes(1);
+            // The flag's probe, then each function it gates alone, to name the one the session may not call.
+            expect(it.execute).toHaveBeenCalledTimes(3);
+        });
+
+        it("should be refused naming the text's float where that is the one of nulls_equal's flag the session may not call", async () => {
+            // A store ensured before drivine-cypher-spec#624 has nulls_equal and not the text's float.
+            const g = graph();
+            const it = session('found', 'found', 'found', 'found', 904);
+            await expect(
+                new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(counted(g))
+            ).rejects.toThrow(
+                `calls ${g}_text_float, a function the Oracle graph '${g}' keeps, which this session may not call`
+            );
         });
 
         it("should be refused where it calls the graph's temporal arithmetic and the session may not call it", async () => {

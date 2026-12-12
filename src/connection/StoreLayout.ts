@@ -1,30 +1,43 @@
 import { DrivineError } from '@/DrivineError';
 import { QuerySpecification } from '@/query/QuerySpecification';
 
-/** What a store made by an earlier version needs, and how to give it, for the store layout 17 (drivine-cypher-spec#346). */
-export const STORE_LAYOUT_URL = 'https://drivine.org/store-layout/17/';
+/** What a store made by an earlier version needs, and how to give it, for the store layout 18 (drivine-cypher-spec#633). */
+export const STORE_LAYOUT_URL = 'https://drivine.org/store-layout/18/';
 
 /**
- * The error a statement fails with where it calls the graph's function of a list's text, `<graph>_list_text`, which
- * `toString()` of a list of open kind calls (drivine-cypher-spec#346), and the store has none: one made by an earlier
- * version, that no user with DDL rights has ensured since. Postgres says so as SQLSTATE 42883 (no such function), and
- * Oracle as ORA-00904 or ORA-06575; drivine4j and drivine-python say it in the same words. Undefined for any other
- * error, which is the statement's to report as it is.
+ * The graph's functions compiled SQL calls that a store made by an earlier version may lack, by the suffix of their
+ * name: what calls each, and the store layout it came with. A Postgres graph gains each where it is ensured.
  */
-export function missingListText(
+const STORE_FUNCTIONS: ReadonlyArray<{ suffix: string; calledBy: string; layout: number }> = [
+    // toString() of a list of open kind (drivine-cypher-spec#346).
+    { suffix: '_list_text', calledBy: 'toString() of a list', layout: 17 },
+    // toFloat() of a text that isn't a plain decimal, on Postgres (drivine-cypher-spec#633).
+    { suffix: '_to_float', calledBy: 'toFloat() of a text', layout: 18 }
+];
+
+/**
+ * The error a statement fails with where it calls one of the graph's functions a store made by an earlier version
+ * lacks ({@link STORE_FUNCTIONS}), as no user with DDL rights has ensured it since: `<graph>_list_text`, which
+ * `toString()` of a list of open kind calls, or `<graph>_to_float`, which `toFloat()` of a text calls on Postgres.
+ * Postgres says so as SQLSTATE 42883 (no such function), and Oracle as ORA-00904 or ORA-06575; drivine4j and
+ * drivine-python say it in the same words. Undefined for any other error, which is the statement's to report as it is.
+ */
+export function missingStoreFunction(
     e: unknown,
     graph: string,
     spec?: QuerySpecification<unknown>
 ): DrivineError | undefined {
     const failure = e as { code?: string; errorNum?: number; message?: string };
-    const named = (failure.message ?? '').toLowerCase().includes(`${graph}_list_text`.toLowerCase());
     const noSuchFunction = failure.code === '42883' || failure.errorNum === 904 || failure.errorNum === 6575;
-    if (!named || !noSuchFunction) {
+    const message = (failure.message ?? '').toLowerCase();
+    const missing = STORE_FUNCTIONS.find((it) => message.includes(`${graph}${it.suffix}`.toLowerCase()));
+    if (!missing || !noSuchFunction) {
         return undefined;
     }
     return new DrivineError(
-        `The graph '${graph}' needs ensuring by a user with DDL rights: its function ${graph}_list_text, which ` +
-            `toString() of a list calls, is missing (it came with the store layout drivine:17) - see ${STORE_LAYOUT_URL}`,
+        `The graph '${graph}' needs ensuring by a user with DDL rights: its function ${graph}${missing.suffix}, which ` +
+            `${missing.calledBy} calls, is missing (it came with the store layout drivine:${missing.layout}) - see ` +
+            STORE_LAYOUT_URL,
         e as Error,
         spec
     );
@@ -33,8 +46,8 @@ export function missingListText(
 /**
  * The error the first connection to a graph fails with where its store is of an earlier version and the user may not
  * make it this version's: Postgres refuses the ensuring block's DDL as SQLSTATE 42501 (insufficient privilege), as for
- * a read-only user of a store made before the list's text function (drivine-cypher-spec#346). drivine4j and
- * drivine-python say it in the same words. Undefined for any other error.
+ * a read-only user of a store made before the list's text function (drivine-cypher-spec#346) or the text's float
+ * (drivine-cypher-spec#633). drivine4j and drivine-python say it in the same words. Undefined for any other error.
  */
 export function ensuringRefused(e: unknown, engine: string, graph: string): DrivineError | undefined {
     if ((e as { code?: string }).code !== '42501') {

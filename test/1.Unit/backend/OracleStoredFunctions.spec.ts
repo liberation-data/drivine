@@ -77,37 +77,38 @@ describe('Whether a session may call the graph function', () => {
 
     it('remembers a no for a minute, then asks again', async () => {
         const g = graph();
-        const asked = session(904, 'found');
+        // The flag's probe, then each function it gates alone (drivine-cypher-spec#624), to name the one missing.
+        const asked = session(904, 904, 904, 'found');
         expect(await OracleStoredFunctions.nullsEqual(asked, 'db|me', g)).toBe(false);
         now += OracleStoredFunctions.ABSENT_FOR_MS - 1;
         expect(await OracleStoredFunctions.nullsEqual(asked, 'db|me', g)).toBe(false);
-        expect(asked.execute).toHaveBeenCalledTimes(1);
+        expect(asked.execute).toHaveBeenCalledTimes(3);
         now += 1;
         expect(await OracleStoredFunctions.nullsEqual(asked, 'db|me', g)).toBe(true);
-        expect(asked.execute).toHaveBeenCalledTimes(2);
+        expect(asked.execute).toHaveBeenCalledTimes(4);
     });
 
     it('asks again at once once the graph is ensured, and of that graph only', async () => {
         const g = graph();
         const other = graph();
-        const asked = session(904, 904, 'found');
+        const asked = session(904, 904, 904, 904, 904, 904, 'found');
         expect(await OracleStoredFunctions.nullsEqual(asked, 'db|me', g)).toBe(false);
         expect(await OracleStoredFunctions.nullsEqual(asked, 'db|me', other)).toBe(false);
         await new OracleGraph(g).ensure({ execute: async () => Promise.resolve(undefined) });
         expect(await OracleStoredFunctions.nullsEqual(asked, 'db|me', other)).toBe(false);
         expect(await OracleStoredFunctions.nullsEqual(asked, 'db|me', g)).toBe(true);
-        expect(asked.execute).toHaveBeenCalledTimes(3);
+        expect(asked.execute).toHaveBeenCalledTimes(7);
     });
 
     it('warns once for the graph', async () => {
         const g = graph();
         const warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
         try {
-            const asked = session(904, 904);
+            const asked = session(904, 904, 'found', 904, 904, 'found');
             await OracleStoredFunctions.nullsEqual(asked, 'db|me', g);
             now += OracleStoredFunctions.ABSENT_FOR_MS;
             await OracleStoredFunctions.nullsEqual(asked, 'db|me', g);
-            expect(asked.execute).toHaveBeenCalledTimes(2);
+            expect(asked.execute).toHaveBeenCalledTimes(6);
             const warnings = warned.mock.calls.filter(([text]) =>
                 String(text).includes(`has no function ${g}_nulls_equal`)
             );
@@ -163,15 +164,35 @@ describe('Whether a session may call the graph function', () => {
         }
     });
 
+    it("names the function of nulls_equal's flag that fails alone, the text's float on a store an earlier version made", async () => {
+        // A store ensured before drivine-cypher-spec#624 has nulls_equal and not the text's float, which the same flag
+        // gates: the probe calls both, then each alone.
+        const g = graph();
+        const warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        try {
+            const asked = session(904, 'found', 904);
+            expect(await OracleStoredFunctions.nullsEqual(asked, 'db|me', g)).toBe(false);
+            expect(asked.execute).toHaveBeenCalledTimes(3);
+            expect(asked.execute).toHaveBeenLastCalledWith(
+                storeStatements('oracle', g).storedFunctions!.functions!.nullsEqualStored[`${g}_text_float`]
+            );
+            expect(OracleStoredFunctions.nullsEqualMissing('db|me', g)).toEqual([`${g}_text_float`]);
+            expect(warned).toHaveBeenCalledWith(expect.stringContaining(`has no function ${g}_text_float, which`));
+            expect(warned).toHaveBeenCalledWith(expect.stringContaining('toFloat()'));
+        } finally {
+            warned.mockRestore();
+        }
+    });
+
     it('remembers a yes for the era functions apart from a no for nulls_equal, and asks again of them once ensured', async () => {
         const g = graph();
-        const asked = session(904, 904, 'found', 'found');
+        const asked = session(904, 904, 904, 904, 'found', 'found');
         expect(await OracleStoredFunctions.nullsEqual(asked, 'db|me', g)).toBe(false);
         expect(await OracleStoredFunctions.era(asked, 'db|me', g)).toBe(false);
         await new OracleGraph(g).ensure({ execute: async () => Promise.resolve(undefined) });
         expect(await OracleStoredFunctions.era(asked, 'db|me', g)).toBe(true);
         expect(await OracleStoredFunctions.nullsEqual(asked, 'db|me', g)).toBe(true);
         expect(await OracleStoredFunctions.era(asked, 'db|me', g)).toBe(true);
-        expect(asked.execute).toHaveBeenCalledTimes(4);
+        expect(asked.execute).toHaveBeenCalledTimes(6);
     });
 });

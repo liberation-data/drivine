@@ -1,10 +1,14 @@
-import { ensuringRefused, missingListText, STORE_LAYOUT_URL } from '@/connection/StoreLayout';
+import { ensuringRefused, missingStoreFunction, STORE_LAYOUT_URL } from '@/connection/StoreLayout';
 import { DrivineError } from '@/DrivineError';
 
-describe('missingListText', () => {
+describe('missingStoreFunction', () => {
+    it('links the page of the store layout drivine:18', () => {
+        expect(STORE_LAYOUT_URL).toBe('https://drivine.org/store-layout/18/');
+    });
+
     it("names the graph's list's text function, and what to do, where Postgres has no such function", () => {
         const e = Object.assign(new Error('function g_list_text(jsonb) does not exist'), { code: '42883' });
-        const error = missingListText(e, 'g');
+        const error = missingStoreFunction(e, 'g');
         expect(error).toBeInstanceOf(DrivineError);
         expect(error!.message).toBe(
             `The graph 'g' needs ensuring by a user with DDL rights: its function g_list_text, which toString() of a list ` +
@@ -12,22 +16,39 @@ describe('missingListText', () => {
         );
     });
 
+    it("names the graph's text's float function, and the layout it came with, where Postgres has no such function", () => {
+        const e = Object.assign(new Error('function g_to_float(text) does not exist'), { code: '42883' });
+        expect(missingStoreFunction(e, 'g')!.message).toBe(
+            `The graph 'g' needs ensuring by a user with DDL rights: its function g_to_float, which toFloat() of a text ` +
+                `calls, is missing (it came with the store layout drivine:18) - see ${STORE_LAYOUT_URL}`
+        );
+    });
+
     it.each([904, 6575])('says so where Oracle has none, ORA-%s, whatever the case of its name', (errorNum) => {
         const e = Object.assign(new Error(`ORA-00904: "DRIVINE"."G_LIST_TEXT": invalid identifier`), { errorNum });
-        expect(missingListText(e, 'g')!.message).toContain(
+        expect(missingStoreFunction(e, 'g')!.message).toContain(
             `its function g_list_text, which toString() of a list calls, is missing`
         );
     });
 
     it('leaves any other failure as it is', () => {
         expect(
-            missingListText(Object.assign(new Error('function g_other(jsonb) does not exist'), { code: '42883' }), 'g')
+            missingStoreFunction(
+                Object.assign(new Error('function g_other(jsonb) does not exist'), { code: '42883' }),
+                'g'
+            )
         ).toBeUndefined();
         expect(
-            missingListText(Object.assign(new Error('g_list_text: division by zero'), { code: '22012' }), 'g')
+            missingStoreFunction(Object.assign(new Error('g_list_text: division by zero'), { code: '22012' }), 'g')
         ).toBeUndefined();
-        expect(missingListText(Object.assign(new Error('G_LIST_TEXT'), { errorNum: 3113 }), 'g')).toBeUndefined();
-        expect(missingListText(new Error('function h_list_text(jsonb) does not exist'), 'g')).toBeUndefined();
+        expect(missingStoreFunction(Object.assign(new Error('G_LIST_TEXT'), { errorNum: 3113 }), 'g')).toBeUndefined();
+        expect(missingStoreFunction(new Error('function h_list_text(jsonb) does not exist'), 'g')).toBeUndefined();
+        expect(
+            missingStoreFunction(
+                Object.assign(new Error('function h_to_float(text) does not exist'), { code: '42883' }),
+                'g'
+            )
+        ).toBeUndefined();
     });
 });
 
