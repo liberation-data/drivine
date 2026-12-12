@@ -191,13 +191,14 @@ describe('The Cypher compiler refuses', () => {
                         {}
                     ],
                     // A CASE, a coalesce(), a list joined, or an item of a list or a map written is of no kind known; a
-                    // parameter is of its value's kind, so a map's is read by its keys.
+                    // parameter is of its value's kind, so a map's is indexed by its keys. IN of a map given through a WITH
+                    // still compiles, where 1 IN $p is refused (drivine-cypher-spec#693).
                     [
                         'WITH CASE WHEN true THEN {a: 1} ELSE 1 END AS x, coalesce(null, {a: 1}) AS y, [1] + [{a: 1}] AS z RETURN x.a, y.a, z[1]',
                         {}
                     ],
                     ["RETURN [{a: 1}][0].a, [true][0] AND true, {a: true}.a AND true, {a: [1]}['a'][0]", {}],
-                    ["WITH $p AS x RETURN x.a, x['a'], properties(x)", { p: { a: 1 } }],
+                    ["WITH $p AS x RETURN x.a, x['a'], 1 IN x, properties(x)", { p: { a: 1 } }],
                     ['WITH [1] AS l, {a: 1} AS m RETURN l[$i], m[$k]', { i: 0, k: 'a' }],
                     ['WITH {a: 1} AS m CREATE (n) RETURN m.a', {}],
                     // A name a WITH or an UNWIND binds again after a write is of the kind that one makes it.
