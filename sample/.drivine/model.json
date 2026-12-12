@@ -3,7 +3,7 @@
   "format": "drivine-model/1",
   "generator": {
     "library": "drivine",
-    "version": "10.1.1",
+    "version": "11.0.0",
     "language": "typescript"
   },
   "module": "drivine-sample",
