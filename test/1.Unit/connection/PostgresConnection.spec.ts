@@ -109,7 +109,7 @@ describe('PostgresConnection and the function of failure', () => {
      * fails with `failure` where one is given, and whose every statement run is recorded.
      */
     type Recorded = { connection: PostgresConnection; run: string[] };
-    const connection = (g: string, found: boolean[], failure?: Error): Recorded => {
+    const connection = (g: string, found: boolean[], failure?: Error, listTextStored = false): Recorded => {
         const run: string[] = [];
         const client = {
             query: async (sql: string | { text: string }) => {
@@ -128,7 +128,7 @@ describe('PostgresConnection and the function of failure', () => {
             getTypeParser: () => (it: string) => it,
             release: jest.fn()
         } as unknown as PoolClient;
-        return { connection: new PostgresConnection(client, new PostgresResultMapper(), g), run };
+        return { connection: new PostgresConnection(client, new PostgresResultMapper(), g, listTextStored), run };
     };
     const cypher = (text: string): QuerySpecification<unknown> => new QuerySpecification({ text, language: 'CYPHER' });
     const probes = (run: string[]): number => run.filter((it) => it.includes('has_function_privilege')).length;
@@ -148,6 +148,19 @@ describe('PostgresConnection and the function of failure', () => {
         await it.query(cypher(KEYS_OF_LIST));
         expect(probes(run)).toEqual(1);
         expect(run[run.length - 1]).not.toContain(`${g}_fail(`);
+    });
+
+    it.each([
+        [true, true],
+        [false, false]
+    ])('should hand listTextStored=%s to both compiles, the one that casts the message too', async (set, called) => {
+        const g = graph();
+        const both = 'MATCH (n:T) RETURN keys(collect(n.vn)[0]), toString(n.l)';
+        const { connection: it, run }: Recorded = connection(g, [false], undefined, set);
+        await it.query(cypher(both));
+        const statement = run[run.length - 1];
+        expect(statement).not.toContain(`${g}_fail(`);
+        expect(statement.includes(`${g}_list_text(`)).toBe(called);
     });
 
     it('should ask nothing of a statement that has no such refusal', async () => {
