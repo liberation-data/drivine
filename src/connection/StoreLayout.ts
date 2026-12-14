@@ -9,7 +9,7 @@ export const STORE_LAYOUT_URL = 'https://drivine.org/store-layout/18/';
  * name: what calls each, and the store layout it came with. A Postgres graph gains each where it is ensured.
  */
 const STORE_FUNCTIONS: ReadonlyArray<{ suffix: string; calledBy: string; layout: number }> = [
-    // toString() of a list of open kind (drivine-cypher-spec#346).
+    // toString() of a list of open kind, on Oracle (drivine-cypher-spec#346); Postgres writes it inline (drivine-cypher-spec#566).
     { suffix: '_list_text', calledBy: 'toString() of a list', layout: 17 },
     // toFloat() of a text that isn't a plain decimal, on Postgres (drivine-cypher-spec#633).
     { suffix: '_to_float', calledBy: 'toFloat() of a text', layout: 18 }
@@ -18,7 +18,7 @@ const STORE_FUNCTIONS: ReadonlyArray<{ suffix: string; calledBy: string; layout:
 /**
  * The error a statement fails with where it calls one of the graph's functions a store made by an earlier version
  * lacks ({@link STORE_FUNCTIONS}), as no user with DDL rights has ensured it since: `<graph>_list_text`, which
- * `toString()` of a list of open kind calls, or `<graph>_to_float`, which `toFloat()` of a text calls on Postgres.
+ * `toString()` of a list of open kind calls on Oracle, or `<graph>_to_float`, which `toFloat()` of a text calls on Postgres.
  * Postgres says so as SQLSTATE 42883 (no such function), and Oracle as ORA-00904 or ORA-06575; drivine4j and
  * drivine-python say it in the same words. Undefined for any other error, which is the statement's to report as it is.
  */

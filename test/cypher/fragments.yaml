@@ -481,7 +481,7 @@ table:
     - form: "EXISTS { (n)-[:KNOWS]->(m:Person) WHERE m.age > $a }"
       parameters: {"a": 40}
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["766f7aae0254fc3c", "e17c73f3dc30f847", "0422e3dafda6e927", "0c3cc6749eb10416"], "oracle": ["77a47d4070a2d6cc", "5539638527bfd336", "49dcd5bcecc25ee5", "477f01272e6c943b"], "sqlite": ["c77ebe8eed9c072e", "2d65d1c7510bf229", "55f40d6a79c552d0", "3263bae396540f01"]}
+      digests: {"postgres": ["0fb1f7f549355776", "e9ac97245c0bc95e", "dd3d38b18bdc8fe5", "2df514844d93d94e"], "oracle": ["77a47d4070a2d6cc", "5539638527bfd336", "49dcd5bcecc25ee5", "477f01272e6c943b"], "sqlite": ["c77ebe8eed9c072e", "2d65d1c7510bf229", "55f40d6a79c552d0", "3263bae396540f01"]}
     - form: "EXISTS { (n)-[:KNOWS*1..2]->(m:Person {name: $p}) }"
       parameters: {"p": "ada"}
       rows: [["p1", "p2"], ["p3", "p4", "p5"], ["p1", "p2", "p5"], ["p1", "p2"]]
@@ -505,7 +505,7 @@ table:
     - form: "n.age / 2 + 1 > $a"
       parameters: {"a": 20}
       rows: [["p2"], ["p1", "p3"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["29c287d7b7115dd1", "b4503a4df030d10b", "88e68728641beb96", "a921ac8c6c086f1c"], "oracle": ["a1b91c8823b3f415", "e622fb2406a363d1", "f857a595ed5452c1", "c4ed3c16d844d138"], "sqlite": ["c790335ea40be5fa", "02be27b32aaa423c", "f091a6082db2d855", "c28983e735124082"]}
+      digests: {"postgres": ["a54d3b6fa660bd63", "507882f94b3d150b", "48507a913d079bc6", "6109ff799b401b2f"], "oracle": ["725dc52272d35dc0", "3505ace148812be3", "8ce8c39dcbfbdc37", "20b1b78a4e22c4f9"], "sqlite": ["d31cf1ff4e065a42", "88cbe55bf8c515dd", "71080aa3cc7ff7cc", "971ba85c7f2fc9fa"]}
     - form: "abs(n.age - 50) < $a"
       parameters: {"a": 20}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
@@ -513,7 +513,7 @@ table:
     - form: "toString(n.age) = $s"
       parameters: {"s": "36"}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["4ea9e1e18264b926", "4fda62695d1e729a", "bab9a20c7eb50957", "4331380254e0c69b"], "oracle": ["177200346b673295", "dcc29db6b16c1a78", "7e44cc0cfe84298e", "9225c65f7701060f"], "sqlite": ["c8f4137f9cad7f0a", "b4d5f86dfae6617e", "f18ebe2f3a4d0e1d", "5113479244085715"]}
+      digests: {"postgres": ["030c9653a4325d39", "213baa24479e4a36", "d8c533c592f85073", "6c63127d7cb3ec20"], "oracle": ["177200346b673295", "dcc29db6b16c1a78", "7e44cc0cfe84298e", "9225c65f7701060f"], "sqlite": ["c8f4137f9cad7f0a", "b4d5f86dfae6617e", "f18ebe2f3a4d0e1d", "5113479244085715"]}
     - form: "size(n.tags) = $c"
       parameters: {"c": 1}
       rows: [["p2"], ["p1", "p4"], ["p2", "p5"], ["p2"]]
@@ -525,7 +525,7 @@ table:
     - form: "toInteger(n.age) = $i AND toFloat(n.age) = $x"
       parameters: {"i": 36, "x": 36.0}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
-      digests: {"postgres": ["92c8a2750604ff1d", "0e7c2708210fbd38", "f644079b45ae90a5", "bb2f7c590d52190e"], "oracle": ["011b3cbf3b0a8a0c", "6092549dda4c1b02", "6e45bd46b1dccfe1", "8f583e00b328cee1"], "sqlite": ["1fce57f734e25fcb", "42139a76a1574dbb", "0ab29e624a87b79e", "7afd87d6eacea41a"]}
+      digests: {"postgres": ["d517a370cd4e7bb3", "cc9effc9cc1baeab", "24a3a818c483ea27", "98e3e06919aa6fad"], "oracle": ["0298beb85d8fce99", "cacbb158a258ee8c", "f51e7df3d7d695d3", "a5869f92ecfb19df"], "sqlite": ["bf30c3da540cb283", "63e7d3e503189183", "9e3b4c6c3d880a3c", "22d4822615a47b33"]}
     - form: "n.name = $p XOR n.age > $a"
       parameters: {"p": "Ada", "a": 50}
       rows: [["p1", "p2"], ["p3"], ["p1", "p2", "p5"], ["p1", "p2"]]
@@ -564,11 +564,11 @@ table:
     - form: "EXISTS { (n)-[:KNOWS]->(m:Person) WHERE EXISTS { (m)-[:KNOWS]->(o:Person) WHERE o.name = $p } }"
       parameters: {"p": "ada"}
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["241fb699ec91595c", "6ca47c8a2e3c2e2c", "5bb38ad57d2664b0", "762f3cb5e9e54700"], "oracle": ["f3fb9bc57e61012d", "9d568a89b21e8130", "0e5ad4a0d26e1cf5", "33ea8987f9ffde45"], "sqlite": ["b0ee057353952427", "36ef47eee001c8b3", "ae4883538526498e", "2949af929cdb532a"]}
+      digests: {"postgres": ["9284f7ecf26a4225", "64d9b33d9d742f15", "dcdeee103d2fae88", "6a5ddc60661baadd"], "oracle": ["f3fb9bc57e61012d", "9d568a89b21e8130", "0e5ad4a0d26e1cf5", "33ea8987f9ffde45"], "sqlite": ["b0ee057353952427", "36ef47eee001c8b3", "ae4883538526498e", "2949af929cdb532a"]}
     - form: "EXISTS { (n)-[r:KNOWS]->(m:Person) WHERE r.since > $y }"
       parameters: {"y": 1980}
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["2814780c3eda7434", "431ef7f98764f05c", "ea70a3929d5efcd4", "81e4b655819ba457"], "oracle": ["8b63a3ce50aabdc7", "388ed6b482fd47bc", "1401a65c45bdafae", "e9870a63d4f968fb"], "sqlite": ["a65ccd52e28279eb", "a7262cb4c1196497", "ecf7dcad94668bbb", "148229f38848c812"]}
+      digests: {"postgres": ["965e0434881f3e95", "a8091816a4f84f5e", "0689d4cb523901b9", "94297db3492c2798"], "oracle": ["8b63a3ce50aabdc7", "388ed6b482fd47bc", "1401a65c45bdafae", "e9870a63d4f968fb"], "sqlite": ["a65ccd52e28279eb", "a7262cb4c1196497", "ecf7dcad94668bbb", "148229f38848c812"]}
     - form: "CASE n.age WHEN $a THEN 'y' ELSE 'n' END = $w"
       parameters: {"a": 36, "w": "y"}
       rows: [["p1", "p3"], ["p2", "p4", "p5"], ["p1", "p3", "p5"], ["p1", "p3"]]
@@ -604,24 +604,24 @@ table:
     - form: "EXISTS { (n)<-[:KNOWS {since: $y}]-(m:Person) }"
       parameters: {"y": 1990}
       rows: [["p2"], ["p1", "p3", "p4", "p5"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["7e2b97fd392c5d8d", "f7425aac92316414", "821712d187f0ab62", "9708b40746daf25d"], "oracle": ["9297531feb9507cb", "6f124ab21825c943", "982be3499897dfdd", "5b4bc05a8c31dc16"], "sqlite": ["cb4f3556a1683129", "b2a07b9a4c1d9824", "c995bb9184a754bd", "145843695b372cb2"]}
+      digests: {"postgres": ["187e6461e0d566f9", "e03f20cd744438a5", "9ca1760ac470a73f", "07636493be0768df"], "oracle": ["9297531feb9507cb", "6f124ab21825c943", "982be3499897dfdd", "5b4bc05a8c31dc16"], "sqlite": ["cb4f3556a1683129", "b2a07b9a4c1d9824", "c995bb9184a754bd", "145843695b372cb2"]}
     - form: "EXISTS { (n)-[:KNOWS*2..2]-(m:Person) WHERE m.age >= $a }"
       parameters: {"a": 36}
       rows: [["p1", "p3"], ["p2", "p4", "p5"], ["p1", "p3", "p5"], ["p1", "p3"]]
       digests: {"postgres": ["8f886d6eec5e961c", "ad8fc1ab2dfbbc5f", "8f376f75d1b18389", "526b8fe4cab1c766"], "oracle": ["3be04d16014a0d81", "3c24b6b3b9fcaf01", "6050cb3b0a7e1068", "8fa400d9bdfe8a5e"], "sqlite": ["509542754deb1fe3", "aa85264e57769973", "eda0f6527b3e0133", "a9ad22f6f628473a"]}
     - form: "EXISTS { (n)-[:KNOWS]-(:Person)-[:KNOWS]-(m:Person) }"
       rows: [["p1", "p3"], ["p2", "p4", "p5"], ["p1", "p3", "p5"], ["p1", "p3"]]
-      digests: {"postgres": ["d50b6f7529949eca", "6ca9b1fb1e2ba8c8", "7d52435da6106538", "eede1868773529c3"], "oracle": ["65f170cb48dad3cc", "76addfa6bd42c406", "1587b0398451d501", "af4c47493e66eec3"], "sqlite": ["001f9d8ac533d02a", "00c82ac161a0ab59", "2cdcc803e4416580", "3e921716a7d50e74"]}
+      digests: {"postgres": ["3cea42cd780f235e", "01326266edc3aa51", "29bc21dbbe6b9bad", "540267737b441556"], "oracle": ["65f170cb48dad3cc", "76addfa6bd42c406", "1587b0398451d501", "af4c47493e66eec3"], "sqlite": ["001f9d8ac533d02a", "00c82ac161a0ab59", "2cdcc803e4416580", "3e921716a7d50e74"]}
     - form: "EXISTS { MATCH (n)-[:KNOWS]->(m:Person) WHERE m.age > $a }"
       parameters: {"a": 40}
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["6d682601f76ded31", "5a31033a57457fb7", "fa2faad2f519c0dd", "ea0d7a13accaedd0"], "oracle": ["8698222a3cdb9305", "89ea14cfbe7fec38", "2a8c3f9124b44c13", "d794175a5bb6a263"], "sqlite": ["c41506566969a275", "00596115936ac10f", "361cbc3951d424d1", "1ab9e9350bc54c7b"]}
+      digests: {"postgres": ["f8eb0ecdcec4ce81", "244f6664b5c1c9dc", "f5921a691265e9e9", "90740c9c60c868d0"], "oracle": ["8698222a3cdb9305", "89ea14cfbe7fec38", "2a8c3f9124b44c13", "d794175a5bb6a263"], "sqlite": ["c41506566969a275", "00596115936ac10f", "361cbc3951d424d1", "1ab9e9350bc54c7b"]}
     - form: "EXISTS { (n)-[:KNOWS*1..2]->(_:Person:Admin) }"
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
       digests: {"postgres": ["0ac1b221498395b2", "56a37023d415339b", "d3fcc56643661fa1", "714b2c73bc0b9734"], "oracle": ["366b26b1dc2eacbb", "8982af882303ef2a", "4bbbb29fa95d2860", "a9b57299e87fae16"], "sqlite": ["b55d6e8fb9b4e541", "10d1983ef88eb5bd", "4f1bdb2854348782", "da4103457230a581"]}
     - form: "EXISTS { MATCH (n)<-[:KNOWS]-(_x0:Person:Admin) }"
       rows: [["p3"], ["p1", "p2", "p4", "p5"], ["p3", "p5"], ["p3"]]
-      digests: {"postgres": ["6cb209490f4541e2", "fb754f3a8ec6826e", "be15ab27a1a1a6c2", "8e520f5dad7020ac"], "oracle": ["fff7e1eb4b12c9d3", "6df8ceae9c49bfb0", "62abfcff87bcb85a", "1e345a4fe07bdb34"], "sqlite": ["3c60d4d7e246c6c5", "b88cc604d6b299fd", "2e20e2eadcb79ffb", "121d84da2c39f594"]}
+      digests: {"postgres": ["3673609e7215d128", "9f7f0449ff7a0e86", "04cdcb2d8e8c41a7", "632fb7fd1f38d997"], "oracle": ["fff7e1eb4b12c9d3", "6df8ceae9c49bfb0", "62abfcff87bcb85a", "1e345a4fe07bdb34"], "sqlite": ["3c60d4d7e246c6c5", "b88cc604d6b299fd", "2e20e2eadcb79ffb", "121d84da2c39f594"]}
     - form: "EXISTS { MATCH (n)-[:KNOWS*1..2]->(_x0:Person) WHERE _x0.name = $p }"
       parameters: {"p": "ada"}
       rows: [["p1", "p2"], ["p3", "p4", "p5"], ["p1", "p2", "p5"], ["p1", "p2"]]
@@ -629,14 +629,14 @@ table:
     - form: "EXISTS { MATCH (n)-[_r1:KNOWS]-(_x0:Person) WHERE _r1.since > $y }"
       parameters: {"y": 1980}
       rows: [["p1", "p2"], ["p3", "p4", "p5"], ["p1", "p2", "p5"], ["p1", "p2"]]
-      digests: {"postgres": ["4f76b36e8df7822c", "a033fb4c0f44b017", "4bb94ff5999b98e7", "5cc30b716c77673b"], "oracle": ["8eb91e0618ff702b", "7e05ad72c7f281fc", "dec4f861a21badbe", "1fbaba12a2e17632"], "sqlite": ["6a728cd33efed705", "3f2556b4469230c8", "b6a5968bfa05c4bc", "f4952dcdf581ba52"]}
+      digests: {"postgres": ["afb1fb2731cb0dfb", "ea186fdc5070ba35", "6136d62af1cc0329", "0cb5071896fe20f4"], "oracle": ["8eb91e0618ff702b", "7e05ad72c7f281fc", "dec4f861a21badbe", "1fbaba12a2e17632"], "sqlite": ["6a728cd33efed705", "3f2556b4469230c8", "b6a5968bfa05c4bc", "f4952dcdf581ba52"]}
     - form: "EXISTS { MATCH (n)-[:KNOWS]->(:Person)-[:KNOWS]->(_p1) WHERE _p1:Person }"
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["41057f2aa3ec58e4", "436f81aaadade705", "7da84955c5711c62", "944fccd6d78c6252"], "oracle": ["abdf38841a7a8324", "9250550d6a114a9a", "7ae465184d8dbb43", "c15b3ba54d75fb97"], "sqlite": ["0fdd288aad26b1a3", "2a6ef8e264c79ab9", "781b3a52afaf33a9", "faf3f9077463c7de"]}
+      digests: {"postgres": ["714d0e6870ec039d", "a5f2aaba44668977", "4535d33cb1a961a7", "02dd49e132c99007"], "oracle": ["abdf38841a7a8324", "9250550d6a114a9a", "7ae465184d8dbb43", "c15b3ba54d75fb97"], "sqlite": ["0fdd288aad26b1a3", "2a6ef8e264c79ab9", "781b3a52afaf33a9", "faf3f9077463c7de"]}
     - form: "EXISTS { MATCH (n)-[:KNOWS]->(_x0:Person) WHERE EXISTS { MATCH (_x0)-[:KNOWS]->(_x1:Person) WHERE _x1.name = $p } }"
       parameters: {"p": "ada"}
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["b05e4f5c5606e43e", "d5aa1f275cc4be31", "d913210f432e118d", "facb9ffb38d9f7b1"], "oracle": ["701be3974804630f", "4861ec1beadeb12c", "76e35245577d1ff3", "5b34ed8b0c130d66"], "sqlite": ["434fb44dc30dd084", "a718b7f71ec784a1", "d6e8f3dd4b5e8a3e", "d2c4aacdea9145fc"]}
+      digests: {"postgres": ["ac2ad7c3f3e83ce2", "f4fe4c9bf69083b5", "10362e031c59a962", "ecda41a87af0b21b"], "oracle": ["701be3974804630f", "4861ec1beadeb12c", "76e35245577d1ff3", "5b34ed8b0c130d66"], "sqlite": ["434fb44dc30dd084", "a718b7f71ec784a1", "d6e8f3dd4b5e8a3e", "d2c4aacdea9145fc"]}
   orders:
     - value: "n.age"
       rows: [["p1", "p3", "p2", "p4", "p5"], ["p4", "p5", "p2", "p1", "p3"]]

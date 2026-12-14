@@ -49,6 +49,38 @@ cases:
         only: [neo4j, sql]
         rows: [[9, 4]]
 
+  - name: "A list and a null added, written as a property"
+    description: "A list added to null is null, as Neo4j gives it, so a write of it stores no property, as a write of null does. The SQL stores wrote the list with the null as an item, which they refuse as a property, so they refused each of these writes that Neo4j runs (liberation-data/drivine-cypher-spec#472). The graph engines other than Neo4j are not pinned here."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (n:CyWrite {k: 1, x: [1] + null})"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH [1] AS l CREATE (n:CyWrite {k: 2, x: l + null})"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH [1] AS l CREATE (n:CyWrite {k: 3}) SET n.x = l + null"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MERGE (n:CyWrite {k: 4}) ON CREATE SET n.x = [1] + null"
+        rows: []
+      - note: "A row's null among others that aren't: the first node stores [0, 1], the second nothing."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, null] AS x CREATE (n:CyWrite {k: 5, x: [0] + x})"
+        rows: []
+      - note: "A property set to a list and a null is removed, as SET to null removes it."
+        only: [neo4j, sql]
+        cypher: "CREATE (n:CyWrite {k: 6, x: [9]}) WITH n SET n.x = n.x + $none"
+        parameters: {none: null}
+        rows: []
+      - note: "A stored list and a property the node lacks, read and written."
+        only: [neo4j, sql]
+        cypher: "CREATE (n:CyWrite {k: 7, l: [1]}) SET n.x = n.l + n.nope WITH n RETURN n.l + n.nope AS a, n.nope + n.l AS b"
+        rows: [[null, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.k AS k, n.x AS x ORDER BY k, x"
+        rows: [[1, null], [2, null], [3, null], [4, null], [5, [0, 1]], [5, null], [6, null], [7, null]]
+
   - name: "MERGE"
     description: "MERGE finds what exists, or what an earlier row made, and makes it once."
     steps:
@@ -500,6 +532,44 @@ cases:
         cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (b:CyWrite {x: 1}) DELETE b RETURN [properties(b), keys(b)]"
         rows: [[{}, []]]
 
+  - name: "A relationship a MERGE made then found, kept distinct, then deleted"
+    description: "A MERGE that made a relationship on one row and found it on the next binds the one relationship on both, and WITH DISTINCT keeps one row of it, deleted after it or not; a grouping WITH makes one group of it. The SQL stores carried, beside a relationship the statement made, a mark of the row that made it, which DISTINCT compared too, and so kept both rows once the statement deleted it: every row after the DELETE was doubled, and with it each aggregate, SKIP and ORDER BY (drivine-cypher-spec#640)."
+    steps:
+      - cypher: "CREATE (:CyWrite {k: 'a'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r DELETE r RETURN count(*)"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r DELETE r RETURN collect(1)"
+        rows: [[1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r DELETE r RETURN 1 AS x SKIP 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r, 0 AS o DELETE r RETURN o ORDER BY o"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT a, r DELETE r RETURN count(*)"
+        rows: [1]
+      - note: "Without DISTINCT, each row is kept."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r RETURN count(*)"
+        rows: [2]
+      - note: "Grouped, the relationship is one group of both rows."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH r, count(*) AS c DELETE r RETURN c"
+        rows: [2]
+      - note: "The statement made it, so its type fails once deleted, kept distinct or grouped."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r DELETE r RETURN type(r)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH r, count(*) AS c DELETE r RETURN type(r)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]->() RETURN count(r)"
+        rows: [0]
+
   - name: "An id is not used again by a later statement"
     description: "On the SQL stores, a node or relationship made after another was deleted, in a later statement, never takes the deleted one's id."
     steps:
@@ -569,6 +639,35 @@ cases:
           CREATE (t:CyWrite:Tally {c: c})
           RETURN ks, t.c ORDER BY t.c DESC
         rows: [[[], 3], [["c"], 1]]
+
+  - name: "An aggregate read in an IN's list, keys() or labels()"
+    description: "An item that reads an aggregate where the SQL it compiles to reads it in a subquery or a function it declares, as an IN's search of its list and keys() and labels() of a value taken from collect() do, gives what Neo4j gives over each group: count(*) IN [1], collect(n.vs)[0] IN [1], keys(collect({a: n.vn})[0]) and labels(collect(n)[0]), beside a key too, and in a WITH whose value a CREATE writes. The SQL stores refused each, SQLite as a misuse of the aggregate, Postgres a count(*) in a subquery's WHERE, Oracle's declared function counting a row of its own (liberation-data/drivine-cypher-spec#686); the aggregates are worked out first now, and the item reads their columns."
+    steps:
+      - cypher: "CREATE (:T {vs: 'a', vn: 3})"
+      - cypher: "MATCH (n:T) RETURN count(*) IN [1] AS r"
+        only: [neo4j, sql]
+        rows: [true]
+      - cypher: "MATCH (n:T) RETURN collect(n.vs)[0] IN [1] AS r"
+        only: [neo4j, sql]
+        rows: [false]
+      - cypher: "MATCH (n:T) RETURN keys(collect({a: n.vn})[0]) AS r"
+        only: [neo4j, sql]
+        rows: [["a"]]
+      - cypher: "MATCH (n:T) RETURN labels(collect(n)[0]) AS r"
+        only: [neo4j, sql]
+        rows: [["T"]]
+      - note: "Beside a key: the aggregate of each group."
+        cypher: "CREATE (:G {k: 1}), (:G {k: 2}), (:G {k: 2})"
+      - cypher: "MATCH (g:G) RETURN g.k AS k, count(*) IN [2] AS r ORDER BY k"
+        only: [neo4j, sql]
+        rows: [[1, false], [2, true]]
+      - note: "In a WITH whose value a CREATE writes, and read back."
+        cypher: "MATCH (n:T) WITH count(*) IN [1] AS b CREATE (r:R {b: b}) RETURN r.b AS r"
+        only: [neo4j, sql]
+        rows: [true]
+      - cypher: "MATCH (r:R) RETURN r.b AS r"
+        only: [neo4j, sql]
+        rows: [true]
 
   - name: "MERGE of a whole pattern"
     description: "MERGE of a whole pattern makes all of it once; a pattern found twice gives a row for each."
@@ -2551,7 +2650,7 @@ cases:
         rows: []
 
   - name: "Unique over numbers"
-    description: "A uniqueness constraint keys a number by its value, as Neo4j's does (#161): 1 and 1.0 collide, 0 and 0.0, 2^53 and 2^53.0, and a float written and one given; 2^53 + 1 and 2^53.0 do not, nor 2^63 - 1 and the float 2^63, 1.5 and -1.5, or '1' and 1. Neo4j, probed (2026.10 and 5.26), keeps 2^62 and -2^63 apart from their floats, though = says they are equal and its index finds each by the other; 2^53, 2^53 + 2, 2^54 and -2^53 collide with theirs. Every store's = finds 2^62 and -2^63 equal to their floats, as Neo4j's does, and 2^63 - 1 to the float 2^63 on Neo4j, Postgres and Oracle (#595): only the constraints differ."
+    description: "A uniqueness constraint keys a number by its value, as Neo4j's does (#161): 1 and 1.0 collide, 0 and 0.0, 2^53 and 2^53.0, and a float written and one given; 2^53 + 1 and 2^53.0 do not, nor 2^63 - 1 and the float 2^63, 1.5 and -1.5, or '1' and 1. Neo4j, probed (2026.10 and 5.26), keeps 2^62 and -2^63 apart from their floats, though = says they are equal and its index finds each by the other; 2^53, 2^53 + 2, 2^54 and -2^53 collide with theirs. Every store's = finds 2^62 and -2^63 equal to their floats, as Neo4j's does, and 2^63 - 1 to the float 2^63 on Neo4j and every SQL store (#595, #601): only the constraints differ."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE CONSTRAINT cy_unique_n IF NOT EXISTS FOR (n:CyUnique) REQUIRE n.n IS UNIQUE"
@@ -3225,7 +3324,7 @@ cases:
         rows: [[1, null]]
 
   - name: "A node, its properties or a map read as a list deletes and overwrites nothing"
-    description: "Neo4j refuses a node, its properties() or a map given as the list of an IN, a quantifier or a comprehension, when it plans the statement. Postgres fails it as it runs; 0.54.3 answered there, and so deleted and overwrote by it (#487). Oracle and SQLite answered in 0.54.4 and before, and deleted and overwrote by it; a statement that writes fails it now, as it runs (#493)."
+    description: "Neo4j refuses a node, its properties() or a map given as the list of an IN, a quantifier or a comprehension, when it plans the statement. Postgres fails it as it runs; 0.54.3 answered there, and so deleted and overwrote by it (#487). Oracle and SQLite answered in 0.54.4 and before, and deleted and overwrote by it; a statement that writes failed it, as it ran (#493). Each SQL store refuses a node, properties() or a map written or given there as it compiles the statement now, as Neo4j refuses it when it plans (#688)."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 0.5, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
@@ -3716,7 +3815,7 @@ cases:
         rows: [[1, null]]
 
   - name: "A map given and read as a list writes nothing"
-    description: "Neo4j fails a map read as the list of a quantifier or a comprehension as the statement runs, and a statement that fails leaves the node, the relationship and the other node as they were, which each is read back for. Oracle and SQLite read its values as the list's items in 0.54.4 and before, and deleted and overwrote by them (#493)."
+    description: "Neo4j fails a map read as the list of a quantifier or a comprehension, and a statement that fails leaves the node, the relationship and the other node as they were, which each is read back for. Oracle and SQLite read its values as the list's items in 0.54.4 and before, and deleted and overwrote by them (#493). Neo4j 2026.10 refuses a map given there when it plans the statement, with EXPLAIN too (22N27), and each SQL store refuses it as it compiles the statement now (#688)."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
@@ -3983,6 +4082,168 @@ cases:
         cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.li, n.z]"
         rows: [["a", ["a", "b"], [1, 2, 3], "kept"]]
 
+  - name: "A temporal value the row tells beside a truth value or a map in + writes nothing"
+    description: "Neo4j fails + of a date or a duration read from the store and a truth value or a map as the statement runs (22N01), either way round, a truth value read from the store too. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before gave null there, so a SET removed the property (#665). In a statement that only reads, the SQL stores give null, as for any value only the row tells (#453); a row the statement's conditions leave out fails nothing (#455). Beside a duration or a list, + works as before."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {d: date('2020-01-02'), du: duration('P1D'), vb: true, z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + true"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = true + n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + {a: 1}"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = {a: 1} + n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + n.vb"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.du + true"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = false + n.du"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.du + {a: 1}"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.du"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (n.d + true) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [toString(n.d), toString(n.du), n.vb, n.z]"
+        rows: [["2020-01-02", "P1D", true, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.vb = false SET n.z = n.d + true"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + null RETURN n.z"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = [toString(n.d + n.du), toString(n.du + true + 'y')] RETURN n.z"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = [toString(n.d + n.du), toString(n.du + n.du), toString(n.vb + 'y')], n.y = size(n.du + [1]) RETURN [n.z, n.y]"
+        rows: [[["2020-01-03", "P2D", "truey"], 2]]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.d + true, {a: 1} + n.d, n.vb + n.du]"
+        rows: [[null, null, null]]
+      - only: [neo4j]
+        cypher: "MATCH (n:CyWrite) RETURN n.d + true"
+        error: true
+
+  - name: "A truth value the row tells beside a number the row tells in + writes nothing"
+    description: "Neo4j fails + of a truth value and a number, a truth value or a temporal value, read from the store as the statement runs, either way round. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before tested a truth value read beside a number the statement writes or gives alone, and gave null here, so a SET removed the property (#669). In a statement that only reads, the SQL stores give null, as for any value only the row tells (#453); a row the statement's conditions leave out fails nothing (#455). Beside a text or a list, + puts a truth value together with it, and beside null it is null."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {vb: true, vn: 3, vf: 1.5, vs: 'a', vl: [1, 2], d: date('2020-01-02'), z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.vn"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vn + n.vb"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.vf"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.vb"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + n.vb"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vn - n.vb"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (n.vb + n.vn) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vb, n.vn, n.z]"
+        rows: [[true, 3, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.vn = 4 SET n.z = n.vb + n.vn"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = [n.vb + n.vs, n.vs + n.vb] RETURN [n.z, n.vb + n.vl, n.vl + n.vb]"
+        rows: [[["truea", "atrue"], [true, 1, 2], [1, 2, true]]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.missing RETURN [n.z]"
+        rows: [[null]]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vb + n.vn, n.vn + n.vb, n.vb + n.vb]"
+        rows: [[null, null, null]]
+      - only: [neo4j]
+        cypher: "MATCH (n:CyWrite) RETURN n.vb + n.vn"
+        error: true
+
+  - name: "A truth value or a map the statement makes beside a value the row tells in + writes nothing"
+    description: "Neo4j fails + of a truth value the statement writes or is given and a number or a truth value read from the store, and of a map it writes or is given and a value read that is no map or list, as the statement runs, either way round. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before gave null there, so a SET removed the property (#671). In a statement that only reads, the SQL stores give null, as for any value only the row tells (#453); a row the statement's conditions leave out fails nothing (#455). A truth value is put together with a text or a list, a map with a list, and beside null, whether the row tells it or the statement makes it (a comparison of a property that is missing), + is null."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {vb: true, vn: 3, vs: 'a', vl: [1, 2], z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = true + n.vn"
+        parameters: {q: true, m: {a: 1}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vn + true"
+        parameters: {q: true, m: {a: 1}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = true + n.vb"
+        parameters: {q: true, m: {a: 1}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = $q + n.vn"
+        parameters: {q: true, m: {a: 1}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + $m"
+        parameters: {q: true, m: {a: 1}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = {a: 1} + n.vs"
+        parameters: {q: true, m: {a: 1}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vn + {a: 1}"
+        parameters: {q: true, m: {a: 1}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (true + n.vn) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vb, n.vn, n.z]"
+        rows: [[true, 3, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.vn = 4 SET n.z = true + n.vn"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.y = (n.missing = 1) + n.vn RETURN [n.y]"
+        rows: [[null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = [true + n.vs, n.vs + true] RETURN [n.z, true + n.vl, size(n.vl + $m), true + n.missing]"
+        parameters: {m: {a: 1}}
+        rows: [[["truea", "atrue"], [true, 1, 2], 3, null]]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN [true + n.vn, n.vn + $m]"
+        parameters: {m: {a: 1}}
+        rows: [[null, null]]
+      - only: [neo4j]
+        cypher: "MATCH (n:CyWrite) RETURN true + n.vn"
+        error: true
+
   - name: "A conversion of a kind it doesn't take, which the row tells, writes nothing"
     description: "Neo4j fails toInteger() of a list or a map, toFloat() of a truth value, a list or a map, and toBoolean() of a float, a list or a map as the statement runs (Invalid input for function 'toInteger()': Expected a String, Number or Boolean). A statement that fails leaves the node as it was, which is read back for. Compiler 0.58.0 and before gave null there in a statement that writes too, and toBoolean() of a float true, and a SET and a WHERE wrote by it (drivine4j#420)."
     steps:
@@ -4084,6 +4345,64 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.li, n.z]"
         rows: [["a", ["a", "b"], [1, 2, 3], "kept"]]
+
+  - name: "head() or last() of a value that is no list, which the row tells, writes nothing"
+    description: "Neo4j fails head() and last() of a text, a number, a truth value, a map or a temporal value as the statement runs. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before gave null there on SQLite, and the value itself on Postgres and Oracle, and a SET wrote it (#660). Of a list, and of null, each is read as before."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {vs: 'a', ls: ['a', 'b'], vb: true, vn: 3, vd: date('2020-01-02'), z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = head(n.vs)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE head(n.vs) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = last(n.vs)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = head(n.vn)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = last(n.vb)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) CREATE (:CyWrite {v: head(n.vs)})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = last(n.vd)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = last(n.ls)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "b"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = head(n.none)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], null]]
 
   - name: "isNaN() of a number, null or a value of another kind in a statement that writes"
     description: "isNaN() is false for an integer and for a float but NaN, true for NaN and null for null, and a SET of null removes the property, as in Neo4j. Of a text, a list, a map, a truth value or a temporal value that the row holds, Neo4j fails the statement as it runs (22N01), and the node is left as it was, which is read back for. The SQL stores refused isNaN() before (#625)."
@@ -4223,6 +4542,192 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = toString(n.dd) RETURN n.z"
         rows: ["2024-05-06"]
+
+  - name: "Temporal arithmetic of a value the row tells of a kind Cypher has none of writes nothing"
+    description: "Neo4j fails, as the statement runs (22N01), - of an instant or a duration the statement makes (written, made by a temporal function or given as a parameter) and a value only the row tells that is neither a duration nor null (expected DURATION, but was DATE), - of such a value that is neither a temporal value nor null and a duration the statement makes (Expected the value P1D to be of type INTEGER | FLOAT, but was of type DURATION), + of an instant it makes and such a value that is no duration, text or list (expected STRING, DURATION or LIST, but was INTEGER), + of a duration it makes and one that is no temporal value, text or list, either side, and * or / of a duration it makes, or one Neo4j types as any value, by a value only the row tells that is no number and not null (duration('P1D') * n.d, Expected the value 2020-01-02 to be of type FLOAT or INTEGER, but was of type DATE; n.du * coalesce(null, duration('P1D'))); and a temporal value Neo4j types as any value (beside a null in a coalesce(), a CASE or a list), which it plans, where it is not null as the row runs and Cypher has no such arithmetic of it and the other side, of a kind written too (coalesce(null, date('2024-01-01')) - 1, n.d - coalesce(null, date('2024-01-01')), expected DURATION, but was DATE). A statement that fails leaves the node as it was, which is read back for. Compiler 0.60.0 and before gave null there in a statement that writes too, so a SET removed the property and a WHERE that asked for null deleted the node (liberation-data/drivine-cypher-spec#608). In a statement that only reads a SQL store gives null, as before (#453). A duration the row tells is added or taken away, a moment the row tells is moved by a duration, a text is put together with it, a duration is scaled by a number the row tells, and null gives null. The graph engines other than Neo4j are not pinned here."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {d: date('2020-01-02'), du: duration('P1D'), vs: 'a', i: 1, vb: true, z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') - n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = datetime('2024-01-01T00:00Z') - n.i"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') - n.vs"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (date('2024-01-01') - n.d) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = duration('P1D') - n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') + n.i"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + date('2024-01-01')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = duration('P1D') + n.i"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (n.i + duration('P1D')) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.i - duration('P1D')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vs - duration('P1D')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb - duration('P1D')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = coalesce(null, date('2024-01-01')) - 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d - coalesce(null, date('2024-01-01'))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE ([date('2024-01-01'), null][0] - 1) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, coalesce(null, date('2024-01-01')) - n.i AS v SET n.z = 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = duration('P1D') * n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d * duration('P1D')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (duration('P1D') / n.d) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, duration('P1D') * n.vs AS v SET n.z = 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.du * coalesce(null, duration('P1D'))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = coalesce(null, duration('P1D')) / n.du"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN duration('P1D') * n.d"
+        rows: [null]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.d - coalesce(null, date('2024-01-01'))"
+        rows: [null]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.i - duration('P1D')"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toString(n.d - duration('P1D')) RETURN n.z"
+        rows: ["2020-01-01"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toString(n.du - duration('P1D')) RETURN n.z"
+        rows: ["PT0S"]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN date('2024-01-01') - n.d"
+        rows: [null]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN duration('P1D') - n.d"
+        rows: [null]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN date('2024-01-01') + n.i"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toString(date('2024-01-01') - n.du) RETURN n.z"
+        rows: ["2023-12-31"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toString(duration('P1D') + n.d) RETURN n.z"
+        rows: ["2020-01-03"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toString(duration('P1D') - n.du) RETURN n.z"
+        rows: ["PT0S"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') + n.vs RETURN n.z"
+        rows: ["2024-01-01a"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') - n.missing RETURN n.z"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = [date('2024-01-01'), null][1] + 1 RETURN n.z"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toString(duration('P1D') * n.i) RETURN n.z"
+        rows: ["P1D"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = duration('P1D') / n.missing RETURN n.z"
+        rows: [null]
 
   - name: "Arithmetic and conversions the row tells are of kinds they take write"
     description: "Where every value read is of a kind the operator or the function takes, or null, or a quantifier is decided before it reaches an item of another kind, Neo4j runs the statement, and so does each store: any() and none() stop at the first item whose condition is true, all() at the first that is false, and single() at the second that is true, as Neo4j reads them in turn (drivine4j#420). A list comprehension, reduce() and a filter read every item, so those of \"Arithmetic of a text, a list or a map the row tells writes nothing\" fail."
@@ -6893,34 +7398,28 @@ cases:
         rows: [8]
 
   - name: "Long max and the float 2^63, equal as Neo4j finds them"
-    description: "Neo4j casts a float to a long to compare it with an integer past 2^53, and the cast saturates: Long max is equal to the float 2^63, though no long is 2^63 (drivine-cypher-spec#595). Not on SQLite, whose host comparison finds the two unequal (drivine-cypher-spec#601). Under a range index Neo4j compares the two exactly, unlike its =, and finds only the one; Postgres and Oracle give the answer = gives, index or not."
+    description: "Neo4j casts a float to a long to compare it with an integer past 2^53, and the cast saturates: Long max is equal to the float 2^63, though no long is 2^63 (drivine-cypher-spec#595). Under a range index Neo4j compares the two exactly, unlike its =, and finds only the one; Postgres, Oracle and SQLite give the answer = gives, index or not."
     steps:
       - cypher: "CREATE (:CyWrite {i: 5, k: $max}), (:CyWrite {i: 6, k: $maxf}), (:CyWrite {i: 9, k: $e19})"
         parameters: {max: 9223372036854775807, maxf: 9223372036854775808.0, e19: 1.0e19}
       - cypher: "MATCH (a:CyWrite), (b:CyWrite) WHERE a.i < b.i RETURN a.i, b.i, a.k = b.k, a.k IN [b.k] ORDER BY a.i, b.i"
-        except: [sqlite]
         rows: [[5, 6, true, true], [5, 9, false, false], [6, 9, false, false]]
       - cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
         note: "= Long max given"
-        except: [sqlite]
         parameters: {g: 9223372036854775807}
         rows: [5, 6]
       - cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
         note: "= the float 2^63 given"
-        except: [sqlite]
         parameters: {g: 9223372036854775808.0}
         rows: [5, 6]
       - cypher: "MATCH (n:CyWrite) WHERE n.k IN [9223372036854775807] RETURN n.i ORDER BY n.i"
         note: "IN a list written"
-        except: [sqlite]
         rows: [5, 6]
       - cypher: "MATCH (n:CyWrite) WHERE n.i = 6 WITH collect(n.k) AS ks MATCH (m:CyWrite) WHERE m.k IN ks RETURN m.i ORDER BY m.i"
         note: "IN a list a WITH of one row collects"
-        except: [sqlite]
         rows: [5, 6]
       - cypher: "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite) WHERE n.k = k RETURN n.i ORDER BY n.i"
         note: "= a row unwound"
-        except: [sqlite]
         rows: [5, 6]
       - cypher: "MATCH (a:CyWrite {i: 5}), (b:CyWrite {i: 6}) RETURN a.k < b.k, a.k > b.k"
         note: "ordered, Long max is before the float 2^63, as Neo4j orders them, though it finds them equal"
@@ -6932,82 +7431,208 @@ cases:
         cypher: "CALL db.awaitIndexes(300)"
         rows: []
       - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, Long max given: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, Long max given: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         parameters: {g: 9223372036854775807}
         rows: [5]
       - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
         note: "under a range index, Long max given: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         parameters: {g: 9223372036854775807}
         rows: [5, 6]
       - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MERGE of Long max: Neo4j's index compares the two exactly, unlike its =, and finds the one alone, and makes none; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MERGE of Long max: Neo4j's index compares the two exactly, unlike its =, and finds the one alone, and makes none"
+        only: [neo4j]
         parameters: {g: 9223372036854775807}
         rows: [5]
       - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MERGE of Long max: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         parameters: {g: 9223372036854775807}
         rows: [5, 6]
       - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, the float 2^63 given: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, the float 2^63 given: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         parameters: {g: 9223372036854775808.0}
         rows: [6]
       - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
         note: "under a range index, the float 2^63 given: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         parameters: {g: 9223372036854775808.0}
         rows: [5, 6]
       - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MERGE of the float 2^63: Neo4j's index compares the two exactly, unlike its =, and finds the one alone, and makes none; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MERGE of the float 2^63: Neo4j's index compares the two exactly, unlike its =, and finds the one alone, and makes none"
+        only: [neo4j]
         parameters: {g: 9223372036854775808.0}
         rows: [6]
       - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MERGE of the float 2^63: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         parameters: {g: 9223372036854775808.0}
         rows: [5, 6]
       - cypher: "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MATCH of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MATCH of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         rows: [5]
       - cypher: "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MATCH of Long max a row holds: as = finds them, both, the index's test taking either key (#603)"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         rows: [5, 6]
       - cypher: "UNWIND [9223372036854775807] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MERGE of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MERGE of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         rows: [5]
       - cypher: "UNWIND [9223372036854775807] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MERGE of Long max a row holds: as = finds them, both (#603); MERGE reads no index key"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         rows: [5, 6]
       - cypher: "UNWIND [9223372036854775808.0] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MATCH of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MATCH of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         rows: [6]
       - cypher: "UNWIND [9223372036854775808.0] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MATCH of the float 2^63 a row holds: as = finds them, both, the index's test taking either key (#603)"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         rows: [5, 6]
       - cypher: "UNWIND [9223372036854775808.0] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MERGE of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MERGE of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         rows: [6]
       - cypher: "UNWIND [9223372036854775808.0] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MERGE of the float 2^63 a row holds: as = finds them, both (#603); MERGE reads no index key"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         rows: [5, 6]
       - only: [neo4j, sql]
         cypher: "DROP INDEX cy_write_k595"
         rows: []
       - cypher: "MATCH (n:CyWrite) RETURN count(n)"
         rows: [3]
+
+  - name: "A list or a map holding an integer and a whole float past 2^53, equal as Neo4j finds them"
+    description: "A list or a map is equal to another where each number in it is, as Neo4j compares an integer and a whole float past 2^53: [2^60] is equal to [2^60 as a float], at any depth, but [1152921504606847000], the float's shortest decimal, is not. Postgres compared lists and maps as jsonb, by the float's stored decimal, and found the first pair unequal and the second equal (drivine-cypher-spec#596); Oracle compared them as JSON, through the float's decimal, and found the first pair unequal (drivine-cypher-spec#684). Each now compares them as Neo4j does where one is a list or a map the statement writes or is given, and still as before where neither is known to be one, as two properties. SQLite finds [Long max] unequal to [the float 2^63] (drivine-cypher-spec#601). Grouping, DISTINCT and UNION of such values are the next case's."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, l: $f}), (:CyWrite {i: 2, l: $a}), (:CyWrite {i: 3, l: $d}), (:CyWrite {i: 4, l: $maxf}), (:CyWrite {i: 5, l: $max})"
+        parameters: {f: [1152921504606846976.0], a: [1152921504606846976], d: [1152921504606847000], maxf: [9223372036854775808.0], max: [9223372036854775807]}
+      - cypher: "MATCH (a:CyWrite), (b:CyWrite) WHERE a.i < b.i AND a.i < 4 AND b.i < 4 RETURN a.i, b.i, a.l = b.l, a.l <> b.l ORDER BY a.i, b.i"
+        note: "= and <> of two stored lists (Postgres and Oracle compare two values of no kind known as the statement compiles as before: drivine-cypher-spec#596's and #684's remainder, after #697)"
+        only: [neo4j, sqlite]
+        rows: [[1, 2, true, false], [1, 3, false, true], [2, 3, false, true]]
+      - cypher: "MATCH (a:CyWrite {i: 4}), (b:CyWrite {i: 5}) RETURN a.l = b.l"
+        note: "[the float 2^63] and [Long max] (Postgres and Oracle: drivine-cypher-spec#596's and #684's remainder; SQLite: #601)"
+        only: [neo4j]
+        rows: [true]
+      - cypher: "MATCH (n:CyWrite) WHERE n.l = [1152921504606846976] RETURN n.i ORDER BY n.i"
+        note: "= a list written"
+        only: [neo4j, sql]
+        rows: [1, 2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.l IN [[1152921504606846976], [1]] RETURN n.i ORDER BY n.i"
+        note: "IN a list of lists written"
+        only: [neo4j, sql]
+        rows: [1, 2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.l = $g RETURN n.i ORDER BY n.i"
+        note: "= a list given"
+        parameters: {g: [1152921504606846976.0]}
+        only: [neo4j, sql]
+        rows: [1, 2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.l IN $gs RETURN n.i ORDER BY n.i"
+        note: "IN a list of lists given"
+        parameters: {gs: [[1152921504606846976]]}
+        only: [neo4j, sql]
+        rows: [1, 2]
+      - cypher: "MATCH (n:CyWrite {i: 1}) RETURN [n.l, 1] = [[1152921504606846976], 1], {x: n.l} = {x: [1152921504606846976]}, {x: n.l} = {x: [1152921504606847000]}"
+        note: "held in a list and a map the statement makes"
+        only: [neo4j, sql]
+        rows: [[true, true, false]]
+      - cypher: "UNWIND [[1152921504606846976], [1152921504606846976.0], [1152921504606847000]] AS l RETURN l = [1152921504606846976.0], l IN [[1152921504606846976]]"
+        note: "rows unwound"
+        only: [neo4j, sql]
+        rows: [[true, true], [true, true], [false, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [5]
+
+  - name: "A group, DISTINCT and UNION of an integer and a whole float past 2^53, keyed as Neo4j finds them equal"
+    description: "A group, DISTINCT, UNION, count(DISTINCT …) and collect(DISTINCT …) key a number, and a list or a map holding one, by each number's value, as Neo4j does: the float 2^60 with the integer 2^60, not with 1152921504606847000, the float's shortest decimal, and the float 2^63 with Long max, not with Long max - 1. Each aggregate is worked out over the rows of its group. Postgres keyed them as jsonb, by each float's stored decimal, so it grouped the float 2^60 with 1152921504606847000 and kept it apart from the integer 2^60 (drivine-cypher-spec#683). It now groups the rows first by each key's text, which no two values Cypher finds unequal share, then those groups by their values, each aggregate of its parts: over 500,000 rows a group of a property took 1.1 to 1.3 times as long as before, count(DISTINCT …) a quarter of the time or less, and a UNION a little less. An average is its parts' sums over their counts. A group whose key may be NaN, which collects rows that come in an order, or that holds another DISTINCT aggregate, keys each row by its value, which is right but dearer."
+    steps:
+      - cypher: "CREATE (:CyWrite683 {i: 1, w: 10, n: $f, l: [$f], top: [$maxf]}), (:CyWrite683 {i: 2, w: 20, n: $a, l: [$a], top: [$max]}), (:CyWrite683 {i: 3, w: 40, n: $d, l: [$d], top: [$max1]})"
+        parameters: {f: 1152921504606846976.0, a: 1152921504606846976, d: 1152921504606847000, maxf: 9223372036854775808.0, max: 9223372036854775807, max1: 9223372036854775806}
+      - cypher: "MATCH (a:CyWrite683) RETURN count(DISTINCT a.n), count(DISTINCT {a: a.n})"
+        note: "count(DISTINCT …) of a number and of a map the statement makes"
+        rows: [[2, 2]]
+      - cypher: "MATCH (a:CyWrite683) RETURN count(DISTINCT a.l)"
+        note: "of a stored list (Oracle keeps [the float 2^60] apart from [2^60]: drivine-cypher-spec#684)"
+        only: [neo4j, postgres, sqlite]
+        rows: [2]
+      - cypher: "MATCH (a:CyWrite683) RETURN count(DISTINCT a.top)"
+        note: "[the float 2^63] once with [Long max] (Oracle: drivine-cypher-spec#684; SQLite keeps them apart: drivine-cypher-spec#601)"
+        only: [neo4j, postgres]
+        rows: [2]
+      - cypher: "MATCH (a:CyWrite683) WITH a.n AS k, count(*) AS c, count(a.w) AS cw, sum(a.w) AS s, min(a.w) AS mn, max(a.w) AS mx, size(collect(a.w)) AS cl RETURN c, cw, s, mn, mx, cl ORDER BY s"
+        note: "A group of a number: each aggregate over its group's rows"
+        rows: [[2, 2, 30, 10, 20, 2], [1, 1, 40, 40, 40, 1]]
+      - cypher: "MATCH (a:CyWrite683) WITH a.l AS k, count(*) AS c, sum(a.w) AS s, min(a.w) AS mn, max(a.w) AS mx RETURN c, s, mn, mx ORDER BY s"
+        note: "A group of a list (Oracle keeps [the float 2^60] apart from [2^60]: drivine-cypher-spec#684)"
+        only: [neo4j, postgres, sqlite]
+        rows: [[2, 30, 10, 20], [1, 40, 40, 40]]
+      - cypher: "MATCH (a:CyWrite683) WITH {a: a.n} AS k, count(*) AS c, sum(a.w) AS s RETURN c, s ORDER BY s"
+        note: "A group of a map the statement makes"
+        rows: [[2, 30], [1, 40]]
+      - cypher: "MATCH (a:CyWrite683) WITH a.top AS k, count(*) AS c, sum(a.w) AS s RETURN c, s ORDER BY s"
+        note: "A group of [the float 2^63], [Long max] and [Long max - 1] (Oracle: drivine-cypher-spec#684; SQLite keeps them apart: drivine-cypher-spec#601)"
+        only: [neo4j, postgres]
+        rows: [[2, 30], [1, 40]]
+      - cypher: "MATCH (a:CyWrite683) WITH a.n AS k, avg(a.w) AS v RETURN v ORDER BY v"
+        note: "avg(), its parts' sums over their counts"
+        rows: [15.0, 40.0]
+      - cypher: "MATCH (a:CyWrite683) WITH a.l AS k, collect(a.w) AS ws RETURN size(ws), reduce(t = 0, w IN ws | t + w) AS s ORDER BY s"
+        note: "collect() over each group's rows"
+        only: [neo4j, postgres, sqlite]
+        rows: [[2, 30], [1, 40]]
+      - cypher: "MATCH (a:CyWrite683) WITH a ORDER BY a.w DESC WITH a.n AS k, collect(a.w) AS ws RETURN ws ORDER BY size(ws) DESC"
+        note: "collect() of rows that come in an order keeps it, the float 2^60's row and 2^60's in one group"
+        rows: [[20, 10], [40]]
+      - cypher: "MATCH (a:CyWrite683) RETURN a.w > 15 AS k, count(DISTINCT a.n) AS c, count(DISTINCT a.l) AS cl ORDER BY k"
+        note: "count(DISTINCT …) in each group"
+        only: [neo4j, postgres, sqlite]
+        rows: [[false, 1, 1], [true, 2, 2]]
+      - cypher: "MATCH (a:CyWrite683) WITH a.w > 0 AS k, collect(DISTINCT a.n) AS ns, collect(DISTINCT a.l) AS ls RETURN size(ns), size(ls)"
+        note: "collect(DISTINCT …) in a group"
+        only: [neo4j, postgres, sqlite]
+        rows: [[2, 2]]
+      - cypher: "UNWIND [1.0, 1, 2, 2.0] AS x WITH DISTINCT x ORDER BY x RETURN toString(x)"
+        note: "A DISTINCT whose rows' order isn't seen keeps the first row of each kind too, 1.0 before 1 and 2 before 2.0"
+        only: [neo4j, postgres, sqlite]
+        rows: ["1.0", "2"]
+      - cypher: "UNWIND [1.0, 1, 2, 2.0] AS x WITH x, count(*) AS c RETURN toString(x) AS t, c ORDER BY t"
+        note: "A group keyed by a number is the first row's kind, as Neo4j keeps it"
+        only: [neo4j, postgres, sqlite]
+        rows: [["1.0", 2], ["2", 2]]
+      - cypher: "UNWIND [1, 1.0, 2.0, 2] AS x WITH x WITH DISTINCT x LIMIT 4 RETURN toString(x)"
+        note: "A DISTINCT keeps the first row of each kind, 1 before 1.0 and 2.0 before 2 (Oracle may give the other: drivine-cypher-spec#721)"
+        only: [neo4j, postgres, sqlite]
+        rows: ["1", "2.0"]
+      - cypher: "MATCH (a:CyWrite683) WITH DISTINCT a.n AS n RETURN count(*)"
+        note: "DISTINCT of a number"
+        rows: [2]
+      - cypher: "MATCH (a:CyWrite683) WITH DISTINCT a.l AS l, {a: a.n} AS m RETURN count(*)"
+        note: "DISTINCT of a list and a map"
+        only: [neo4j, postgres, sqlite]
+        rows: [2]
+      - cypher: "MATCH (a:CyWrite683) RETURN size(collect(DISTINCT a.l))"
+        only: [neo4j, postgres, sqlite]
+        rows: [2]
+      - cypher: "RETURN COUNT { MATCH (a:CyWrite683 {i: 1}) RETURN a.l AS l UNION MATCH (a:CyWrite683 {i: 2}) RETURN a.l AS l }, COUNT { MATCH (a:CyWrite683 {i: 1}) RETURN a.l AS l UNION MATCH (a:CyWrite683 {i: 3}) RETURN a.l AS l }"
+        note: "UNION: [the float 2^60] once with [2^60], apart from [1152921504606847000]"
+        only: [neo4j, postgres, sqlite]
+        rows: [[1, 2]]
+      - cypher: "CALL { MATCH (a:CyWrite683) RETURN a.n AS n UNION MATCH (a:CyWrite683) RETURN a.n AS n } RETURN count(*)"
+        note: "UNION of numbers"
+        rows: [2]
+      - cypher: "MATCH (a:CyWrite683) WITH a.n AS k, count(*) AS c WHERE c = 1 RETURN k"
+        note: "The group of one row keeps its value: 1152921504606847000, an integer"
+        rows: [1152921504606847000]
+      - cypher: "MATCH (a:CyWrite683) WITH toString(a.i % 2) AS k, count(*) AS c RETURN k, c ORDER BY k"
+        note: "A text the statement makes is grouped as before"
+        rows: [["0", 1], ["1", 2]]
 
   - name: "An integer and a float near 2^53, compared exactly"
     description: "A whole number and a float compare by their exact values, not as doubles: the integer 2^53 + 1 is not the float 2^53, and the float 2^53 is the integer 2^53, as they are ordered, grouped and kept distinct, and as min, max and count(DISTINCT) take them (drivine-cypher-spec#309, #547)."
@@ -7141,11 +7766,11 @@ cases:
         rows: [2]
       - cypher: "MATCH (n:CyWrite) WHERE n.i IN [4, 5] RETURN count(DISTINCT n.k)"
         note: "the integer 2^63 - 1 and the float 2^63 counted apart, as they are ordered apart"
-        only: [sql]
+        only: [oracle, sqlite]
         rows: [2]
       - cypher: "MATCH (n:CyWrite) WHERE n.i IN [4, 5] RETURN count(DISTINCT n.k)"
-        note: "Neo4j counts the integer 2^63 - 1 and the float 2^63 once, though it orders them apart: its equality of an integer and a float casts the float to an integer, which stops at 2^63 - 1"
-        only: [neo4j]
+        note: "Neo4j counts the integer 2^63 - 1 and the float 2^63 once, though it orders them apart: its equality of an integer and a float casts the float to an integer, which stops at 2^63 - 1. Postgres keys a number by its value as its = compares it (drivine-cypher-spec#683)"
+        only: [neo4j, postgres]
         rows: [1]
       - cypher: "MATCH (n:CyWrite) WHERE n.i IN [6, 7] RETURN count(DISTINCT n.k)"
         note: "the integer -(2^63 - 1) and the float -2^63 counted apart"
@@ -7441,8 +8066,8 @@ cases:
         only: [neo4j, sql]
         rows: [2]
       - cypher: "UNWIND [[-9223372036854775807 - 1], [-9223372036854775808.0], [-9223372036854775807]] AS l RETURN count(DISTINCT l)"
-        note: "-2^63 once with its float; -(2^63 - 1), whose double is -2^63, apart. Postgres still compares a list holding an integer and a whole float past 2^53 by its stored decimals, and keeps the three apart (drivine-cypher-spec#596)"
-        only: [neo4j, oracle, sqlite]
+        note: "-2^63 once with its float; -(2^63 - 1), whose double is -2^63, apart. Postgres kept the three apart, keying a list holding an integer and a whole float past 2^53 by its stored decimals (drivine-cypher-spec#683)"
+        only: [neo4j, sql]
         rows: [2]
       - cypher: "UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l CREATE (:CyWrite587 {l: l}) WITH DISTINCT l RETURN count(*)"
         note: "In a statement that writes, which keys them so too (drivine-cypher-spec#587)"
@@ -7741,3 +8366,24 @@ cases:
       - only: [sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.t.year, n.d.hour, n.d.epochSeconds, n.lt.offset]"
         rows: [[null, null, null, null]]
+
+  - name: "toInteger() of a stored decimal text, as Neo4j reads it"
+    description: "A decimal text a node holds is read by toInteger() as one given is, as Neo4j reads it, cut toward zero exactly, and one past a long's ends fails the statement, which leaves the node as it was (liberation-data/drivine-cypher-spec#668)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {a: '9007199254740993.5', b: '-0.99999999999999999999', c: '1.5e3', d: ' 7.9 ', e: '92233720368547758070e-1', big: '9223372036854775808', z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [toInteger(n.a), toInteger(n.b), toInteger(n.c), toInteger(n.d), toInteger(n.e)]"
+        rows: [[9007199254740993, 0, 1500, 7, 9223372036854775807]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toInteger(n.a) RETURN n.z"
+        rows: [9007199254740993]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN toInteger(n.big)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toInteger(n.big)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: [9007199254740993]

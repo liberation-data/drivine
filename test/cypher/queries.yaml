@@ -1233,10 +1233,30 @@ cases:
         only: [sql]
         cypher: "UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][i]"
         rows: [null, 6]
-      - note: "So is a text so taken, where Oracle's lax JSON path gave the text itself. Postgres still gives the text (liberation-data/drivine-cypher-spec#644)."
-        only: [oracle, sqlite]
+      - note: "So is a text so taken, where Oracle's lax JSON path gave the text itself, and Postgres, which keeps a text as a list of one, gave it too (liberation-data/drivine-cypher-spec#644)."
+        only: [sql]
         cypher: "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][0]"
         rows: [null, 5]
+      - note: "And from the end."
+        only: [sql]
+        cypher: "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][-1]"
+        rows: [null, 6]
+      - note: "A text the row gives, read by a number, is null in a statement that only reads, where Neo4j fails: Postgres and Oracle gave the text itself (#644)."
+        only: [sql]
+        cypher: "UNWIND ['ab', [5, 6]] AS x RETURN x[0]"
+        rows: [null, 5]
+      - note: "So is its head() and its last()."
+        only: [sql]
+        cypher: "UNWIND ['ab', [5, 6]] AS x RETURN [head(x), last(x)]"
+        rows: [[null, null], [5, 6]]
+      - note: "A map so taken is null read by a number its keys spell."
+        only: [sql]
+        cypher: "UNWIND [0, 1] AS i WITH [{`0`: 1}, [5, 6]] AS l, i RETURN l[i][0]"
+        rows: [null, 5]
+      - note: "So is one that holds a node, compared by the node's identity, which is read as the item is."
+        only: [sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) UNWIND [0, 1] AS i WITH [{`0`: p}, [p]] AS l, i, p RETURN l[i][0] = p"
+        rows: [null, true]
 
   - name: "The empty text searched for and measured"
     description: "Every text starts with, ends with and holds the empty text, and the empty text holds no other; its size is 0. Oracle's empty text is null as SQL text (drivine4j#416)."
@@ -7267,7 +7287,7 @@ cases:
         rows: [["Carrie", 2], ["Keanu", 3]]
 
   - name: "Aggregate in the WHERE of a WITH that groups"
-    description: "The WHERE of a WITH that aggregates, or is DISTINCT, filters its groups, as SQL's HAVING does, and holds an aggregate, as Neo4j has it: one that is no item is worked out over each group's rows too. There a variable from before the WITH is read where it is a key the WITH groups by, written as its item is, and inside an aggregate; a name an item has is that item, in a larger expression too. The WHERE is met after the WITH's ORDER BY, SKIP and LIMIT. An aggregate in the WHERE of a WITH that groups nothing, or in a comprehension's or a pattern's own WHERE, is refused, and so is a variable no key is (see refusals.yaml, \"Aggregate in a WHERE\" and \"Variable before a WITH that groups, in its WHERE\")."
+    description: "The WHERE of a WITH that aggregates, or is DISTINCT, filters its groups, as SQL's HAVING does, and holds an aggregate, as Neo4j has it: one that is no item is worked out over each group's rows too. There a variable from before the WITH is read where it is a key the WITH groups by, written as its item is, and inside an aggregate; a name an item has is that item, in a larger expression too. The WHERE is met after the WITH's ORDER BY, SKIP and LIMIT. An aggregate in the WHERE of a WITH that groups nothing, or in a comprehension's or a pattern's own WHERE, is refused, and so is a variable no key is (see refusals.yaml, \"Aggregate in a WHERE\", \"Aggregate in a list comprehension, a quantifier or a reduce()\" and \"Variable before a WITH that groups, in its WHERE\")."
     steps:
       - cypher: "UNWIND [1, 1, 2] AS i WITH i, count(*) AS c WHERE count(*) > 1 RETURN i"
         only: [neo4j, sql]
@@ -8280,6 +8300,27 @@ cases:
         except: [memgraph, falkordb]
         rows: [["NaN", "Infinity", "-Infinity"]]
 
+  - name: "Two maps put together by +"
+    description: "+ of two maps puts them together as Neo4j does: the keys of both, the right side's value at a key both hold, a map held at a key replaced and not merged into, a key whose value is null kept, either map empty, whether the statement writes the maps, is given them, reads them or aggregates in them. Beside null + is null. Compiler 0.61.0 and before gave null for each on the SQL stores (#681). Where neither side is a map the statement knows, two maps only the row tells, the SQL stores still give null (README.md, Values). A node or a relationship beside a map is refused (refusals.yaml)."
+    steps:
+      - cypher: "RETURN [{a: 1} + {b: 2}, {a: 1, b: 1} + {b: 2}, {a: {x: 1}} + {a: {y: 2}}, {a: {x: null}} + {b: 1}]"
+        rows: [[{a: 1, b: 2}, {a: 1, b: 2}, {a: {y: 2}}, {a: {x: null}, b: 1}]]
+      - cypher: "RETURN [{} + {a: 1}, {a: 1} + {}, {} + {}]"
+        rows: [[{a: 1}, {a: 1}, {}]]
+      - cypher: "RETURN [{a: 1} + {a: null}, {a: null} + {b: 1}]"
+        rows: [[{a: null}, {a: null, b: 1}]]
+      - cypher: "RETURN [{a: 1} + null, null + {a: 1}]"
+        rows: [[null, null]]
+      - cypher: "RETURN [$m + {b: 2}, {b: 2} + $m]"
+        parameters: {m: {a: 1, b: 9}}
+        rows: [[{a: 1, b: 2}, {a: 1, b: 9}]]
+      - cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN [properties(p) + {born: 1, x: true}, p{.name} + {y: [1, 2]}]"
+        rows: [[{name: "Keanu", born: 1, x: true}, {name: "Keanu", y: [1, 2]}]]
+      - cypher: "WITH {a: 1} AS x, {b: 'two'} AS y RETURN [x + y, keys(x + y), size(keys({b: 1, c: 3} + {a: 2, b: 5}))]"
+        rows: [[{a: 1, b: "two"}, ["a", "b"], 3]]
+      - cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN {people: count(*)} + {x: 1}"
+        rows: [{people: 1, x: 1}]
+
   - name: "A truth value put together with a text or a list"
     description: "+ puts a truth value together with a text, as its text, and with a list, as an item, as Neo4j 2026.10.2 gives each; with null it is null. The SQL stores gave null for a truth value beside a text (liberation-data/drivine-cypher-spec#341). Beside a number, a truth value or a map Neo4j refuses it as it plans the statement where it knows both kinds, as the SQL stores now do (refusals.yaml's \"Arithmetic of a value that isn't a number\"), and fails as it runs otherwise. A truth value read beside a number the statement makes or gives is null on the SQL stores in a statement that only reads, as Neo4j fails it only for a row its other conditions leave, where a SQL engine orders conditions as it likes, so a failure failed statements Neo4j runs for rows they exclude (#455); in a statement that writes it fails the statement, as Neo4j fails it (writes.yaml, \"A stored truth value beside a number\"; #345). Read beside a value of a kind left open as well, a truth value gives null on the SQL stores. The graph engines other than Neo4j are not pinned here."
     steps:
@@ -8355,6 +8396,42 @@ cases:
         cypher: "UNWIND $l AS b RETURN b + 1"
         parameters: {l: [1, 1.5, null]}
         rows: [2, 2.5, null]
+
+  - name: "A list and a null added"
+    description: "A list added to null, or null to a list, is null, as Neo4j gives it, whatever makes the null: written, a parameter, a property the node lacks, a row of an UNWIND, CASE, coalesce(), head([]) or a map's entry, and whatever makes the list: written, a parameter, a WITH, collect() or reduce(). The SQL stores gave the list with the null added as an item (liberation-data/drivine-cypher-spec#472). A list added to a list that holds null is the two put together, as before. The graph engines other than Neo4j are not pinned here."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN [1] + null AS a, null + [1] AS b, [] + null AS c, [[1]] + null AS d, size([1] + null) AS e, ([1] + null) IS NULL AS f"
+        rows: [[null, null, null, null, null, true]]
+      - note: "A list and a list that holds null are put together, as before."
+        only: [neo4j, sql]
+        cypher: "RETURN [1] + [null] AS a, [null] + [1] AS b"
+        rows: [[[1, null], [null, 1]]]
+      - note: "A null given as a parameter, or a list given beside a null."
+        only: [neo4j, sql]
+        cypher: "WITH [1] AS l RETURN l + $x AS a, $x + l AS b, $l + null AS c"
+        parameters: {x: null, l: [1]}
+        rows: [[null, null, null]]
+      - note: "A property the node lacks, beside a list the statement builds from one it has."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN [p.born] + p.nope AS a, p.nope + [p.born] AS b"
+        rows: [[null, null]]
+      - note: "A row's null among others that aren't."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, null] AS x RETURN [0] + x AS l"
+        rows: [[0, 1], null]
+      - note: "A null that CASE, coalesce(), head([]) or a map's entry makes."
+        only: [neo4j, sql]
+        cypher: "WITH {k: null} AS m RETURN [1] + CASE WHEN false THEN 2 END AS a, [1] + coalesce(null, null) AS b, [1] + head([]) AS c, [1] + m.k AS d"
+        rows: [[null, null, null, null]]
+      - note: "A list collect() makes, and a list reduce() builds with a null among its items."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WITH collect(p.name) AS names RETURN names + null AS a, reduce(acc = [], x IN [1, null] | acc + x) AS b"
+        rows: [[null, null]]
+      - note: "A list of nodes collect() makes."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WITH collect(p) AS ps RETURN ps + null AS a, null + ps AS b, size(ps + null) AS c"
+        rows: [[null, null, null]]
 
   - name: "Sorted by a list of a kind the statement doesn't know"
     description: "A list the statement doesn't make, as a parameter or a map's value gives it, sorts as Cypher sorts lists: null last within a list, a text before a number. Oracle sorts such a list as its JSON sorts it, null first and a number before a text, by decision: keying it as a list cost every order by a value of an open kind 30% to 45% more (#600)."
@@ -9039,7 +9116,7 @@ cases:
         rows: [[{$float: "Infinity"}, "Infinity", true]]
 
   - name: "toFloat() of a text, as Neo4j reads it"
-    description: "Neo4j reads a text first as Java's Double.parseDouble does, on the text with U+0000 to the space taken off its ends, and else as a number written in Cypher, with Cypher's spaces and comments around it. Each SQL store reads it so by a function it keeps, or its host keeps, where it read a plain decimal and Java's names alone (drivine4j#696)."
+    description: "Neo4j reads a text first as Java's Double.parseDouble does, on the text with U+0000 to the space taken off its ends, and else as a number written in Cypher, with Cypher's spaces and comments around it. Each SQL store reads it so by a function it keeps, or its host keeps, where it read a plain decimal and Java's names alone (drivine4j#696); SQLite reads a plain decimal of more than 17 digits by its host's too, as its own reading rounds some wrongly (drivine-cypher-spec#635)."
     steps:
       - note: "Nor do other cases and shortenings of Java's names, or a name with more after it, give NaN or an infinity (drivine4j#551)."
         only: [neo4j, sql]
@@ -9144,8 +9221,8 @@ cases:
         only: [neo4j, sqlite]
         cypher: "RETURN [toFloat('5.\\u0085'), toFloat('+1.5\\u2028'), toInteger('+5\\u2028'), toInteger('5.\\u0085'), toInteger('5\\u2028')]"
         rows: [[null, null, null, null, 5]]
-      - note: "toInteger reads a whole number with ASCII's spaces around it as itself, past a double's precision (drivine4j#693). Oracle gives null for the last (drivine4j#694)."
-        only: [neo4j, postgres, sqlite]
+      - note: "toInteger reads a whole number with ASCII's spaces around it as itself, past a double's precision (drivine4j#693). Oracle gave null for the last, whose spaces TO_NUMBER read none of (drivine4j#694, liberation-data/drivine-cypher-spec#668)."
+        only: [neo4j, sql]
         cypher: "RETURN [toInteger('\\t9007199254740993'), toInteger('9007199254740993\\n'), toInteger('\\u000B-9007199254740993\\r')]"
         rows: [[9007199254740993, 9007199254740993, -9007199254740993]]
       - note: "Spaces and comments may come between a minus and a number Cypher writes, and comments around it."
@@ -9198,10 +9275,124 @@ cases:
         cypher: "RETURN [toFloat($a), toFloat($b), toFloat($c), toFloat($d), toFloat($e), toFloat($f)]"
         parameters: {a: "nan", b: "0x10", c: "1_000", d: "1d", e: "\u00A0NaN", f: "0x1p3"}
         rows: [[null, 16.0, 1000.0, 1.0, null, 8.0]]
+      - note: "A decimal of more than 17 digits just past a halfway point between two doubles is the double past it, as Java reads it, and one just short of it the double short of it. SQLite's own reading rounded some to the double beside it (drivine-cypher-spec#635)."
+        only: [neo4j, sql]
+        cypher: "RETURN [toFloat('1.00000000000000011102230246251565404236316680908203126'), toFloat('1.00000000000000011102230246251565404236316680908203124'), toFloat('-1.00000000000000011102230246251565404236316680908203126'), toFloat('0.99999999999999999999'), toFloat(' 9007199254740993.00000000000000000001 '), toFloat('0.000000000000000000001')]"
+        rows: [[1.0000000000000002, 1.0, -1.0000000000000002, 1.0, 9007199254740994.0, 1.0e-21]]
+      - note: "So is one a parameter gives."
+        only: [neo4j, sql]
+        cypher: "UNWIND $l AS s RETURN toFloat(s)"
+        parameters: {l: ["1.00000000000000011102230246251565404236316680908203126", "-1.00000000000000011102230246251565404236316680908203126", "9007199254740993.00000000000000000001"]}
+        rows: [1.0000000000000002, -1.0000000000000002, 9007199254740994.0]
+      - note: "toInteger() cuts the decimal itself, exactly, not its double: so the whole part of one whose double is past the next whole number. Not on SQLite, which cuts the double (drivine-cypher-spec#668)."
+        only: [neo4j, postgres, oracle]
+        cypher: "RETURN [toInteger(' 9007199254740993.00000000000000000001 '), toInteger('0.99999999999999999999'), toInteger('0.99999999999999999'), toInteger('9007199254740993.5'), toInteger('-0.99999999999999999999')]"
+        rows: [[9007199254740993, 0, 0, 9007199254740993, 0]]
       - note: "A minus zero read is a negative zero; Postgres, Oracle and SQLite keep none (drivine4j#552)."
         only: [neo4j]
         cypher: "RETURN [1.0 / toFloat('-0'), 1.0 / toFloat('-0.0'), 1.0 / toFloat('-0x0p0')]"
         rows: [[{$float: "-Infinity"}, {$float: "-Infinity"}, {$float: "-Infinity"}]]
+
+  - name: "toInteger() of a decimal text, as Neo4j reads it"
+    description: "Neo4j reads a decimal text with toInteger() as Java's Long.parseLong does, else as Java's BigDecimal does, exactly, cut toward zero, and fails the statement where the value is past a long's ends, a fraction past them too (integer, 9223372036854775808, is too large); where BigDecimal reads no number, its scale, the places of its fraction less its exponent, past a 32-bit integer's range, it casts the text's double to a long, the long's ends past them. Measured on Neo4j 2026.10. SQLite cut the nearest double, a whole number off past 2^53, and gave a long's end past one; Postgres and Oracle cut exactly but gave a number no long holds past one, and Oracle read the text as a NUMBER, which keeps 38 digits and rounded a longer one (liberation-data/drivine-cypher-spec#668). Some spellings differ: a text whose exponent is so great that BigDecimal reads no number fails on Oracle past a long's range, by design, where Neo4j saturates; Postgres's numeric reads no such exponent, nor a place past its 16,383rd after the point, and fails each, where Neo4j saturates or gives 0."
+    steps:
+      - note: "An exponent, a fraction cut toward zero, 0s first, ASCII's spaces around, and a long's ends written so."
+        only: [neo4j, sql]
+        cypher: "RETURN [toInteger('1e3'), toInteger('1.5e3'), toInteger('12345e-2'), toInteger('-1.9'), toInteger('-0.99999999999999999999'), toInteger('9007199254740993.5'), toInteger('123456789012345678901234567890e-20'), toInteger('.5e1'), toInteger('5.'), toInteger('00000000000000000000000000012.7'), toInteger(' 7.9 '), toInteger('+.5'), toInteger('-0.5'), toInteger('00000000000000000000000000000000000001'), toInteger('1E2'), toInteger('9223372036854775807.0'), toInteger('-9223372036854775808.0'), toInteger('9223372036854775807e0'), toInteger('92233720368547758070e-1')]"
+        rows: [[1000, 1500, 123, -1, 0, 9007199254740993, 1234567890, 5, 5, 12, 7, 0, 0, 1, 100, 9223372036854775807, -9223372036854775808, 9223372036854775807, 9223372036854775807]]
+      - note: "A value below 1 past a double's range is 0."
+        only: [neo4j, sql]
+        cypher: "RETURN toInteger('1e-400')"
+        rows: [0]
+      - note: "So is one below 1 past 38 digits, which a NUMBER keeps: Oracle rounded it to 1."
+        only: [neo4j, sql]
+        cypher: "RETURN [toInteger('0.9999999999999999999999999999999999999999'), toInteger('-0.9999999999999999999999999999999999999999')]"
+        rows: [[0, 0]]
+      - note: "So is 0 with an exponent past a double's range."
+        only: [neo4j, sql]
+        cypher: "RETURN toInteger('0.0e400')"
+        rows: [0]
+      - note: "A scale past a 32-bit integer's, by an exponent, which BigDecimal reads no number with: the double, cut as Java casts it, the long's end past it."
+        only: [neo4j, sqlite]
+        cypher: "RETURN [toInteger('1e999999999999'), toInteger('1e-999999999999'), toInteger('0e999999999999')]"
+        rows: [[9223372036854775807, 0, 0]]
+      - note: "Oracle reads such a text on its digits, below 1 as 0, as Neo4j does."
+        only: [oracle]
+        cypher: "RETURN [toInteger('1e-999999999999'), toInteger('0e999999999999')]"
+        rows: [[0, 0]]
+      - note: "Past a long's range, by such an exponent, Oracle refuses by design, as past a long, where Neo4j saturates through its double (liberation-data/drivine-cypher-spec#668): integer, 1e999999999999, is too large."
+        only: [oracle]
+        cypher: "RETURN toInteger('1e999999999999')"
+        error: true
+      - note: "Postgres's numeric reads no such exponent, and fails each, where Neo4j saturates or gives 0 (liberation-data/drivine-cypher-spec#668)."
+        only: [postgres]
+        cypher: "RETURN toInteger('1e999999999999')"
+        error: true
+      - only: [postgres]
+        cypher: "RETURN toInteger('1e-999999999999')"
+        error: true
+      - only: [postgres]
+        cypher: "RETURN toInteger('0e999999999999')"
+        error: true
+      - note: "Below numeric's least place, 16,383 digits after the point, which BigDecimal reads: 0, as Neo4j gives."
+        only: [neo4j, oracle, sqlite]
+        cypher: "RETURN [toInteger('1e-16384'), toInteger('1e-1001')]"
+        rows: [[0, 0]]
+      - note: "Postgres's numeric holds no place past its 16,383rd after the point, and fails such a text, where Neo4j gives 0 (liberation-data/drivine-cypher-spec#668)."
+        only: [postgres]
+        cypher: "RETURN toInteger('1e-16384')"
+        error: true
+      - only: [postgres]
+        cypher: "RETURN toInteger('1e-1001')"
+        rows: [0]
+      - note: "A text given as a parameter, or read from a list, is read alike."
+        only: [neo4j, sql]
+        cypher: "UNWIND [$a, $b, $c, $d, $e] AS s RETURN [toInteger(s), toInteger($a)]"
+        parameters: {a: "9007199254740993.5", b: "-0.99999999999999999999", c: "1e3", d: "9223372036854775807.0", e: " 7.9 "}
+        rows: [[9007199254740993, 9007199254740993], [0, 9007199254740993], [1000, 9007199254740993], [9223372036854775807, 9007199254740993], [7, 9007199254740993]]
+      - note: "Past a long's ends, by a fraction too, it fails: Neo4j 2026.10, integer, 9223372036854775807.9, is too large."
+        only: [neo4j, sql]
+        cypher: "RETURN toInteger('9223372036854775807.9')"
+        error: true
+      - note: "Past 38 digits too, which a NUMBER keeps: Oracle rounded this to the long's greatest, and gave it."
+        only: [neo4j, sql]
+        cypher: "RETURN toInteger('9223372036854775807.00000000000000000001')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toInteger('9999999999999999999999999999999999999999')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toInteger('9223372036854775808')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toInteger('  9223372036854775808  ')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toInteger('-9223372036854775808.9')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toInteger('-9223372036854775808.5')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toInteger('-9223372036854775809')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toInteger('1e19')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toInteger('1e400')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toInteger('-1e400')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toInteger('4611686018427387905.5e1')"
+        error: true
+      - note: "So does one given as a parameter."
+        only: [neo4j, sql]
+        cypher: "RETURN toInteger($s)"
+        parameters: {s: "1e19"}
+        error: true
 
   - name: "toInteger() of a truth value"
     description: "toInteger(true) is 1 and toInteger(false) 0, where the SQL stores gave null."
@@ -9228,6 +9419,41 @@ cases:
       - only: [neo4j, sql]
         cypher: "RETURN [toInteger(true) / 2.0, sum(toInteger(true))]"
         rows: [[0.5, 1]]
+
+  - name: "toInteger() of a float past a long's range"
+    description: "Neo4j casts a float past a long's range as Java does, to the long's end it is past. Postgres and Oracle gave the float's whole number, which no long holds, and Oracle null for a double past NUMBER's range, as 1e300 (liberation-data/drivine-cypher-spec#698). Given, written, an item, or a node's property."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger($a), toInteger($b), toInteger($c), toInteger($d), toInteger($e)]"
+        parameters: {a: 1.0e19, b: -1.0e19, c: 9.3e18, d: 9.223372036854775808e18, e: -9.223372036854775808e18}
+        rows: [[9223372036854775807, -9223372036854775808, 9223372036854775807, 9223372036854775807, -9223372036854775808]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger(1.0e19), toInteger(-1.0e19), toInteger(9.3e18)]"
+        rows: [[9223372036854775807, -9223372036854775808, 9223372036854775807]]
+      - note: "2^63 is the first float past a long's maximum; -2^63 is its minimum itself."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1.0e19, -1.0e19, 9.223372036854775808e18, -9.223372036854775808e18, 1.5, -1.5] AS x RETURN toInteger(x)"
+        rows: [9223372036854775807, -9223372036854775808, 9223372036854775807, -9223372036854775808, 1, -1]
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTest:FloatPastLong {a: 1.0e19, b: -1.0e19, c: 1e300, d: -1e300})"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:FloatPastLong) RETURN [toInteger(n.a), toInteger(n.b), toInteger(n.c), toInteger(n.d)]"
+        rows: [[9223372036854775807, -9223372036854775808, 9223372036854775807, -9223372036854775808]]
+      - note: "Null, and a value toInteger reads no number of, stay null beside them: Postgres's greatest and least skip a null, so a clamp by them would give a long's end."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:FloatPastLong) RETURN [toInteger(null), toInteger('seven'), toInteger(n.missing), toInteger($z), toInteger(true), toInteger(n.a)]"
+        parameters: {z: null}
+        rows: [[null, null, null, null, 1, 9223372036854775807]]
+      - note: "So in a statement given NaN, in a list comprehension, and of a float the statement works out."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:FloatPastLong) RETURN [toInteger($p), toInteger(n.a), toInteger(null), toInteger('seven'), [x IN [n.b, 1.5, null] | toInteger(x)], toInteger(toFloat('1e19')), toInteger(n.a * 10)]"
+        parameters: {p: {$float: "NaN"}}
+        rows: [[0, 9223372036854775807, null, null, [-9223372036854775808, 1, null], 9223372036854775807, 9223372036854775807]]
+      - note: "And in an aggregate, which counts no null as a long's end."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1.0e19, -1.0e19, null, 'seven'] AS x RETURN [max(toInteger(x)), min(toInteger(x)), count(toInteger(x))]"
+        rows: [[9223372036854775807, -9223372036854775808, 2]]
 
   - name: "toInteger() of a list"
     description: "toInteger() of a list the statement makes fails each row it reads, as Neo4j plans it and fails it, where the SQL stores gave null (liberation-data/drivine4j#420); over no rows nothing fails, and of a list that is null it is null. Neo4j 2026.10.1: Invalid input for function 'toInteger()': Expected a String, Float, Integer or Boolean, got: List{…}."
@@ -9704,6 +9930,16 @@ cases:
       - only: [neo4j]
         cypher: "CALL { RETURN [1, 2] AS l UNION RETURN ['a'] AS l } RETURN toString(l)"
         error: true
+      - only: [neo4j]
+        note: "A key, or a list collected, of a group whose key may hold a number: Postgres groups it first by its text, then by its value (drivine-cypher-spec#683), and the value read again is still of the kind it was"
+        cypher: "UNWIND [[1.5], [1.5]] AS l WITH l, count(*) AS c RETURN toString(l)"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND [1.5, 2.5, 1.5] AS x WITH x, collect(x) AS c RETURN toString(c)"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND [[1], [2], [1]] AS l WITH l, collect(l[0]) AS c RETURN toString(c)"
+        error: true
       - only: [sql]
         cypher: "MATCH (p:Person {name: 'Keanu'})-[r:KNOWS]->() RETURN toString([p, r])"
         error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
@@ -9758,6 +9994,19 @@ cases:
       - only: [sql]
         cypher: "CALL { RETURN [1, 2] AS l UNION RETURN ['a'] AS l } RETURN toString(l)"
         error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
+      - only: [sql]
+        note: "A key, or a list collected, of a group whose key may hold a number: Postgres groups it first by its text, then by its value (drivine-cypher-spec#683), and the value read again is still of the kind it was"
+        cypher: "UNWIND [[1.5], [1.5]] AS l WITH l, count(*) AS c RETURN toString(l)"
+        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
+      - only: [sql]
+        cypher: "UNWIND [1.5, 2.5, 1.5] AS x WITH x, collect(x) AS c RETURN toString(c)"
+        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
+      - only: [sql]
+        cypher: "UNWIND [[1], [2], [1]] AS l WITH l, collect(l[0]) AS c RETURN toString(c)"
+        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
+      - cypher: "UNWIND [[1.5], [2.5], [1.5]] AS l WITH l, count(*) AS c RETURN toString(l[0]) AS t, c ORDER BY t"
+        note: "An item of such a key, of the kind it was"
+        rows: [["1.5", 2], ["2.5", 1]]
       - note: "Neo4j 2026.10.1 refuses each of these when it plans them, as List<Integer> (liberation-data/drivine-cypher-spec#296): reverse() keeps its list's kind, coalesce() of lists of one kind is of it, head() or an item [i] of a list of lists of one kind is a list of it, and a CASE each of whose values, its ELSE too, is a list of one kind is of it."
         only: [neo4j]
         cypher: "RETURN toString(reverse([1, 2]))"
@@ -9863,12 +10112,44 @@ cases:
         rows: [[1, 1], [2, 2]]
 
   - name: "A float literal with a signed exponent"
-    description: "A float's exponent may carry a + sign: 1.0e+2 is 100.0."
+    description: "A float's exponent may carry a + sign, as a - sign: 1.0e+2 is 100.0. The SQL stores' parser refused it (#313)."
     steps:
-      - note: "Neo4j reads a + in a float's exponent, where the SQL stores' parser doesn't yet, and refuse it (drivine-cypher-spec#313)."
+      - only: [neo4j, sql]
         cypher: "RETURN [1.0e+2, 1e+2, 1.5E+3]"
-        only: [neo4j]
         rows: [[100.0, 100.0, 1500.0]]
+      - note: "Far from 1, negated, and beside a - sign."
+        only: [neo4j, sql]
+        cypher: "RETURN [1.0e+200, -1.0E+200, 2e+0, 1.0e-200]"
+        rows: [[1.0e+200, -1.0e+200, 2.0, 1.0e-200]]
+
+  - name: "A list or a map written holding an integer and a whole float past 2^53"
+    description: "Two lists or maps the statement writes are equal where each number in them is, as Neo4j compares an integer and a whole float past 2^53, at any depth: [2^60] and [2^60 as a float] are, [1152921504606847000] and [2^60 as a float] are not. Postgres compared them as jsonb, by the float's stored decimal (drivine-cypher-spec#596), and Oracle as JSON, through the float's decimal (drivine-cypher-spec#684). A list holding no number past 2^53 compares as before."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN [1152921504606846976] = [1152921504606846976.0], {a: 1152921504606846976} = {a: 1152921504606846976.0}, [[1152921504606846976]] = [[1152921504606846976.0]], [{a: [1152921504606846976]}] = [{a: [1152921504606846976.0]}], {a: {b: 1152921504606846976}} = {a: {b: 1152921504606846976.0}}"
+        rows: [[true, true, true, true, true]]
+      - note: "Not equal where the integer is the float's shortest decimal, not the float"
+        only: [neo4j, sql]
+        cypher: "RETURN [1152921504606847000] = [1152921504606846976.0], {a: 1152921504606847000} = {a: 1152921504606846976.0}, [9223372036854775806] = [9223372036854775808.0]"
+        rows: [[false, false, false]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [1, [1152921504606846976]] <> [1, [1152921504606846976.0]], [1152921504606846976] IN [[1], [1152921504606846976.0]], [-9223372036854775808] = [-9223372036854775808.0]"
+        rows: [[false, true, true]]
+      - note: "A list holding null too, compared item by item"
+        only: [neo4j, sql]
+        cypher: "RETURN [1152921504606846976, null] = [1152921504606846976.0, null], [1152921504606847000, null] = [1152921504606846976.0, null], [{a: 1152921504606846976}, null] = [{a: 1152921504606846976.0}, null]"
+        rows: [[null, false, null]]
+      - note: "A negative number past 2^53, worked out as the statement runs"
+        only: [neo4j, sql]
+        cypher: "RETURN [-1152921504606846976] = [-1152921504606846976.0], {a: -1152921504606846976} = {a: -1152921504606846976.0}, [-1152921504606846976, 1] = [-1152921504606846976.0, 1], [[-1152921504606846976]] = [[-1152921504606846976.0]], [-1152921504606847000] = [-1152921504606846976.0]"
+        rows: [[true, true, true, true, false]]
+      - note: "Long max and the float 2^63 (SQLite: drivine-cypher-spec#601)"
+        only: [neo4j, postgres, oracle]
+        cypher: "RETURN [9223372036854775807] = [9223372036854775808.0]"
+        rows: [true]
+      - note: "With no number past 2^53, as before"
+        cypher: "RETURN [1, 2] = [1.0, 2], {a: 1} = {a: 1.0}, [1] = [2]"
+        rows: [[true, true, false]]
 
   - name: "IN of a list that is null, written or a map's entry"
     description: "x IN null is null in every context, as Neo4j has it: a WHERE keeps no row by it, nor by its NOT. Oracle read JSON's null as a list of one null, which a null value was equal to, and kept the row; Postgres failed it (cannot extract elements from a scalar) (#460). A list holding a null, an empty list and SQL's null of a property not there are answered as before."
