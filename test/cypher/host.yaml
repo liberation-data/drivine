@@ -4,9 +4,9 @@
 
 cases:
   - name: "drivine_equal"
-    description: "drivine_equal(a, b) compares two JSON values as Cypher does: 1 or 0, or null where either is no value or a null in them decides. NaN, as SQLite's JSON writes it, is equal to nothing, itself included, in a list or a map too; an infinity, as SQLite's JSON writes it, is equal to itself. A map that is not exactly the tag of NaN is a map. A temporal value's tag is equal to another only where it is the same value, its kind, text and key: two moments at one instant and two offsets are not, nor a date and the text that spells it."
+    description: "drivine_equal(a, b) compares two JSON values as Cypher does: 1 or 0, or null where either is no value or a null in them decides. NaN, as SQLite's JSON writes it, is equal to nothing, itself included, in a list or a map too; an infinity, as SQLite's JSON writes it, is equal to itself. Long max is equal to the float 2^63, as Neo4j finds them, and no other whole number to a float it isn't exactly. A map that is not exactly the tag of NaN is a map. A temporal value's tag is equal to another only where it is the same value, its kind, text and key: two moments at one instant and two offsets are not, nor a date and the text that spells it."
     pairs:
-      writes.yaml: ["NaN worked out from stored infinities"]
+      writes.yaml: ["NaN worked out from stored infinities", "Long max and the float 2^63, equal as Neo4j finds them"]
       queries.yaml: ["NaN and the infinities as parameters"]
       temporal.yaml: ["Zoned values at one instant", "A date and the text that spells it"]
     steps:
@@ -43,6 +43,27 @@ cases:
         result: 0
       - function: "drivine_equal"
         args: ['1', '1.0']
+        result: 1
+      - note: "Long max and the float 2^63, which Neo4j finds equal, as it casts the float to a long, and the cast saturates (liberation-data/drivine-cypher-spec#601); in either order, and in a list."
+        function: "drivine_equal"
+        args: ['9223372036854775807', '9.223372036854775808E18']
+        result: 1
+      - function: "drivine_equal"
+        args: ['9.223372036854775808E18', '9223372036854775807']
+        result: 1
+      - function: "drivine_equal"
+        args: ['[9223372036854775807]', '[9.223372036854775808E18]']
+        result: 1
+      - note: "No other whole number beside the float 2^63, nor Long max beside a float past it."
+        function: "drivine_equal"
+        args: ['9223372036854775806', '9.223372036854775808E18']
+        result: 0
+      - function: "drivine_equal"
+        args: ['9223372036854775807', '1.0E19']
+        result: 0
+      - note: "Long min and the float -2^63, which are the same number."
+        function: "drivine_equal"
+        args: ['-9223372036854775808', '-9.223372036854775808E18']
         result: 1
       - note: "Not the tag: another text than NaN."
         function: "drivine_equal"
@@ -151,7 +172,7 @@ cases:
     description: "drivine_list_order(a, b) is where the JSON list a comes beside the JSON list b in a comparison (<, >= …): -1, 0 or 1, by the first pair of items not equal, or by their sizes; null where either is no list, or where the pair that decides is not ordered, as a pair with NaN is not. An infinity is ordered as the float it is. Two temporal values' tags of one kind, not durations, are ordered by their sort keys s; tags of two kinds, two durations, and a tag beside any other value are not ordered."
     pairs:
       temporal.yaml: ["A temporal list beside a text list"]
-      writes.yaml: ["NaN worked out from stored infinities"]
+      writes.yaml: ["NaN worked out from stored infinities", "Long max and the float 2^63, equal as Neo4j finds them"]
       queries.yaml: ["NaN and the infinities as parameters"]
     steps:
       - function: "drivine_list_order"
@@ -203,7 +224,7 @@ cases:
   - name: "drivine_sort_key"
     description: "drivine_sort_key(list) is a text that orders, as SQLite orders text, as Cypher orders the JSON list: item by item, a list that another begins with first, and items of different kinds as Cypher orders kinds, a map, a list, a temporal value's tag, a text, a truth value, a number, then null, tags by their kinds in Cypher's order and within a kind by their sort keys s. NaN, as SQLite's JSON writes it, is a number, after every other, an infinity's too. A map that is not exactly the tag of NaN is a map. The text itself is each library's own: only its order is pinned. Of a value that is no list, it is the JSON text given; of null, null."
     pairs:
-      writes.yaml: ["NaN worked out from stored infinities"]
+      writes.yaml: ["NaN worked out from stored infinities", "Long max and the float 2^63, equal as Neo4j finds them"]
       queries.yaml: ["NaN and the infinities as parameters"]
     steps:
       - function: "drivine_sort_key"
@@ -339,7 +360,7 @@ cases:
         result: null
 
   - name: "drivine_list_text"
-    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, and a list as this writes one. Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Postgres and Oracle call a function of the store's whose body is the compiler's own SQL, and write alike. A list that holds a map, whose keys the other stores' SQL doesn't know, or a list nested three deep, fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
+    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, and a list as this writes one. Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Oracle calls a function of the store's whose body is the compiler's own SQL, and Postgres too where the host's probe finds JIT won't compile it on every call (listTextStored, #566), else writing that SQL out where it is read; each writes alike. A list that holds a map, whose keys the other stores' SQL doesn't know, or a list nested three deep, fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
     pairs:
       queries.yaml: ["toString() of a list of open kind"]
     steps:
@@ -400,7 +421,7 @@ cases:
         result: null
 
   - name: "drivine_to_float"
-    description: "drivine_to_float(text) is the text as Neo4j's toFloat() reads it, as JSON: first as Java's Double.parseDouble reads it, on the text with U+0000 to the space taken off its ends, a decimal that may end in a type's letter and a hexadecimal float with its power of 2; else as a number Cypher writes, with Cypher's spaces and comments around it and between a minus and it, a decimal with a _ between digits, or a whole number in hexadecimal or octal, to a long's ends. A double past a double's range is an infinity, as SQLite's JSON writes one. Null where it reads no number, and of null. Java's names of NaN and the infinities are null here: compiled SQL reads those itself, and a plain decimal, and calls this for any other text, where SQLite gave null (drivine4j#696). Postgres and Oracle call a function of the store's that reads alike."
+    description: "drivine_to_float(text) is the text as Neo4j's toFloat() reads it, as JSON: first as Java's Double.parseDouble reads it, on the text with U+0000 to the space taken off its ends, a decimal that may end in a type's letter and a hexadecimal float with its power of 2; else as a number Cypher writes, with Cypher's spaces and comments around it and between a minus and it, a decimal with a _ between digits, or a whole number in hexadecimal or octal, to a long's ends. A double past a double's range is an infinity, as SQLite's JSON writes one. Null where it reads no number, and of null. Java's names of NaN and the infinities are null here: compiled SQL reads those itself, and a plain decimal of 17 digits or fewer, and calls this for any other text, where SQLite gave null (drivine4j#696), and for a plain decimal of more, which SQLite's CAST may round to the double beside Java's (drivine-cypher-spec#635). Postgres and Oracle call a function of the store's that reads alike."
     pairs:
       queries.yaml: ["toFloat() of a text, as Neo4j reads it"]
     steps:
@@ -428,6 +449,10 @@ cases:
       - function: "drivine_to_float"
         args: ["/*a*/1 //x"]
         result: "1.0"
+      - note: "A plain decimal of more than 17 digits, as Java rounds it: just past a halfway point between two doubles, the double past it, where SQLite's CAST gave the one beside it (drivine-cypher-spec#635)."
+        function: "drivine_to_float"
+        args: [" 1.00000000000000011102230246251565404236316680908203126 "]
+        result: "1.0000000000000002"
       - note: "Past a double's range, an infinity as SQLite's JSON writes one."
         function: "drivine_to_float"
         args: ["0x1p1024"]
@@ -452,10 +477,62 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_to_integer"
+    description: "drivine_to_integer(text) is a whole number or a decimal, with ASCII's spaces around it, as Neo4j's toInteger() reads it, as a JSON integer: as Java's Long.parseLong reads it, else its exact value, as Java's BigDecimal reads it, cut toward zero; past a long's ends, a fraction past them too, it fails the statement with Neo4j's words, the text trimmed. Where BigDecimal reads no number, its scale, the places of its fraction less its exponent, past a 32-bit integer's range, it is the text's double cut as Java casts one to a long, the long's ends past them. Null of null, and of a text that is no decimal. Compiled SQL casts a whole number of 18 characters at most and a decimal of 15 with no exponent itself, which can't go wrong, and calls this for any other, where SQLite cut the nearest double and gave a long's end past one (liberation-data/drivine-cypher-spec#668). Postgres cuts the store's decimal and Oracle the text's digits, and each fails one past a long's range."
+    pairs:
+      queries.yaml: ["toInteger() of a decimal text, as Neo4j reads it"]
+      writes.yaml: ["toInteger() of a stored decimal text, as Neo4j reads it"]
+    steps:
+      - note: "Cut exactly, where a double is a whole number off."
+        function: "drivine_to_integer"
+        args: ["9007199254740993.5"]
+        result: "9007199254740993"
+      - function: "drivine_to_integer"
+        args: ["-0.99999999999999999999"]
+        result: "0"
+      - note: "An exponent, and ASCII's spaces around."
+        function: "drivine_to_integer"
+        args: ["\t1.5e3 "]
+        result: "1500"
+      - function: "drivine_to_integer"
+        args: ["123456789012345678901234567890e-20"]
+        result: "1234567890"
+      - note: "A long's ends, written so."
+        function: "drivine_to_integer"
+        args: ["9223372036854775807.0"]
+        result: "9223372036854775807"
+      - function: "drivine_to_integer"
+        args: ["-92233720368547758080e-1"]
+        result: "-9223372036854775808"
+      - note: "Past a long's ends, by a fraction too, it fails, with the text trimmed."
+        function: "drivine_to_integer"
+        args: [" 9223372036854775808 "]
+        error: "integer, 9223372036854775808, is too large"
+      - function: "drivine_to_integer"
+        args: ["9223372036854775807.00000000000000000001"]
+        error: "integer, 9223372036854775807.00000000000000000001, is too large"
+      - function: "drivine_to_integer"
+        args: ["-1e400"]
+        error: "integer, -1e400, is too large"
+      - note: "A scale past a 32-bit integer's range, by an exponent, which BigDecimal reads no number with: the double, cut as Java casts it."
+        function: "drivine_to_integer"
+        args: ["1e999999999999"]
+        result: "9223372036854775807"
+      - function: "drivine_to_integer"
+        args: ["1e-999999999999"]
+        result: "0"
+      - note: "No decimal."
+        function: "drivine_to_integer"
+        args: ["1_000"]
+        result: null
+      - function: "drivine_to_integer"
+        args: [null]
+        result: null
+
   - name: "drivine_round"
     description: "drivine_round(number, precision, mode) rounds a SQL number to as many decimal places by the rounding mode, in decimal, as Neo4j's round(value, precision, mode) does; an infinity, which SQLite stores, is itself. Null where the number or the precision is."
     pairs:
-      writes.yaml: ["NaN worked out from stored infinities"]
+      writes.yaml: ["NaN worked out from stored infinities", "Long max and the float 2^63, equal as Neo4j finds them"]
     steps:
       - function: "drivine_round"
         args: [{$float: "Infinity"}, 2, "HALF_DOWN"]
@@ -483,7 +560,7 @@ cases:
   - name: "drivine_float_text"
     description: "drivine_float_text(real) is the text of a SQL float as Java writes a double, as toString() gives it: an infinity, which SQLite stores, as Infinity or -Infinity. Null of null."
     pairs:
-      writes.yaml: ["NaN worked out from stored infinities"]
+      writes.yaml: ["NaN worked out from stored infinities", "Long max and the float 2^63, equal as Neo4j finds them"]
       queries.yaml: ["NaN and the infinities as parameters"]
     steps:
       - function: "drivine_float_text"
@@ -1073,7 +1150,7 @@ cases:
         result: "10000019320221210245447000000092160"
 
   - name: "drivine_temporal"
-    description: "drivine_temporal(operation, …) works out what SQLite can't of a timestamp, the text of a wall clock to the microsecond (2024-03-15T10:30:00.000000), by its operation: add_time(timestamp, days, seconds, nanos) so many days, seconds and nanoseconds later, whole numbers each, the nanoseconds any number of them (a second or more is carried, as Java's plusNanos carries it); seconds_between(from, to) the whole seconds from one to the other, floored, as Cypher holds a duration's seconds, and nanos_between(from, to) the nanoseconds past them, from 0 to 999999999, so the seconds times a billion plus the nanoseconds is the exact difference over the whole range of years, which nanoseconds alone in a 64-bit integer cover for only 292 years either way; extract(timestamp, 'NANOSECOND_OF_MINUTE') its nanoseconds into the minute; local(text, kind) and utc(text, kind) the wall clock an ISO text of a temporal kind reads, its offset left out or moved to UTC. duration(field, number, …), each field named as Cypher's map names it (years, quarters, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds), the canonical text of the duration a map of them makes, worked out exactly in decimals, failing by name where its length passes a 64-bit integer's seconds, a month as 2629746 of them and a day as 86400, as Neo4j fails it (#498): only the duration made is checked, never a sum of some of its fields on the way; a name of no field, one named twice and a number that is a text, NaN or an infinity fail. A timestamp keeps the microsecond: a finer part is cut, never rounded. Null where an argument is. The steps here pin what drivine4j#418, #421 and #424 fix; a step noted drivine4j#421 (layout 2) needs a timestamp of nine digits, and is held until it is the store's."
+    description: "drivine_temporal(operation, …) works out what SQLite can't of a timestamp, the text of a wall clock to the microsecond (2024-03-15T10:30:00.000000), by its operation: add_time(timestamp, days, seconds, nanos) so many days, seconds and nanoseconds later, whole numbers each, the nanoseconds any number of them (a second or more is carried, as Java's plusNanos carries it); seconds_between(from, to) the whole seconds from one to the other, floored, as Cypher holds a duration's seconds, and nanos_between(from, to) the nanoseconds past them, from 0 to 999999999, so the seconds times a billion plus the nanoseconds is the exact difference over the whole range of years, which nanoseconds alone in a 64-bit integer cover for only 292 years either way; extract(timestamp, 'NANOSECOND_OF_MINUTE') its nanoseconds into the minute; local(text, kind) and utc(text, kind) the wall clock an ISO text of a temporal kind reads, its offset left out or moved to UTC. duration(field, number, …), each field named as Cypher's map names it (years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds), the canonical text of the duration a map of them makes, worked out exactly in decimals, failing by name where its length passes a 64-bit integer's seconds, a month as 2629746 of them and a day as 86400, as Neo4j fails it (#498): only the duration made is checked, never a sum of some of its fields on the way; a name of no field, one named twice and a number that is a text, NaN or an infinity fail. A timestamp keeps the microsecond: a finer part is cut, never rounded. Null where an argument is. The steps here pin what drivine4j#418, #421 and #424 fix; a step noted drivine4j#421 (layout 2) needs a timestamp of nine digits, and is held until it is the store's."
     pairs:
       temporal.yaml: ["Adding durations", "duration.between", "Fields of a date, time and moment", "A duration made, worked out or scaled past the ends of its range"]
     steps:
@@ -1222,6 +1299,10 @@ cases:
         function: "drivine_temporal"
         args: ["duration", "fortnights", 1]
         error: "drivine_temporal('duration', …) has no field fortnights."
+      - note: "Nor quarters, which Neo4j's duration map refuses (Unknown field: quarters), and no map the compiled SQL passes has (#533)."
+        function: "drivine_temporal"
+        args: ["duration", "quarters", 1]
+        error: "drivine_temporal('duration', …) has no field quarters."
       - function: "drivine_temporal"
         args: ["duration", "days", 1, "days", 2]
         error: "drivine_temporal('duration', …) names days twice."
@@ -1417,4 +1498,4 @@ cases:
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 6
+        result: 7

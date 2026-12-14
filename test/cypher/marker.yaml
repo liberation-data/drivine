@@ -968,7 +968,9 @@ nodeStamps:
     - {carried: "1111111111111111:", found: "1111111111111111:", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb"}  # carried the node token alone, found as carried
     - {carried: "1111111111111111:", found: "", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "1111111111111111:bbbbbbbbbbbbbbbb"}  # carried the node token alone, the save made the node
     - {carried: "abc", found: "abc", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb"}  # carried and found the same stamp of another shape
-    - {carried: "abc", found: "-", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "abc:bbbbbbbbbbbbbbbb"}  # carried a stamp of another shape, found none
+    - {carried: "abc", found: "-", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "abc:"}  # carried a stamp of another shape, found none: no links token vouches for its lists
+    - {carried: "1111111111111111:", found: "-", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "1111111111111111:"}  # carried the node token alone, found none
+    - {carried: "1111111111111111:", found: "1111111111111111", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:"}  # carried the node token alone, found it with no links token: neither vouches for its lists
     - {carried: "1111111111111111:2222222222222222", found: "1111111111111111:2222222222222222x", now: "aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb", handedBack: "aaaaaaaaaaaaaaaa:2222222222222222"}  # found a stamp of another shape after the carried node token
     - {carried: "1111111111111111:2222222222222222", found: "1111111111111111:9999999999999999", now: "aaaaaaaaaaaaaaaa:", handedBack: "aaaaaaaaaaaaaaaa:2222222222222222"}  # now with a node token alone
     - {carried: "1111111111111111:2222222222222222", found: "1111111111111111:2222222222222222", now: "aaaaaaaaaaaaaaaa", handedBack: "aaaaaaaaaaaaaaaa"}  # found as carried, now a node token alone with no colon

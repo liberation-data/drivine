@@ -2339,6 +2339,49 @@ cases:
         parameters: {l: [{days: 1}]}
         error: true
 
+  - name: "A duration of a map with quarters"
+    description: "Neo4j refuses quarters in a duration's map, written or worked out as the statement runs (22G0I, Unknown field: quarters), as it refuses a name of no field; the SQL stores took it as three months (#533), and now refuse a map they see written, or a parameter or an expression gives, as it compiles (refusals.yaml, \"A duration of a map with quarters\"), and fail the statement on one read only as it runs. quarters that is null is left out. A quarter is still read where Neo4j reads one: a date's quarter, a truncation to one, a date of a year's quarter, and a duration's quarters and quartersOfYear. Captured from Neo4j 2026.10.1. Memgraph and FalkorDB aren't pinned."
+    steps:
+      - only: [neo4j]
+        cypher: "RETURN duration({quarters: 1})"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration({quarters: 1, months: 1})"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration({quarters: 0})"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration({Quarters: 1})"
+        error: true
+      - only: [neo4j]
+        cypher: "WITH 1 AS x RETURN duration({quarters: x})"
+        error: true
+      - only: [neo4j]
+        cypher: "WITH {quarters: 1} AS m RETURN duration(m)"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND [{quarters: 1}] AS m RETURN duration(m)"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration($m)"
+        parameters: {m: {quarters: 1}}
+        error: true
+      - note: "A map read only as the statement runs fails it, on every store."
+        only: [neo4j, sql]
+        cypher: "UNWIND $l AS m RETURN duration(m)"
+        parameters: {l: [{quarters: 1}]}
+        error: true
+      - note: "A field that is null is left out, quarters among them."
+        only: [neo4j, sql]
+        cypher: "RETURN toString(duration({years: 1, quarters: null}))"
+        rows: ["P1Y"]
+      - only: [neo4j, sql]
+        cypher: |
+          RETURN [toString(date.truncate('quarter', date('2020-05-05'))), date('2020-05-05').quarter, toString(date({year: 2020, quarter: 2})),
+                  duration('P1D').quarters, duration('P7M').quartersOfYear]
+        rows: [["2020-04-01", 2, "2020-04-01", 0, 2]]
+
   - name: "A temporal value of a list, a number or a truth value"
     description: "Neo4j fails a temporal function of a list, a number or a truth value as the statement runs, as no text and no map of its fields. The SQL stores gave null (drivine-cypher-spec#331); they refuse one the compiler knows by name (refusals.yaml, \"A temporal value of a list, a number or a truth value\"). One only read as the statement runs gives null in a statement that only reads, as Neo4j fails it only for a row its other conditions leave, where a SQL engine orders conditions as it likes, so a failure failed statements Neo4j runs for rows they exclude (#455); in a statement that writes it fails the statement, as Neo4j fails it. Captured from Neo4j 2026.10.2."
     steps:
@@ -2717,3 +2760,61 @@ cases:
       - note: "Each field of its own kind is still read, on every store."
         cypher: "RETURN [time('12:31:14.5+01:00').hour, time('12:31:14.5+01:00').offsetMinutes, date('1984-10-11').dayOfQuarter, localdatetime('1984-10-11T12:31:14.5').hour, datetime('1984-10-11T12:31:14.5+01:00').epochSeconds, duration('P1Y2M3DT4H5M6.5S').days]"
         rows: [[12, 60, 11, 12, 466342274, 3]]
+
+  - name: "A name no temporal value has a field of"
+    description: "Neo4j fails a temporal value's field by a name no temporal value has a field of, \"No such field: foo\" (22N15), as the statement runs, in a WHERE too. The SQL stores gave null (liberation-data/drivine-cypher-spec#641); they refuse one the statement makes of its kind as it compiles (refusals.yaml, \"A name no temporal value has a field of\"), so those steps that run here are Neo4j's. Of a stored value, whose kind only the row tells, a statement that only reads gives null on the SQL stores, as for a field its kind has none of (#453), and one that writes fails. Neo4j reads a field's name whatever its case."
+    steps:
+      - only: [neo4j]
+        cypher: "RETURN date('2020-01-01').foo"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31Z').foo"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1D').foo"
+        error: true
+      - only: [neo4j]
+        cypher: "WITH date('2020-01-01') AS d RETURN d.foo"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date($s).foo"
+        parameters: {s: "2020-01-01"}
+        error: true
+      - note: "A field's name in any case is the field, on Neo4j and the SQL stores."
+        only: [neo4j, sql]
+        cypher: "RETURN date('2020-01-01').Year"
+        rows: [2020]
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {k: 't', t: date('2020-01-01'), tm: time('12:31Z'), d: duration('P1D'), z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN n.t.year"
+        rows: [2020]
+      - note: "Of a stored value, Neo4j fails a read and a write, in a WHERE too; the SQL stores fail a write, and give null in a read."
+        only: [neo4j]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN n.t.foo"
+        error: true
+      - only: [neo4j]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN n.tm.foo"
+        error: true
+      - only: [neo4j]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN n.d.foo"
+        error: true
+      - only: [neo4j]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) WHERE n.t.foo IS NULL RETURN 1"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN [n.t.foo, n.tm.foo, n.d.foo]"
+        rows: [[null, null, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) SET n.z = n.t.foo"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) SET n.z = n.d.foo"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN n.z"
+        rows: ["kept"]
+      - note: "A name of no temporal field of a map or a node is null, as before."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) WITH n, {a: 1} AS m RETURN [n.foo, m.foo]"
+        rows: [[null, null]]
