@@ -29,7 +29,9 @@ export class PostgresConnection implements Connection {
     constructor(
         readonly client: PoolClient,
         readonly resultMapper: ResultMapper,
-        private readonly graph: string = DEFAULT_GRAPH
+        private readonly graph: string = DEFAULT_GRAPH,
+        /** Whether `toString()` of a list calls the graph's `<graph>_list_text`: the pool's probe's (see the provider). */
+        private readonly listTextStored: boolean = false
     ) {}
 
     sessionId(): string {
@@ -97,12 +99,14 @@ export class PostgresConnection implements Connection {
     private async compiled<T>(given: QuerySpecification<T>): Promise<CompiledSpecification<T>> {
         // Read once, for both compiles: an iterator in them gives its items only once (#662).
         const parameters = cypherParameters(given);
-        const compiler = new SharedCypherCompiler('postgres', { name: this.graph, failStored: true });
+        const listTextStored = this.listTextStored;
+        const compiler = new SharedCypherCompiler('postgres', { name: this.graph, failStored: true, listTextStored });
         const compiled = compiledSpecification(given, compiler, parameters);
         if (!compiler.callsStoredFail || (await PostgresStoredFunctions.fail(this.client, this.graph))) {
             return compiled;
         }
-        return compiledSpecification(given, new SharedCypherCompiler('postgres', { name: this.graph }), parameters);
+        const again = new SharedCypherCompiler('postgres', { name: this.graph, listTextStored });
+        return compiledSpecification(given, again, parameters);
     }
 
     private async run<T>(

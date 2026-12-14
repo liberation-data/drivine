@@ -262,7 +262,8 @@ Oracle, whichever manager is first: a database you connect to through Drivine ge
 it only plain SQL. A user who may only read connects to a graph that is already there and up to date. A graph an
 earlier Drivine made lacks `<graph>_to_float`, which `toFloat()` of a text calls, until a user who may make functions
 first connects to it: until then a user who may not is warned on connecting, and a statement that calls it fails saying
-so (`toString()` of a list is written where it is read, and needs no `<graph>_list_text`; see
+so (`toString()` of a list calls `<graph>_list_text` only where a pool's first connection finds it there and
+Postgres's JIT won't fire on it, and is otherwise written where it is read; see
 [store layout 18](https://drivine.org/store-layout/18/)). A statement refused only as a row reaches the refusal
 (`keys()` of a list, arithmetic of a truth value, a read of a node the statement deleted) fails with the refusal's own
 message once the store has `<graph>_fail`, which ensuring the graph makes where the user may make a function; a store

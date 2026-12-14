@@ -34,6 +34,13 @@ export interface SharedGraph {
      * a number, and the store's error names its first characters only.
      */
     failStored?: boolean;
+    /**
+     * Whether `toString()` of a list of open kind calls the graph's `<graph>_list_text` (Postgres, drivine-cypher-spec#566).
+     * Left out, the statement writes the list's text out where it is read, which gives the same text: set only where the
+     * store's probe finds the function there and Postgres's JIT won't compile it on every call (see
+     * `PostgresConnectionProvider`).
+     */
+    listTextStored?: boolean;
     indexedProperties?: ReadonlyArray<readonly [string, string]>;
 }
 
@@ -383,8 +390,14 @@ function searchAnswer(request: Record<string, any>): SearchAnswer {
 /** The graph as the request has it: Oracle's options only on Oracle, where they mean something. */
 function graphJson(store: SharedStore, graph: SharedGraph): Record<string, any> {
     if (store !== 'oracle') {
-        // Only where it is asked for, so a request without it is as it was.
-        return store === 'postgres' && graph.failStored ? { name: graph.name, failStored: true } : { name: graph.name };
+        // Only where it is asked for, so a request without either is as it was.
+        return store === 'postgres'
+            ? {
+                  name: graph.name,
+                  ...(graph.failStored ? { failStored: true } : {}),
+                  ...(graph.listTextStored ? { listTextStored: true } : {})
+              }
+            : { name: graph.name };
     }
     return {
         name: graph.name,

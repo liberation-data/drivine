@@ -46,7 +46,10 @@ export interface MarkerStatements {
     constraint: string[];
 }
 
-/** On Oracle, the statement that finds whether a session may call each of the graph's functions, by compiler flag. */
+/**
+ * On Oracle and Postgres, the statement that finds whether a session may call each of the graph's functions, by compiler
+ * flag: on Postgres the one flag `listTextStored`, whose probe gives a row only where JIT won't fire on the function too.
+ */
 export interface StoredFunctions {
     /** For each compiler flag, the statement that calls every function the flag lets the compiler call. */
     probes: Record<string, string>;
@@ -55,7 +58,10 @@ export interface StoredFunctions {
      * found to call none is told which it lacks (drivine-cypher-spec#346).
      */
     functions?: Record<string, Record<string, string>>;
-    /** The Oracle error numbers that mean a probe's function may not be called. */
+    /**
+     * The Oracle error numbers that mean a probe's function may not be called. Postgres's are SQLSTATEs, which nothing
+     * here reads: its one probe is asked once for a pool, and any error leaves its flag off.
+     */
     noFunction: number[];
 }
 
@@ -77,7 +83,7 @@ export interface StoreStatements {
     functions?: string[];
     /** On Oracle, each function's version, as its `-- drivine:<hash>` says, by name. */
     versions?: Record<string, string>;
-    /** On Oracle, see {@link StoredFunctions}. */
+    /** On Oracle and Postgres, see {@link StoredFunctions}. */
     storedFunctions?: StoredFunctions;
     /**
      * On Oracle, the statements a library runs once on each connection as it opens it, before any other: text compared

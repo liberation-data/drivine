@@ -2,6 +2,7 @@ import {
     ConnectionPropertiesFromEnv,
     DatabaseRegistry,
     DatabaseType,
+    PostgresConnectionProvider,
     PersistenceManager,
     PersistenceManagerFactory,
     QuerySpecification,
@@ -36,7 +37,8 @@ const sql = async (pm: PersistenceManager, text: string): Promise<void> => {
  * (drivine-cypher-spec#346), and toFloat() of a text `<graph>_to_float` on Postgres (drivine-cypher-spec#633). A store
  * made by an earlier version has none until the graph is ensured by a user who may make functions: a statement that
  * calls it says what to do, and an ensure makes it. On Postgres, a list's text is written out where it is read, and
- * needs no function of the store (drivine-cypher-spec#566).
+ * calls the store's function only where the pool's probe finds it there and JIT won't fire on it (drivine-cypher-spec#566,
+ * liberation-data/drivine#953), and otherwise needs none.
  */
 describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))(
     "The graph's list's text function on $name",
@@ -78,8 +80,9 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))(
                     : `DROP FUNCTION ${graph}_list_text`
             );
             if (store.type === DatabaseType.POSTGRES) {
-                // Postgres writes a list's text out where it is read, so the statement runs without the function.
-                expect(await cypher(pm, 'MATCH (n:L) RETURN toString(n.l)')).toEqual(['[1, 2]']);
+                // A pool whose probe finds no function writes a list's text out where it is read, so the statement runs
+                // without it. (The first pool's answer is the server's JIT's: see the test of a pool that calls it.)
+                expect(await cypher(manager('none'), 'MATCH (n:L) RETURN toString(n.l)')).toEqual(['[1, 2]']);
             } else {
                 // In drivine4j's and drivine-python's words.
                 await expect(cypher(pm, 'MATCH (n:L) RETURN toString(n.l)')).rejects.toThrow(
@@ -96,6 +99,48 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))(
             expect(await cypher(again, 'MATCH (n:L) RETURN toString(n.l)')).toEqual(['[1, 2]']);
             expect(await cypher(pm, 'MATCH (n:L) RETURN toString(n.s)')).toEqual(['[a, b]']);
         });
+
+        // A pool whose sessions JIT won't fire on finds the function by the store's probe, asked once for the pool, and has
+        // toString() of a list call it (drivine-cypher-spec#566, #697): so a function dropped after is missed, and the
+        // statement says what to do. Its text is the same as written out.
+        (store.type === DatabaseType.POSTGRES ? it : it.skip)(
+            "calls the store's function of a list's text where the pool's probe finds it and JIT won't fire on it",
+            async () => {
+                const called = `${graph}_jit`;
+                const properties = ConnectionPropertiesFromEnv(store.name);
+                const provider = new PostgresConnectionProvider(
+                    `${graph}_jit_off`,
+                    DatabaseType.POSTGRES,
+                    {
+                        host: properties.host,
+                        port: properties.port,
+                        user: properties.userName,
+                        password: properties.password,
+                        database: properties.databaseName,
+                        options: '-c jit=off'
+                    },
+                    called
+                );
+                DatabaseRegistry.getInstance().register(provider);
+                managed.push(provider.name);
+                const pm = new PersistenceManagerFactory(
+                    DatabaseRegistry.getInstance(),
+                    TransactionContextHolder.getInstance()
+                ).get(provider.name, 'NON_TRANSACTIONAL');
+                try {
+                    await cypher(pm, "CREATE (:L {l: [1, 2], s: ['a', 'b']})");
+                    expect(await cypher(pm, 'MATCH (n:L) RETURN [toString(n.l), toString(n.s)]')).toEqual([
+                        ['[1, 2]', '[a, b]']
+                    ]);
+                    await sql(pm, `DROP FUNCTION ${called}_list_text(jsonb)`);
+                    await expect(cypher(pm, 'MATCH (n:L) RETURN toString(n.l)')).rejects.toThrow(
+                        `The graph '${called}' needs ensuring by a user with DDL rights: its function ${called}_list_text`
+                    );
+                } finally {
+                    await sql(pm, `DROP TABLE IF EXISTS ${called}_edge, ${called}_node, ${called}_schema CASCADE`);
+                }
+            }
+        );
 
         // toFloat() of a text calls the graph's function of a text's float, `<graph>_to_float`, on Postgres
         // (drivine-cypher-spec#633). Oracle's, `<graph>_text_float`, goes with nulls_equal's flag: see OracleNullsEqual.spec.ts.
