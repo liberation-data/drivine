@@ -90,6 +90,11 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))('A ru
         graphs.push(graph);
         return graph;
     };
+    /** Ends the pool `name`, before its user is dropped, and leaves it out of those ended after all. */
+    const ended = async (name: string): Promise<void> => {
+        managed.splice(managed.indexOf(name), 1);
+        await registry.connectionProvider(name)?.end();
+    };
     const admin = (): PersistenceManager => manager(graphFor('admin'), 'admin');
 
     const assertOwnMessage = (error: string, message: string): void => {
@@ -215,7 +220,7 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))('A ru
                 );
                 expect(await cypher(reader, keysOfList('TNone'))).toEqual([null]);
                 assertCastMessage(await refused(reader, keysOfList('T')), KEYS);
-                await registry.connectionProvider(`${g}_reader`)?.end();
+                await ended(`${g}_reader`);
             } finally {
                 await sql(su, `GRANT EXECUTE ON FUNCTION ${g}_fail(text) TO PUBLIC`);
                 await sql(su, `DROP OWNED BY ${role}`);
@@ -242,7 +247,7 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))('A ru
                 expect(await cypher(reader, keysOfList('TNone'))).toEqual([null]);
                 assertCastMessage(await refused(reader, keysOfList('T')), KEYS);
                 assertOwnMessage(await refused(owner, keysOfList('T')), KEYS);
-                await registry.connectionProvider(`${g}_reader`)?.end();
+                await ended(`${g}_reader`);
             } finally {
                 await sql(su, `GRANT EXECUTE ON FUNCTION ${g}_fail(text) TO PUBLIC`);
                 await sql(su, `DROP OWNED BY ${role}`);

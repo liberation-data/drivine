@@ -104,9 +104,8 @@ export class SharedCypherCompiler implements CypherCompiler {
      */
     callsStoredTemporalArithmetic = false;
     /**
-     * Whether the last statement compiled calls the graph's `<graph>_fail`, as a refusal reaches a row: read from its SQL,
-     * as drivine4j reads it, since the compiler may write a failure into SQL it then sets aside, which Oracle's flag
-     * still counts (drivine-cypher-spec#400).
+     * Whether the last statement compiled calls the graph's `<graph>_fail`, as a refusal reaches a row
+     * (drivine-cypher-spec#400): see {@link callsFail}.
      */
     callsStoredFail = false;
 
@@ -135,9 +134,7 @@ export class SharedCypherCompiler implements CypherCompiler {
         this.callsStoredNullsEqual = answer.storedFunctions?.nullsEqual ?? false;
         this.callsStoredEra = answer.storedFunctions?.era ?? false;
         this.callsStoredTemporalArithmetic = answer.storedFunctions?.temporalArithmetic ?? false;
-        this.callsStoredFail =
-            (answer.storedFunctions?.fail ?? this.store === 'postgres') &&
-            answer.sql.includes(`${this.graph.name}_fail(`);
+        this.callsStoredFail = callsFail(answer, this.store, this.graph.name);
         return {
             sql: answer.sql,
             parameters: counts(decoded(answer.parameters), parameters),
@@ -412,6 +409,19 @@ function graphJson(store: SharedStore, graph: SharedGraph): Record<string, any> 
         ...(graph.failStored ? { failStored: true } : {}),
         indexedProperties: (graph.indexedProperties ?? []).map(([label, property]) => [label, property])
     };
+}
+
+/**
+ * Whether `answer` calls the graph `graph`'s `<graph>_fail`, read from its SQL and the statements run before it, where a
+ * write's guard over values only the row tells is: as drivine4j reads it from the SQL, since the compiler may write a
+ * failure into SQL it then sets aside, which Oracle's flag still counts. Postgres's answer has no such flag.
+ */
+function callsFail(answer: Answer, store: SharedStore, graph: string): boolean {
+    const call = `${graph}_fail(`;
+    return (
+        (answer.storedFunctions?.fail ?? store === 'postgres') &&
+        [answer.sql, ...(answer.setup ?? [])].some((it) => it.includes(call))
+    );
 }
 
 interface Answer {

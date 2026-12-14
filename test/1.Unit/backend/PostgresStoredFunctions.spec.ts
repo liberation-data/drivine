@@ -106,6 +106,9 @@ describe('A statement compiled to call the function of failure', () => {
             const asked = new SharedCypherCompiler(store, { name: 'g', failStored: true });
             expect(asked.compile(KEYS_OF_LIST).sql).toContain('g_fail(');
             expect(asked.callsStoredFail).toBe(true);
+            // A write's guard over values only the row tells, which Postgres runs before the statement, calls it too.
+            asked.compile('MATCH (n:DivP) WHERE n.i = 3 MERGE (n)-[r:DB {w: n.flag + 1}]->(n) RETURN r.w');
+            expect(asked.callsStoredFail).toBe(true);
             // A statement with no such refusal calls none, asked to or not.
             asked.compile('MATCH (n:T) RETURN n.vn');
             expect(asked.callsStoredFail).toBe(false);
