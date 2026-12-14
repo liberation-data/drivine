@@ -14,6 +14,7 @@ import { QuerySpecification } from '@/query/QuerySpecification';
 import { INSPECT, maskedProperties, printable } from '@/connection/Masking';
 import { PostgresStoredFunctions } from '@/backend/postgres/PostgresStoredFunctions';
 import { ensuringRefused } from '@/connection/StoreLayout';
+import { storeStatements } from '@/backend/StoreStatements';
 
 /** Connections to Postgres, from a pool of its own, through `pg`. */
 export class PostgresConnectionProvider implements ConnectionProvider {
@@ -25,6 +26,8 @@ export class PostgresConnectionProvider implements ConnectionProvider {
     private readonly firstConnection = new FirstConnection(
         () => `graph '${this.graphName}' on ${this.type} database '${this.name}'`
     );
+    /** The pool's answer to the store's probe of `<graph>_list_text`, asked once: see {@link listTextStored}. */
+    private listText?: Promise<boolean>;
 
     /**
      * @param graph the graph this store works on: `drivine` unless named. Its tables are made on first connection, when
@@ -87,7 +90,7 @@ export class PostgresConnectionProvider implements ConnectionProvider {
             },
             (it, failure) => it.release(failure)
         );
-        return this.connection(client);
+        return this.connection(client, await this.listTextStored(client));
     }
 
     /**
@@ -146,8 +149,32 @@ export class PostgresConnectionProvider implements ConnectionProvider {
         return client;
     }
 
+    /**
+     * Whether `toString()` of a list of open kind calls the graph's `<graph>_list_text` on this pool's connections
+     * (drivine-cypher-spec#566): where the store's probe, the module's, gives a row. It gives one where the function is
+     * there and the session may call it, and Postgres's JIT won't fire on it (`jit` off, no JIT in the server, or
+     * `jit_above_cost` negative or at least 10,000,000): Postgres plans that `LANGUAGE sql` function on every call, and
+     * where JIT fires compiles it on every call too, some 17 ms a row (drivine-cypher-spec#697). Elsewhere a statement
+     * writes the list's text out where it is read, which gives the same text. Asked once for the pool, on its first
+     * connection after the graph is ensured, as the module's README says; no row, or any error, leaves it off.
+     */
+    private async listTextStored(client: PoolClient): Promise<boolean> {
+        this.listText ??= (async () => {
+            const probe = storeStatements('postgres', this.graphName).storedFunctions?.probes?.listTextStored;
+            if (!probe) {
+                return false;
+            }
+            try {
+                return ((await client.query(probe)).rowCount ?? 0) > 0;
+            } catch {
+                return false;
+            }
+        })();
+        return this.listText;
+    }
+
     /** `client` as a connection, its session's id read first where it has none; handed back to the pool where that fails. */
-    private async connection(client: PoolClient): Promise<Connection> {
+    private async connection(client: PoolClient, listTextStored: boolean = false): Promise<Connection> {
         if (!Object.prototype.hasOwnProperty.call(client, 'sessionId')) {
             try {
                 await this.setSessionId(client);
@@ -156,7 +183,7 @@ export class PostgresConnectionProvider implements ConnectionProvider {
                 throw e;
             }
         }
-        return new PostgresConnection(client, new PostgresResultMapper(), this.graphName);
+        return new PostgresConnection(client, new PostgresResultMapper(), this.graphName, listTextStored);
     }
 
     private async setSessionId(client: PoolClient): Promise<void> {
