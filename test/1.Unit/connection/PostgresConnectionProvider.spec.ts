@@ -103,8 +103,10 @@ describe('PostgresConnectionProvider', () => {
      */
     describe("the probe of the graph's function of a list's text", () => {
         type Probed = { provider: PostgresConnectionProvider; probes: () => number };
-        const providerProbing = (answer: 'row' | 'none' | 'error'): Probed => {
+        /** A provider whose probe gives `answer`, and whose block fails with each of `codes` in turn, then makes it. */
+        const providerProbing = (answer: 'row' | 'none' | 'error', ...codes: string[]): Probed => {
             let probes = 0;
+            let blocks = 0;
             const client = pooledClient({
                 query: async (sql: string | { text: string }) => {
                     const text = typeof sql === 'string' ? sql : sql.text;
@@ -125,7 +127,10 @@ describe('PostgresConnectionProvider', () => {
                             answer === 'row' ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 }
                         );
                     }
-                    return Promise.resolve({ rows: [] });
+                    const code = codes[blocks++];
+                    return code
+                        ? Promise.reject(Object.assign(new Error('lock not available'), { code }))
+                        : Promise.resolve({ rows: [] });
                 },
                 release: jest.fn()
             });
@@ -146,6 +151,29 @@ describe('PostgresConnectionProvider', () => {
             expect([stored(first), stored(second)]).toEqual([expected, expected]);
             expect(probes()).toEqual(1);
             expect(stored(await provider.connectUnjudged())).toBe(false);
+        });
+
+        it('should ask once where the first connections come at once, and give each the answer', async () => {
+            const { provider, probes }: Probed = providerProbing('row');
+            const connections = await Promise.all([provider.connect(), provider.connect(), provider.connect()]);
+            expect(connections.map(stored)).toEqual([true, true, true]);
+            expect(probes()).toEqual(1);
+        });
+
+        it('should not ask before the block made the graph, and ask on the connection that next makes it', async () => {
+            const { provider, probes }: Probed = providerProbing('row', '55P03');
+            await expect(provider.connect()).rejects.toMatchObject({ code: '55P03' });
+            expect(probes()).toEqual(0);
+            expect(stored(await provider.connect())).toBe(true);
+            expect(probes()).toEqual(1);
+        });
+
+        it('should ask where the store refused the block for good, and hand the connection out', async () => {
+            const warn = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+            const { provider, probes }: Probed = providerProbing('error', '42501');
+            expect(stored(await provider.connect())).toBe(false);
+            expect(probes()).toEqual(1);
+            warn.mockRestore();
         });
 
         it("should have the probe call the graph's function, and the compiler call it only where it is set", () => {
