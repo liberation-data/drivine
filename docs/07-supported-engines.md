@@ -91,8 +91,10 @@ compares two lists or maps that may hold a null (see the notes in
 [Cypher on Oracle and Postgres](#cypher-on-oracle-and-postgres)), `<graph>_era` and `<graph>_era_date`, which
 renumber a year before 1 between Cypher's numbering and Oracle's as a date or a moment is read and written,
 `<graph>_temporal_arith`, which works out `+`, `-`, `*` and `/` of a temporal value read from the store,
-`<graph>_list_text`, which writes a list's text for `toString()`, and `<graph>_text_float`, which reads a text for
-`toFloat()` as Neo4j does (`'1_000'`, `'0x10'`, `'1.5F'`). Making them
+`<graph>_list_text`, which writes a list's text for `toString()`, `<graph>_text_float`, which reads a text for
+`toFloat()` as Neo4j does (`'1_000'`, `'0x10'`, `'1.5F'`), and `<graph>_fail`, which fails a statement refused only as a
+row reaches the refusal (`keys()` of a list, arithmetic of a truth value, a read of a node the statement deleted) with
+`ORA-20419` and the refusal's own message. Making them
 takes `CREATE PROCEDURE`, which the `RESOURCE` role grants, as well as the `CREATE TABLE` the tables take. A store an
 earlier version made gains those it lacks the next time a connection to the graph first connects. Where the user that
 makes the graph may not make a function, the graph is made without them, and Drivine logs a warning once for the graph
@@ -106,7 +108,10 @@ Without the era functions, a statement gives
 the same rows, renumbering a year inline, but Oracle takes longer to plan one of temporal arithmetic: seconds, and over
 a minute for a moment two `CALL`s deep. Without `<graph>_temporal_arith` or `<graph>_list_text`, which the compiler
 calls or not together, a Cypher statement works out temporal arithmetic and writes a list's text inline, which Oracle
-takes longer to plan. A statement of the query DSL that would call one the session may not call is refused, saying
+takes longer to plan. Without `<graph>_fail`, such a refusal fails the same statements at the same rows by reading its
+message as a number: `ORA-01722`, which names only the message's first character
+([drivine-cypher-spec#400](https://github.com/liberation-data/drivine-cypher-spec/issues/400)); ensure the graph once to
+have the message. A statement of the query DSL that would call one the session may not call is refused, saying
 which (see the notes below).
 
 **A graph an earlier Drivine wrote.** Oracle, Postgres and SQLite hold each value in store layout 2, as the shared
@@ -258,7 +263,12 @@ it only plain SQL. A user who may only read connects to a graph that is already 
 earlier Drivine made lacks `<graph>_to_float`, which `toFloat()` of a text calls, until a user who may make functions
 first connects to it: until then a user who may not is warned on connecting, and a statement that calls it fails saying
 so (`toString()` of a list is written where it is read, and needs no `<graph>_list_text`; see
-[store layout 18](https://drivine.org/store-layout/18/)). Postgres is a
+[store layout 18](https://drivine.org/store-layout/18/)). A statement refused only as a row reaches the refusal
+(`keys()` of a list, arithmetic of a truth value, a read of a node the statement deleted) fails with the refusal's own
+message once the store has `<graph>_fail`, which ensuring the graph makes where the user may make a function; a store
+without it, made before it and not ensured since, or a user without `EXECUTE` on it, fails the same statements at the
+same rows with `invalid input syntax for type integer: "<message> …"`, the message cast to a number
+([drivine-cypher-spec#400](https://github.com/liberation-data/drivine-cypher-spec/issues/400)). Postgres is a
 graph store like the others, so a schema catalog that names no database applies to it too, and makes its indexes at
 startup: to keep a database you use only for plain SQL free of them, narrow the catalog with `.forDatabase(...)`.
 

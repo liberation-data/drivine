@@ -28,6 +28,12 @@ export interface SharedGraph {
     eraStored?: boolean;
     /** Whether the graph's stored functions of temporal arithmetic and a list's text may be called (Oracle). */
     temporalArithmeticStored?: boolean;
+    /**
+     * Whether a refusal as a row reaches it calls the graph's `<graph>_fail`, which fails with the compiler's message
+     * (Postgres and Oracle, drivine-cypher-spec#400). Left out, it doesn't: the statement fails by reading the message as
+     * a number, and the store's error names its first characters only.
+     */
+    failStored?: boolean;
     indexedProperties?: ReadonlyArray<readonly [string, string]>;
 }
 
@@ -97,6 +103,12 @@ export class SharedCypherCompiler implements CypherCompiler {
      * which the one flag gates (Oracle, drivine-cypher-spec#346).
      */
     callsStoredTemporalArithmetic = false;
+    /**
+     * Whether the last statement compiled calls the graph's `<graph>_fail`, as a refusal reaches a row: read from its SQL,
+     * as drivine4j reads it, since the compiler may write a failure into SQL it then sets aside, which Oracle's flag
+     * still counts (drivine-cypher-spec#400).
+     */
+    callsStoredFail = false;
 
     private readonly logger = new DrivineLogger(SharedCypherCompiler.name);
 
@@ -123,6 +135,9 @@ export class SharedCypherCompiler implements CypherCompiler {
         this.callsStoredNullsEqual = answer.storedFunctions?.nullsEqual ?? false;
         this.callsStoredEra = answer.storedFunctions?.era ?? false;
         this.callsStoredTemporalArithmetic = answer.storedFunctions?.temporalArithmetic ?? false;
+        this.callsStoredFail =
+            (answer.storedFunctions?.fail ?? this.store === 'postgres') &&
+            answer.sql.includes(`${this.graph.name}_fail(`);
         return {
             sql: answer.sql,
             parameters: counts(decoded(answer.parameters), parameters),
@@ -371,7 +386,8 @@ function searchAnswer(request: Record<string, any>): SearchAnswer {
 /** The graph as the request has it: Oracle's options only on Oracle, where they mean something. */
 function graphJson(store: SharedStore, graph: SharedGraph): Record<string, any> {
     if (store !== 'oracle') {
-        return { name: graph.name };
+        // Only where it is asked for, so a request without it is as it was.
+        return store === 'postgres' && graph.failStored ? { name: graph.name, failStored: true } : { name: graph.name };
     }
     return {
         name: graph.name,
@@ -393,6 +409,7 @@ function graphJson(store: SharedStore, graph: SharedGraph): Record<string, any> 
         nullsEqualStored: graph.nullsEqualStored ?? true,
         eraStored: graph.eraStored ?? true,
         temporalArithmeticStored: graph.temporalArithmeticStored ?? true,
+        ...(graph.failStored ? { failStored: true } : {}),
         indexedProperties: (graph.indexedProperties ?? []).map(([label, property]) => [label, property])
     };
 }
@@ -403,7 +420,7 @@ interface Answer {
     setup?: string[];
     warnings?: string[];
     nonFinite?: boolean;
-    storedFunctions?: { nullsEqual?: boolean; era?: boolean; temporalArithmetic?: boolean };
+    storedFunctions?: { nullsEqual?: boolean; era?: boolean; temporalArithmetic?: boolean; fail?: boolean };
 }
 
 /** The compiler's answer, read: a whole number past 2^53 as a `bigint`, as Drivine binds a count of the Neo4j driver's Integer. */
