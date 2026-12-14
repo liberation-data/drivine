@@ -5,6 +5,7 @@ import { DrivineLogger } from '@/logger';
 import { EventEmitter } from 'events';
 import * as StoreLayout from '@/backend/sql/StoreLayout';
 import { STORE_LAYOUT_URL } from '@/connection/StoreLayout';
+import { PostgresStoredFunctions } from '@/backend/postgres/PostgresStoredFunctions';
 
 /** A pooled client as node-postgres gives one: it says, as an 'error', that the server ended its session. */
 const pooledClient = <T extends object>(client: T): T & EventEmitter => Object.assign(new EventEmitter(), client);
@@ -75,6 +76,18 @@ describe('PostgresConnectionProvider', () => {
             expect(warn).toHaveBeenCalledTimes(1);
             warn.mockRestore();
         }
+    });
+
+    it("should have every session ask again whether the store keeps the graph's function of failure once the block made it, and not where it was refused", async () => {
+        const warn = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        const ensured = jest.spyOn(PostgresStoredFunctions, 'ensured');
+        await expect(providerFailing().provider.connect()).resolves.toBeDefined();
+        expect(ensured.mock.calls).toEqual([['pg_first']]);
+        ensured.mockClear();
+        await expect(providerFailing('42501').provider.connect()).resolves.toBeDefined();
+        expect(ensured).not.toHaveBeenCalled();
+        ensured.mockRestore();
+        warn.mockRestore();
     });
 
     it('should check again on a new provider over the same store', async () => {
