@@ -8,11 +8,12 @@ import { PostgresCursor } from '@/connection/postgres/PostgresCursor';
 import { StatementLogger } from '@/logger/StatementLogger';
 import { DrivineLogger } from '@/logger';
 import { PostgresSpecCompiler } from '@/connection/postgres/PostgresSpecCompiler';
-import { CompiledSpecification, compiledSpecification } from '@/cypher/CompiledSpecification';
+import { CompiledSpecification, compiledSpecification, cypherParameters } from '@/cypher/CompiledSpecification';
 import { nonFiniteTypes, exactIntegerTypes, TypeParsers } from '@/connection/postgres/PostgresNonFinite';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
 import { missingStoreFunction } from '@/connection/StoreLayout';
+import { PostgresStoredFunctions } from '@/backend/postgres/PostgresStoredFunctions';
 
 const PgCursor = require('pg-cursor');
 
@@ -41,10 +42,7 @@ export class PostgresConnection implements Connection {
      */
     async query<T>(spec: QuerySpecification<T>): Promise<any[]> {
         const given = spec.finalizedCopy('SQL');
-        const cypher =
-            given.statement.language === 'CYPHER'
-                ? compiledSpecification(given, new SharedCypherCompiler('postgres', { name: this.graph }))
-                : undefined;
+        const cypher = given.statement.language === 'CYPHER' ? await this.compiled(given) : undefined;
         return this.run(spec, cypher?.spec ?? given, cypher);
     }
 
@@ -90,6 +88,23 @@ export class PostgresConnection implements Connection {
         return Promise.resolve();
     }
 
+    /**
+     * The Cypher statement `given` compiled for Postgres. A refusal as a row reaches it calls the graph's `<graph>_fail`,
+     * which fails with the compiler's message alone (drivine-cypher-spec#400), where the statement has one and the store
+     * keeps the function: asked only of such a statement, which is compiled again to cast the message to a number, as
+     * before, where it doesn't. See {@link PostgresStoredFunctions}.
+     */
+    private async compiled<T>(given: QuerySpecification<T>): Promise<CompiledSpecification<T>> {
+        // Read once, for both compiles: an iterator in them gives its items only once (#662).
+        const parameters = cypherParameters(given);
+        const compiler = new SharedCypherCompiler('postgres', { name: this.graph, failStored: true });
+        const compiled = compiledSpecification(given, compiler, parameters);
+        if (!compiler.callsStoredFail || (await PostgresStoredFunctions.fail(this.client, this.graph))) {
+            return compiled;
+        }
+        return compiledSpecification(given, new SharedCypherCompiler('postgres', { name: this.graph }), parameters);
+    }
+
     private async run<T>(
         spec: QuerySpecification<T>,
         finalizedSpec: QuerySpecification<T>,
@@ -122,13 +137,28 @@ export class PostgresConnection implements Connection {
                   })
                 : await this.client.query(compiledSpec.statement, compiledSpec.parameters);
         } catch (e) {
-            // A store made before the text's float function, toFloat()'s, says what to do about it: of a Cypher
-            // statement, or of the object manager's own, whose fragment of a query DSL
-            // order by div() calls the text's float.
-            throw ((cypher || finalizedSpec._exactIntegers) && missingStoreFunction(e, this.graph, spec)) || e;
+            throw this.failure(e, spec, finalizedSpec, cypher !== undefined);
         }
         logger.log(spec, hrStart);
         const rows = cypher ? result.rows.map((it) => it.result) : result.rows;
         return this.resultMapper.mapQueryResults<T>(rows, finalizedSpec);
+    }
+
+    /**
+     * What a statement that failed with `e` throws. A store made before the text's float function, toFloat()'s, says
+     * what to do about it: of a Cypher statement, or of the object manager's own, whose fragment of a query DSL order by
+     * div() calls the text's float. The graph's `<graph>_fail`, found before and dropped or revoked since, is asked of
+     * again by the next statement (see {@link PostgresStoredFunctions}).
+     */
+    private failure<T>(
+        e: unknown,
+        spec: QuerySpecification<T>,
+        finalizedSpec: QuerySpecification<T>,
+        compiled: boolean
+    ): unknown {
+        if (compiled && PostgresStoredFunctions.gone(e, this.graph)) {
+            PostgresStoredFunctions.dropped(this.graph);
+        }
+        return ((compiled || finalizedSpec._exactIntegers) && missingStoreFunction(e, this.graph, spec)) || e;
     }
 }

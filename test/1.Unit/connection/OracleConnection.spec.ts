@@ -15,15 +15,16 @@ import { QuerySpecification } from '@/query/QuerySpecification';
 
 /**
  * A session whose check of the graph's nulls_equal gives `check`, of its era functions `era`, of its temporal
- * arithmetic `arithmetic`, of its list's text `listText` and of its text's float `textFloat`, and whose every other
- * statement gives no rows.
+ * arithmetic `arithmetic`, of its list's text `listText`, of its text's float `textFloat` and of its function of failure
+ * `fail`, and whose every other statement gives no rows.
  */
 function session(
     check: 'found' | number,
     era: 'found' | number = 'found',
     arithmetic: 'found' | number = 'found',
     listText: 'found' | number = 'found',
-    textFloat: 'found' | number = 'found'
+    textFloat: 'found' | number = 'found',
+    fail: 'found' | number = 'found'
 ): { execute: jest.Mock } {
     const outcome = async (it: 'found' | number): Promise<unknown> =>
         it === 'found'
@@ -37,7 +38,8 @@ function session(
         ["_text_float('1')", textFloat],
         ["_era('0000-01-01')", era],
         ["_temporal_arith('+', JSON(", arithmetic],
-        ["_list_text(JSON('[1]'))", listText]
+        ["_list_text(JSON('[1]'))", listText],
+        ['_fail(NULL)', fail]
     ];
     return {
         execute: jest.fn(async (sql: string) => {
@@ -140,6 +142,44 @@ describe('OracleConnection', () => {
         expect(statement).not.toContain(`${g}_nulls_equal(`);
         expect(statement).not.toContain(`${g}_text_float(`);
     });
+
+    it.each([
+        ['call', 'found' as const],
+        ['not call', 904]
+    ])(
+        "should %s the store's function of failure for a refusal as a row reaches it, as the session may call it",
+        async (_, fail) => {
+            const g = graph();
+            const it = session('found', 'found', 'found', 'found', 'found', fail);
+            const text = 'MATCH (n:T) RETURN keys(collect(n.vn)[0])';
+            await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(cypher(text));
+            const run = it.execute.mock.calls.map(([sql]) => sql as string);
+            expect(run.filter((sql) => sql.includes(`${g}_fail(NULL)`))).toHaveLength(1);
+            expect(run[run.length - 1]!.includes(`${g}_fail(`)).toBe(fail === 'found');
+        }
+    );
+
+    it.each([
+        ['call', 'found' as const],
+        ['not call', 904]
+    ])(
+        'should %s the function of failure that a statement compiled again without the others newly calls, as the session may call it',
+        async (_, fail) => {
+            // Without the list's text, toString() of a date is written inline, and refuses a row the store can't hold.
+            const g = graph();
+            const text = 'MATCH (n:T) RETURN toString(n.day)';
+            const first = new SharedCypherCompiler('oracle', { name: g, failStored: true });
+            first.compile(text);
+            expect(first.callsStoredFail).toBe(false);
+            const it = session('found', 'found', 904, 904, 'found', fail);
+            await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(cypher(text));
+            const run = it.execute.mock.calls.map(([sql]) => sql as string);
+            expect(run.filter((sql) => sql.includes(`${g}_fail(NULL)`))).toHaveLength(1);
+            const statement = run[run.length - 1]!;
+            expect(statement).not.toContain(`${g}_list_text(`);
+            expect(statement.includes(`${g}_fail(`)).toBe(fail === 'found');
+        }
+    );
 
     it('should bind an iterator in a parameter as its items when it compiles again, as the first compile does (#662)', async () => {
         function* ids(): Generator<string> {

@@ -12,6 +12,7 @@ import { FirstConnection } from '@/connection/FirstConnection';
 import { ddlDeadlocked, whenNotContended } from '@/manager/Contention';
 import { QuerySpecification } from '@/query/QuerySpecification';
 import { INSPECT, maskedProperties, printable } from '@/connection/Masking';
+import { PostgresStoredFunctions } from '@/backend/postgres/PostgresStoredFunctions';
 import { ensuringRefused } from '@/connection/StoreLayout';
 
 /** Connections to Postgres, from a pool of its own, through `pg`. */
@@ -70,7 +71,10 @@ export class PostgresConnectionProvider implements ConnectionProvider {
                     runOn(new PostgresConnection(it, new PostgresResultMapper(), graph.name))
                 );
                 try {
-                    return await whenNotContended(async () => it.query(graph.ensuring), ddlDeadlocked);
+                    const made = await whenNotContended(async () => it.query(graph.ensuring), ddlDeadlocked);
+                    // Ensured, the store has <graph>_fail where the user may make it: asked again.
+                    PostgresStoredFunctions.ensured(graph.name);
+                    return made;
                 } catch (e) {
                     // A store of an earlier version, and a user who may not bring it up to date, says what to do. A
                     // graph not made at all is of no earlier version: its user may simply not make tables.
@@ -98,6 +102,7 @@ export class PostgresConnectionProvider implements ConnectionProvider {
     async prepareUnjudged(connection: Connection): Promise<void> {
         const graph = new PostgresGraph(this.graphName);
         await whenNotContended(async () => connection.query(new QuerySpecification(graph.ensuring)), ddlDeadlocked);
+        PostgresStoredFunctions.ensured(graph.name);
     }
 
     async end(): Promise<void> {

@@ -112,6 +112,28 @@ export class OracleStoredFunctions {
         );
     }
 
+    /**
+     * Whether `connection` may call the function the graph `graph` fails a statement by, with the compiler's message, as
+     * a row reaches a refusal (drivine-cypher-spec#400), as {@link nullsEqual} asks of its own. A store made before the
+     * module had it gains it when it is next ensured; until then such a statement fails by reading the message as a
+     * number, and Oracle's `ORA-01722` names only its first character. drivine4j's `OracleStoredFunctions.fail`.
+     *
+     * @param database the database and the user the session is of, which with the graph keys what is remembered
+     * @throws where calling it fails for any reason but there being no function it may call
+     */
+    static async fail(connection: Executes, database: string, graph: string): Promise<boolean> {
+        return this.asked(
+            connection,
+            database,
+            graph,
+            `${graph}_fail`,
+            probe(graph, 'failStored'),
+            'Until the graph is ensured by such a user, a Cypher statement refused as a row reaches the refusal fails ' +
+                "with ORA-01722, which names only the first character of the refusal's message, and not with ORA-20419 " +
+                'and the message.'
+        );
+    }
+
     /** Asks again, of every session, whether it may call the functions of `graph`: it has just been ensured. */
     static ensured(graph: string): void {
         for (const key of [...this.absent.keys()]) {

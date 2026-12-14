@@ -113,13 +113,15 @@ export class OracleConnection implements Connection {
      * The Cypher statement `given` compiled for Oracle, with the graph's labelled indexes, so a key equality is read
      * through its index (see {@link OracleIndexedProperties}), calling the functions the graph's store keeps where the
      * statement needs one and the session may call it, and compiled again to call none of those it may not: see
-     * {@link OracleStoredFunctions}.
+     * {@link OracleStoredFunctions}. A refusal as a row reaches it calls the graph's `<graph>_fail`, so Oracle fails with
+     * `ORA-20419` and the compiler's message rather than `ORA-01722` (drivine-cypher-spec#400), where the session may
+     * call it.
      */
     private async compiled<T>(given: QuerySpecification<T>): Promise<CompiledSpecification<T>> {
         // Read once, for both compiles: an iterator in them gives its items only once (#662).
         const parameters = cypherParameters(given);
         const indexedProperties = await OracleIndexedProperties.of(this.connection, this.database, this.graph);
-        const compiler = new SharedCypherCompiler('oracle', { name: this.graph, indexedProperties });
+        const compiler = new SharedCypherCompiler('oracle', { name: this.graph, indexedProperties, failStored: true });
         const compiled = compiledSpecification(given, compiler, parameters);
         // Each is asked of apart: a store an earlier version made may have the one and not the others. nulls_equal's
         // flag gates the text's float, toFloat()'s, too (drivine-cypher-spec#624).
@@ -133,20 +135,32 @@ export class OracleConnection implements Connection {
         const temporalArithmetic =
             !compiler.callsStoredTemporalArithmetic ||
             (await OracleStoredFunctions.temporalArithmetic(this.connection, this.database, this.graph));
-        if (nullsEqual && era && temporalArithmetic) {
+        // Asked once at most, and only of a statement that calls it.
+        let failCallable: boolean | undefined;
+        const mayFail = async (): Promise<boolean> =>
+            (failCallable ??= await OracleStoredFunctions.fail(this.connection, this.database, this.graph));
+        const fail = !compiler.callsStoredFail || (await mayFail());
+        if (nullsEqual && era && temporalArithmetic && fail) {
             return compiled;
         }
-        return compiledSpecification(
-            given,
-            new SharedCypherCompiler('oracle', {
+        const again = (failStored: boolean): [SharedCypherCompiler, CompiledSpecification<T>] => {
+            const recompiler = new SharedCypherCompiler('oracle', {
                 name: this.graph,
                 indexedProperties,
                 nullsEqualStored: nullsEqual,
                 eraStored: era,
-                temporalArithmeticStored: temporalArithmetic
-            }),
-            parameters
-        );
+                temporalArithmeticStored: temporalArithmetic,
+                failStored
+            });
+            return [recompiler, compiledSpecification(given, recompiler, parameters)];
+        };
+        const [recompiler, recompiled] = again(fail);
+        // Compiled without a function it calls, a statement may refuse a row where it didn't, as a year read inline that
+        // the store can't hold: it calls the function of failure only where the session may call it.
+        if (!fail || !recompiler.callsStoredFail || (await mayFail())) {
+            return recompiled;
+        }
+        return again(false)[1];
     }
 
     /**
