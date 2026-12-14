@@ -255,9 +255,9 @@ The graph's name names tables, so it is letters, digits and underscores, begins 
 characters; Postgres folds it to lower case. The tables are made on the first connection, when they are not there, as on
 Oracle, whichever manager is first: a database you connect to through Drivine gets the graph's tables, even if you send
 it only plain SQL. A user who may only read connects to a graph that is already there and up to date. A graph an
-earlier Drivine made lacks `<graph>_to_float`, which `toFloat()` of a text calls, and one made before layout 17 lacks
-`<graph>_list_text` too, which `toString()` of a list calls, until a user who may make functions first connects to it:
-until then a user who may not is warned on connecting, and a statement that calls one fails saying so (see
+earlier Drivine made lacks `<graph>_to_float`, which `toFloat()` of a text calls, until a user who may make functions
+first connects to it: until then a user who may not is warned on connecting, and a statement that calls it fails saying
+so (`toString()` of a list is written where it is read, and needs no `<graph>_list_text`; see
 [store layout 18](https://drivine.org/store-layout/18/)). Postgres is a
 graph store like the others, so a schema catalog that names no database applies to it too, and makes its indexes at
 startup: to keep a database you use only for plain SQL free of them, narrow the catalog with `.forDatabase(...)`.

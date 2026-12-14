@@ -687,8 +687,7 @@ describe('The Cypher compiler refuses', () => {
                     'MATCH (p:Person) RETURN p.name AS n UNION MATCH (m:Movie) WHERE count(*) > 1 RETURN m.title AS n',
                     'count(*)'
                 ],
-                // drivine4j's #497 (#496 here): a WITH whose only aggregate is in its WHERE groups nothing; in the WHERE of one
-                // that groups, a pattern's own WHERE or body holds none either.
+                // drivine4j's #497 (#496 here): a WITH whose only aggregate is in its WHERE groups nothing.
                 [
                     'UNWIND [1, 2] AS i CALL (i) { UNWIND [i, i] AS x WITH x WHERE count(*) > 1 RETURN x } RETURN x',
                     'count(*)'

@@ -122,8 +122,8 @@ export class PostgresConnection implements Connection {
                   })
                 : await this.client.query(compiledSpec.statement, compiledSpec.parameters);
         } catch (e) {
-            // A store made before the list's text function, toString()'s, or the text's float, toFloat()'s, says what
-            // to do about it: of a Cypher statement, or of the object manager's own, whose fragment of a query DSL
+            // A store made before the text's float function, toFloat()'s, says what to do about it: of a Cypher
+            // statement, or of the object manager's own, whose fragment of a query DSL
             // order by div() calls the text's float.
             throw ((cypher || finalizedSpec._exactIntegers) && missingStoreFunction(e, this.graph, spec)) || e;
         }
