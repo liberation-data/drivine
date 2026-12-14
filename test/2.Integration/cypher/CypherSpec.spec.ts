@@ -2034,14 +2034,12 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
                 }
             }
             expect(differing).toEqual([]);
-            // A sum of a text is refused, as Cypher refuses one: on a SQL store by the compiled statement, which names it on
-            // SQLite and Postgres; Oracle fails it with ORA-01722, the refusal's text read as a number.
+            // A sum of a text is refused, as Cypher refuses one: on a SQL store by the compiled statement, which names it,
+            // on Postgres and Oracle through the store's <graph>_fail (drivine-cypher-spec#400).
             const text = "UNWIND ['0.5', 2] AS x RETURN toString(sum(x))";
             await expect(query(text)).rejects.toThrow(
                 store.type === DatabaseType.NEO4J
                     ? 'can only handle numerical values'
-                    : store.type === DatabaseType.ORACLE
-                    ? 'ORA-01722'
                     : 'sum() and avg() take integers, floats and durations alone'
             );
             // Not compiled to SQL yet, so they give no integer for a float.
