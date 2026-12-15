@@ -383,7 +383,7 @@ describe('SharedCypherCompiler', () => {
     it.each(STORES)(
         'refuses a statement naming a parameter bound to undefined on %s, as Neo4j, and takes one bound to null',
         (store) => {
-            // The Neo4j driver leaves an undefined parameter out, where Drivine 3.x bound it as null (docs/20-upgrading-to-4.md).
+            // The Neo4j driver leaves an undefined parameter out, where Drivine 3.x bound it as null (see the GitHub Releases, Drivine 4.0).
             const compiler = new SharedCypherCompiler(store, { name: 'g' });
             const cypher = 'MATCH (n:P) WHERE n.name = $name RETURN n';
             expect(() => compiler.compile(cypher, { name: undefined })).toThrow(

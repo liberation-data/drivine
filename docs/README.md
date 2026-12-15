@@ -20,7 +20,7 @@ The Drivine for TypeScript guide, a file per section. It is also on [drivine.org
 - [Feedback](17-feedback.md)
 - [Building from Source](18-building-from-source.md)
 - [License](19-license.md)
-- [Upgrading to 4.0](20-upgrading-to-4.md)
-- [Upgrading to 5.0](21-upgrading-to-5.md)
-- [Upgrading to 6.0](22-upgrading-to-6.md)
+- [Breaking changes](20-breaking-changes.md)
 - [Migrating a graph from store layout 1 to layout 2](23-migrating-a-store-layout.md)
+
+What each release changes, version to version, is in the [GitHub Releases](https://github.com/liberation-data/drivine/releases).
