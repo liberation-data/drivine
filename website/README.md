@@ -4,9 +4,12 @@ The site at [drivine.org](https://drivine.org/), built with
 [Starlight](https://starlight.astro.build) and published by `.github/workflows/website.yml`.
 
 - `src/pages/index.astro`: the landing page. Its footer ends with the elements strip, Liberation Data's projects as the
-  four elements of Embabel Worlds (Water: Drivine, lit here); fornax4j.org's landing page has the same strip, so a
-  change to one goes to both. The top bar's crumb home to liberation-data.com is the same on fornax4j.org and Desk: a
-  change to one goes to all three.
+  four elements of Embabel Worlds (Water: Drivine, lit here). `src/components/elements-footer/` is a copy of the
+  strip's one source, the Liberation Data site's `shared/elements-footer/` (its README says how to copy it again):
+  change it there, not here. `scripts/check-elements-footer.mjs`, run by `.github/workflows/website.yml`, fails a pull
+  request while the copy differs from the source on its `master` in the line, the links, the names or the marks; on a
+  push or the daily build it only warns, so the deploy goes ahead. The top bar's crumb
+  home to liberation-data.com is the same on fornax4j.org and Desk: a change to one goes to all three.
 - `public/video/`: the landing page's explainer. The page plays it in YouTube's embed while `PLAY_ON_YOUTUBE` in
   `src/pages/index.astro` is true, and from these files when it's false (YouTube served it at 240p in some browsers for
   its first weeks; it plays 1080p now). They're built and served either way. `drivine-explainer.mp4` is re-encoded from
