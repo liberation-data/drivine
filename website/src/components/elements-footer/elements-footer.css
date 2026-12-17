@@ -1,0 +1,27 @@
+/* elements-footer: the strip at the foot of each Liberation Data site, its projects as the four elements of Embabel
+   Worlds. Vendored from liberation-data/liberation-data.github.io, shared/elements-footer/ at c482be6b3836db2b35f8003736fe473b77f91dc0; change it there,
+   not here (README.md). A site sets its colours as custom properties on its footer; each falls back to the home site's:
+   --elements-rule (the line above), --elements-quiet (the sentence, and the unlit marks), --elements-text (the
+   sentence's links and the projects' names), --elements-hover (a link under the pointer or focused, and its focus
+   ring), --elements-lit-text (the lit project's name), and
+   --elements-fire, --elements-water, --elements-air, --elements-earth (each element's mark when lit, or tinted). */
+/* .wrap.elements, so the strip's gap and alignment win over the site's own footer .wrap in either stylesheet order. */
+footer .wrap.elements { margin-top: 44px; padding-top: 28px; border-top: 1px solid var(--elements-rule, rgba(196, 207, 220, 0.14)); display: flex; flex-wrap: wrap; gap: 20px 40px; align-items: center; justify-content: space-between; }
+footer .elements p { margin: 0; font-size: 14px; color: var(--elements-quiet, #8b9bb0); }
+footer .elements p a { color: var(--elements-text, #c4cfdc); text-decoration: underline; text-underline-offset: 3px; }
+footer .elements p a:hover, footer .elements p a:focus-visible { color: var(--elements-hover, #fff); }
+footer .elements a:focus-visible { outline: 2px solid var(--elements-hover, #fff); outline-offset: 2px; border-radius: 2px; }
+footer .elements ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px 32px; }
+footer .elements li a { display: flex; align-items: center; gap: 10px; color: var(--elements-quiet, #8b9bb0); text-decoration: none; }
+footer .elements svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+footer .elements b { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
+footer .elements small { display: block; font-size: 14px; color: var(--elements-text, #c4cfdc); }
+footer .elements li a:hover, footer .elements li a:hover small, footer .elements li a:focus-visible, footer .elements li a:focus-visible small { color: var(--elements-hover, #fff); text-decoration: none; }
+/* Each element's class is prefixed, so a site's own .fire or .water can't reach into the strip. */
+footer .elements .elements-fire { --elements-own: var(--elements-fire, #f39a3d); }
+footer .elements .elements-water { --elements-own: var(--elements-water, #4cc4d4); }
+footer .elements .elements-air { --elements-own: var(--elements-air, #9fd0ff); }
+footer .elements .elements-earth { --elements-own: var(--elements-earth, #a5c97f); }
+/* The lit element is this site's own; tinted (the home site's) gives every element its colour and lights none. */
+footer .elements li.here a, footer .elements.tinted li a, footer .elements.tinted li a:hover, footer .elements.tinted li a:focus-visible { color: var(--elements-own); }
+footer .elements li.here small { color: var(--elements-lit-text, #fff); }
