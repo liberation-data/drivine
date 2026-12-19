@@ -357,3 +357,54 @@ describe('sessionOptions', () => {
         });
     });
 });
+
+/** The options the provider's pool opens each connection with, as `pg` reads them from the pool's config. */
+describe("PostgresConnectionProvider's pool", () => {
+    const poolOptions = (options?: string): string =>
+        ((new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, { options }, 'pg_pool') as any).pool.options as {
+            options: string;
+        }).options;
+
+    const withPgOptions = (value: string | undefined, run: () => void): void => {
+        const before = process.env.PGOPTIONS;
+        if (value === undefined) {
+            delete process.env.PGOPTIONS;
+        } else {
+            process.env.PGOPTIONS = value;
+        }
+        try {
+            run();
+        } finally {
+            if (before === undefined) {
+                delete process.env.PGOPTIONS;
+            } else {
+                process.env.PGOPTIONS = before;
+            }
+        }
+    };
+
+    it("should open with the module's session, then the user's own options", () => {
+        withPgOptions(undefined, () => {
+            expect(poolOptions()).toEqual('-c jit_above_cost=-1');
+            expect(poolOptions('-c statement_timeout=5')).toEqual('-c jit_above_cost=-1 -c statement_timeout=5');
+        });
+    });
+
+    /**
+     * `pg` reads PGOPTIONS only where the config gives no options, so the module's would hide it: the provider takes it
+     * as the user's own, as `pg` would, and a ConnectionProviderBuilder, which passes no options, keeps it.
+     */
+    it("should keep PGOPTIONS where the user passes no options, and the user's options over it", () => {
+        withPgOptions('-c search_path=other', () => {
+            expect(poolOptions()).toEqual('-c jit_above_cost=-1 -c search_path=other');
+            expect(poolOptions('')).toEqual('-c jit_above_cost=-1 -c search_path=other');
+            expect(poolOptions('-c statement_timeout=5')).toEqual('-c jit_above_cost=-1 -c statement_timeout=5');
+        });
+    });
+
+    it("should refuse a graph name that can't name the graph's tables, before it builds a pool", () => {
+        expect(() => new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, {}, 'not a name')).toThrow(
+            /graph/i
+        );
+    });
+});

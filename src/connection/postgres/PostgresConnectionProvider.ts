@@ -42,9 +42,10 @@ export class PostgresConnectionProvider implements ConnectionProvider {
         this.connectionProperties = maskedProperties({ ...connectionProperties });
         // Refuses a name that can't name the graph's tables now, rather than at the first statement.
         new PostgresGraph(this.graphName);
+        // `pg` reads PGOPTIONS only where the config gives no options, so it is the user's own where they pass none.
         this.pool = new Pool({
             ...connectionProperties,
-            options: sessionOptions(this.graphName, connectionProperties.options)
+            options: sessionOptions(this.graphName, connectionProperties.options || process.env.PGOPTIONS)
         });
         // An idle session the server ends (a restart, a failover, a session killed, an idle timeout) is dropped by the
         // pool, which says so as an 'error': unheard, Node would end the process for it.
