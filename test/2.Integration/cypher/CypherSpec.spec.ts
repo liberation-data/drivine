@@ -2041,13 +2041,19 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
                     ? 'can only handle numerical values'
                     : 'sum() and avg() take integers, floats and durations alone'
             );
-            // Not compiled to SQL yet, so they give no integer for a float.
-            const uncompiled: [string, any][] = [
+            // A percentile gives a float for floats, and the integer it picks for integers, on each store.
+            const percentiles: [string, any][] = [
                 ['UNWIND [2.0, 3.0] AS x RETURN toString(percentileDisc(x, 0.5))', '2.0'],
                 ['UNWIND [1.0, 3.0] AS x RETURN toString(percentileCont(x, 0.5))', '2.0'],
-                ['UNWIND [1.0, 3.0] AS x RETURN toString(stDevP(x))', '1.0'],
-                ['UNWIND [1.0, 3.0] AS x RETURN stDev(x)', 1.4142135623730951],
                 ['UNWIND [1, 3] AS x RETURN toString(percentileDisc(x, 0.5))', '1']
+            ];
+            for (const [statement, value] of percentiles) {
+                expect([statement, await query(statement)]).toEqual([statement, [value]]);
+            }
+            // Not compiled to SQL yet, so they give no integer for a float.
+            const uncompiled: [string, any][] = [
+                ['UNWIND [1.0, 3.0] AS x RETURN toString(stDevP(x))', '1.0'],
+                ['UNWIND [1.0, 3.0] AS x RETURN stDev(x)', 1.4142135623730951]
             ];
             for (const [statement, value] of uncompiled) {
                 if (store.type === DatabaseType.NEO4J) {
