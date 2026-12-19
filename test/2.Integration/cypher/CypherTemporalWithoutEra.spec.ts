@@ -103,13 +103,24 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
     ]);
 
     /**
-     * The steps that give a wrong answer here, without the era functions, and pass where the store keeps them, so they
-     * are held in this suite alone: a duration past 2^53 seconds scaled by a float is worked out exactly, not in doubles
-     * as Neo4j works it out (`duration({seconds: 9007199254740993}) * 1.0` ends 33S, where it ends 32S;
-     * drivine-cypher-spec#871). Each is run and must still fail, so its hold is taken out once #871 is fixed.
+     * The steps of a case that fail here, without the era functions, by how each fails, and the issue that tracks it. Each
+     * is run and must fail as it says, so a hold is taken out once its issue is fixed, and a step that fails some other way
+     * still fails the test; the case's other steps are checked as usual.
+     *
+     * "A duration multiplied or divided by a number" (drivine-cypher-spec#254, v0.67.0):
+     * - step 5 gives a wrong answer: a duration past 2^53 seconds scaled by a float is worked out exactly, not in doubles
+     *   as Neo4j works it out, `...36M33S` where it is `...36M32S` (drivine-cypher-spec#871);
+     * - step 8, a duration divided by a parameter of 0.0, fails with Oracle's own ORA-01476, where Neo4j gives `PT0S`
+     *   (#968);
+     * - the steps of a duration read from the store are refused by name, as drivine4j refuses them (#967,
+     *   liberation-data/drivine4j#1004).
      */
-    const HELD_FOR_871: Record<string, number[]> = {
-        'A duration multiplied or divided by a number, as Neo4j works it out': [5]
+    const HELD_WITHOUT_ERA: Record<string, Record<number, RegExp>> = {
+        'A duration multiplied or divided by a number, as Neo4j works it out': {
+            5: /step 5, on oracle/,
+            8: /ORA-01476/,
+            ...Object.fromEntries([17, 20, 21, 22, 23, 24, 25, 27, 30, 31, 33].map((step) => [step, /ORA-20419/]))
+        }
     };
 
     const spec = loadSpec('temporal.yaml');
@@ -126,8 +137,9 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
                         const checked = check('temporal.yaml', cypherCase, i, 'oracle', async (step) =>
                             query(step.cypher, step.parameters ?? {})
                         );
-                        if (HELD_FOR_871[cypherCase.name]?.includes(i + 1)) {
-                            await expect(checked).rejects.toThrow();
+                        const held = HELD_WITHOUT_ERA[cypherCase.name]?.[i + 1];
+                        if (held) {
+                            await expect(checked).rejects.toThrow(held);
                         } else {
                             await checked;
                         }
