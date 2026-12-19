@@ -8,7 +8,7 @@ import {
     TransactionContextHolder
 } from '@liberation-data/drivine';
 import { OracleGraph } from '@/backend/oracle';
-import { check, loadSpec, runsOn, skipped, trimIndent, valuesFor } from '../../cypher/CypherSpec';
+import { check, loadSpec, runsOn, skipped, sqlParametersFor, trimIndent } from '../../cypher/CypherSpec';
 import { describeOnOracle } from '../support/Oracle';
 
 // drivine-cypher-spec#870: since the compiler 0.66, Oracle's guards of the proleptic Gregorian calendar slow a temporal
@@ -60,9 +60,7 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
 
     const query = async (cypher: string, parameters: Record<string, any> = {}): Promise<any[]> =>
         pm.query(
-            new QuerySpecification({ text: trimIndent(cypher), language: 'CYPHER' }).bind(
-                valuesFor(parameters, (it) => Number(it))
-            )
+            new QuerySpecification({ text: trimIndent(cypher), language: 'CYPHER' }).bind(sqlParametersFor(parameters))
         );
 
     beforeAll(async () => {
@@ -108,17 +106,11 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
      * still fails the test; the case's other steps are checked as usual.
      *
      * "A duration multiplied or divided by a number" (drivine-cypher-spec#254, v0.67.0):
-     * - step 5 gives a wrong answer: a duration past 2^53 seconds scaled by a float is worked out exactly, not in doubles
-     *   as Neo4j works it out, `...36M33S` where it is `...36M32S` (drivine-cypher-spec#871);
-     * - step 8, a duration divided by a parameter of 0.0, fails with Oracle's own ORA-01476, where Neo4j gives `PT0S`
-     *   (#968);
-     * - the steps of a duration read from the store are refused by name, as drivine4j refuses them (#967,
-     *   liberation-data/drivine4j#1004).
+     * the steps of a duration read from the store are refused by name, as drivine4j refuses them (#967,
+     * liberation-data/drivine4j#1004).
      */
     const HELD_WITHOUT_ERA: Record<string, Record<number, RegExp>> = {
         'A duration multiplied or divided by a number, as Neo4j works it out': {
-            5: /step 5, on oracle/,
-            8: /ORA-01476/,
             ...Object.fromEntries([17, 20, 21, 22, 23, 24, 25, 27, 30, 31, 33].map((step) => [step, /ORA-20419/]))
         }
     };
