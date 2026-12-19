@@ -1,6 +1,10 @@
 import { DatabaseType } from '@/connection/DatabaseType';
 import { PostgresConnection } from '@/connection/postgres/PostgresConnection';
-import { PostgresConnectionProvider, sessionOptions } from '@/connection/postgres/PostgresConnectionProvider';
+import {
+    PostgresConnectionProvider,
+    refusesOptions,
+    sessionOptions
+} from '@/connection/postgres/PostgresConnectionProvider';
 import { DrivineLogger } from '@/logger';
 import { EventEmitter } from 'events';
 import * as StoreLayout from '@/backend/sql/StoreLayout';
@@ -361,9 +365,12 @@ describe('sessionOptions', () => {
 /** The options the provider's pool opens each connection with, as `pg` reads them from the pool's config. */
 describe("PostgresConnectionProvider's pool", () => {
     const poolOptions = (options?: string): string =>
-        ((new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, { options }, 'pg_pool') as any).pool.options as {
-            options: string;
-        }).options;
+        (
+            (new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, { options }, 'pg_pool') as any).pool
+                .options as {
+                options: string;
+            }
+        ).options;
 
     const withPgOptions = (value: string | undefined, run: () => void): void => {
         const before = process.env.PGOPTIONS;
@@ -403,8 +410,85 @@ describe("PostgresConnectionProvider's pool", () => {
     });
 
     it("should refuse a graph name that can't name the graph's tables, before it builds a pool", () => {
-        expect(() => new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, {}, 'not a name')).toThrow(
-            /graph/i
-        );
+        expect(() => new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, {}, 'not a name')).toThrow(/graph/i);
+    });
+});
+
+/**
+ * Where the server, or PgBouncer before it, refuses Drivine's startup options (08P01, "unsupported startup parameter"),
+ * the pool logs it once and opens each connection without them from then on, as drivine4j's PostgresStartupDataSource
+ * does. Any other failure to connect is thrown, and the options are tried again.
+ */
+describe("PostgresConnectionProvider's startup options refused", () => {
+    const refusal = (): Error =>
+        Object.assign(new Error('unsupported startup parameter in options: jit_above_cost'), { code: '08P01' });
+
+    type Refused = { provider: PostgresConnectionProvider; withOptions: jest.Mock; without: jest.Mock };
+
+    /** A provider whose pool with Drivine's options fails as `failures` say, in turn, and whose plain pool connects. */
+    const provider = (...failures: Array<Error | undefined>): Refused => {
+        const it = new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, {}, 'pg_refused');
+        const withOptions = jest.fn(async () => {
+            const failure = failures.shift();
+            return failure ? Promise.reject(failure) : Promise.resolve(pooledClient({ release: jest.fn() }));
+        });
+        const without = jest.fn(async () => Promise.resolve(pooledClient({ release: jest.fn() })));
+        Object.assign(it, { pool: { connect: withOptions }, withoutOptions: { connect: without } });
+        return { provider: it, withOptions, without };
+    };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it("should open each connection with Drivine's options where they are taken", async () => {
+        const { provider: it, withOptions, without }: Refused = provider();
+        await (it as any).checkout();
+        await (it as any).checkout();
+        expect([withOptions.mock.calls.length, without.mock.calls.length]).toEqual([2, 0]);
+    });
+
+    it('should open each connection without them once refused, and log the refusal once', async () => {
+        const warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        const { provider: it, withOptions, without }: Refused = provider(refusal());
+        await (it as any).checkout();
+        await (it as any).checkout();
+        await (it as any).checkout();
+        expect([withOptions.mock.calls.length, without.mock.calls.length]).toEqual([1, 3]);
+        const refusals = warned.mock.calls.filter(([message]) => String(message).includes('refuses startup options'));
+        expect(refusals).toHaveLength(1);
+        expect(String(refusals[0]![0])).toContain('ALTER ROLE <user> SET jit_above_cost = -1');
+    });
+
+    it('should throw another failure to connect, and open the next connection with the options again', async () => {
+        const down = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
+        const { provider: it, withOptions, without }: Refused = provider(down);
+        await expect((it as any).checkout()).rejects.toBe(down);
+        await (it as any).checkout();
+        expect([withOptions.mock.calls.length, without.mock.calls.length]).toEqual([2, 0]);
+    });
+
+    it('should take only a protocol violation that names options for a refusal of them', () => {
+        expect(refusesOptions(refusal())).toBe(true);
+        expect(
+            refusesOptions(Object.assign(new Error('unsupported startup parameter: options'), { code: '08P01' }))
+        ).toBe(true);
+        expect(refusesOptions(Object.assign(new Error('wrapped'), { cause: refusal() }))).toBe(true);
+        expect(refusesOptions(Object.assign(new Error('invalid message length'), { code: '08P01' }))).toBe(false);
+        expect(
+            refusesOptions(Object.assign(new Error('unsupported startup parameter: options'), { code: '28P01' }))
+        ).toBe(false);
+        expect(refusesOptions(undefined)).toBe(false);
+    });
+
+    it("should open the plain pool with the user's own options alone", () => {
+        const it = new PostgresConnectionProvider(
+            'PG',
+            DatabaseType.POSTGRES,
+            { options: '-c statement_timeout=0' },
+            'pg_refused'
+        ) as any;
+        expect([it.pool.options.options, it.withoutOptions.options.options]).toEqual([
+            '-c jit_above_cost=-1 -c statement_timeout=0',
+            '-c statement_timeout=0'
+        ]);
     });
 });

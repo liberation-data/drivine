@@ -281,8 +281,10 @@ compiled statement's planned cost says little of its work. A pool of Drivine's o
 `-c jit_above_cost=-1` as a startup option, before the `options` of the `PoolConfig` you give a
 `PostgresConnectionProvider` (`PGOPTIONS` where you give none), so a setting of your own wins. An `options` in a
 `connectionString` replaces them all, JIT's included, as `pg` reads the string over the config: give yours as `options`
-instead. Where a pooler such as PgBouncer drops startup options, set it on the database instead:
-`ALTER ROLE <user> SET jit_above_cost = -1`.
+instead. PgBouncer refuses a connection whose startup carries options, unless its `ignore_startup_parameters` names
+`options`: on the first refusal Drivine says so, once, and from then on connects with your own options alone, and runs
+no `SET` in their place, which behind a pooler in transaction mode would reach other clients' statements. There, add
+`options` to `ignore_startup_parameters`, or set the threshold on the database: `ALTER ROLE <user> SET jit_above_cost = -1`.
 
 **How a graph is stored.** drivine4j's store, byte for byte, so the JVM, Node and Python read and write one graph:
 `<graph>_node (nid, labels, props, stamp)` and `<graph>_edge (eid, src, dst, type, props)`, with `labels` and `props`
