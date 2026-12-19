@@ -273,6 +273,15 @@ same rows with `invalid input syntax for type integer: "<message> …"`, the mes
 graph store like the others, so a schema catalog that names no database applies to it too, and makes its indexes at
 startup: to keep a database you use only for plain SQL free of them, narrow the catalog with `.forDatabase(...)`.
 
+Postgres JIT-compiles no statement of Drivine's (`jit_above_cost` at -1;
+[drivine-cypher-spec#697](https://github.com/liberation-data/drivine-cypher-spec/issues/697),
+[#841](https://github.com/liberation-data/drivine-cypher-spec/issues/841)). At Postgres's default, 100,000, it compiled
+the compiled statements over tens of thousands of rows for no gain, about 17 ms a call, and no threshold is safe, as a
+compiled statement's planned cost says little of its work. A pool of Drivine's opens each connection with
+`-c jit_above_cost=-1` as a startup option, before the `options` of the `PoolConfig` you give a
+`PostgresConnectionProvider`, so a setting of your own wins. Where a pooler such as PgBouncer drops startup options, set
+it on the database instead: `ALTER ROLE <user> SET jit_above_cost = -1`.
+
 **How a graph is stored.** drivine4j's store, byte for byte, so the JVM, Node and Python read and write one graph:
 `<graph>_node (nid, labels, props, stamp)` and `<graph>_edge (eid, src, dst, type, props)`, with `labels` and `props`
 as `jsonb` and a GIN index over the labels, so a node carries any number of them; `<graph>_schema`, the indexes and

@@ -1,6 +1,6 @@
 import { DatabaseType } from '@/connection/DatabaseType';
 import { PostgresConnection } from '@/connection/postgres/PostgresConnection';
-import { PostgresConnectionProvider } from '@/connection/postgres/PostgresConnectionProvider';
+import { PostgresConnectionProvider, sessionOptions } from '@/connection/postgres/PostgresConnectionProvider';
 import { DrivineLogger } from '@/logger';
 import { EventEmitter } from 'events';
 import * as StoreLayout from '@/backend/sql/StoreLayout';
@@ -330,6 +330,30 @@ describe('PostgresConnectionProvider', () => {
             ).not.toThrow();
             expect(warn).toHaveBeenCalledWith(expect.stringContaining('administrator command'));
             warn.mockRestore();
+        });
+    });
+});
+
+/**
+ * Each connection of the pool opens with the module's session, JIT off (drivine-cypher-spec#697, #957), and then the
+ * user's own startup options, so a setting the user passes wins.
+ */
+describe('sessionOptions', () => {
+    it("should open with the module's session alone where the user passes no options", () => {
+        expect(sessionOptions('drivine', undefined)).toEqual('-c jit_above_cost=-1');
+        expect(sessionOptions('drivine', '  ')).toEqual('-c jit_above_cost=-1');
+    });
+
+    it("should put the user's own options after the module's, so the user's setting of a name wins", () => {
+        expect(sessionOptions('drivine', '-c jit_above_cost=500 -c statement_timeout=0')).toEqual(
+            '-c jit_above_cost=-1 -c jit_above_cost=500 -c statement_timeout=0'
+        );
+    });
+
+    it("should be the module's Postgres session", () => {
+        expect(storeStatements('postgres', 'drivine').session).toEqual({
+            options: '-c jit_above_cost=-1',
+            statements: ['SET jit_above_cost = -1']
         });
     });
 });

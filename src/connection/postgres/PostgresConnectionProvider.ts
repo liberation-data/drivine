@@ -14,7 +14,7 @@ import { QuerySpecification } from '@/query/QuerySpecification';
 import { INSPECT, maskedProperties, printable } from '@/connection/Masking';
 import { PostgresStoredFunctions } from '@/backend/postgres/PostgresStoredFunctions';
 import { ensuringRefused } from '@/connection/StoreLayout';
-import { storeStatements } from '@/backend/StoreStatements';
+import { PostgresSession, storeStatements } from '@/backend/StoreStatements';
 
 /** Connections to Postgres, from a pool of its own, through `pg`. */
 export class PostgresConnectionProvider implements ConnectionProvider {
@@ -40,14 +40,17 @@ export class PostgresConnectionProvider implements ConnectionProvider {
         private readonly graph?: string
     ) {
         this.connectionProperties = maskedProperties({ ...connectionProperties });
-        this.pool = new Pool({ ...connectionProperties });
+        // Refuses a name that can't name the graph's tables now, rather than at the first statement.
+        new PostgresGraph(this.graphName);
+        this.pool = new Pool({
+            ...connectionProperties,
+            options: sessionOptions(this.graphName, connectionProperties.options)
+        });
         // An idle session the server ends (a restart, a failover, a session killed, an idle timeout) is dropped by the
         // pool, which says so as an 'error': unheard, Node would end the process for it.
         this.pool.on('error', (e) =>
             this.logger.warn(`A pooled session to ${this.name} was ended by the server: ${e.message}`)
         );
-        // Refuses a name that can't name the graph's tables now, rather than at the first statement.
-        new PostgresGraph(this.graphName);
     }
 
     /** The graph this store works on, whose tables are made on first connection. */
@@ -194,4 +197,13 @@ export class PostgresConnectionProvider implements ConnectionProvider {
         const result = await client.query(statement);
         Object.assign(client, { sessionId: result.rows[0].sid });
     }
+}
+
+/**
+ * The startup options each connection of the pool opens with: the module's session (see {@link PostgresSession}), JIT
+ * off, then the user's own, so a setting the user passes wins, as Postgres takes the last `-c` of a name.
+ */
+export function sessionOptions(graph: string, own: string | undefined): string {
+    const session = storeStatements('postgres', graph).session as PostgresSession | undefined;
+    return [session?.options, own].filter((it) => it && it.trim() !== '').join(' ');
 }

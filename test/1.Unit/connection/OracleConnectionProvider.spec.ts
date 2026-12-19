@@ -36,7 +36,7 @@ describe('OracleConnectionProvider', () => {
         const statements: string[] = [];
         const error = await settle(async (sql) => Promise.resolve(statements.push(sql)));
         expect(error).toBeUndefined();
-        const session = storeStatements('oracle', 'drivine').session!;
+        const session = storeStatements('oracle', 'drivine').session as string[];
         expect(session).toEqual(['ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY']);
         expect(statements).toEqual([...session, 'ALTER SESSION SET OPTIMIZER_ADAPTIVE_PLANS = FALSE']);
     });
