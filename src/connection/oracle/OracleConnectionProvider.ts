@@ -213,7 +213,10 @@ const NO_ADAPTIVE_PLANS = 'ALTER SESSION SET OPTIMIZER_ADAPTIVE_PLANS = FALSE';
 export function oracleSessionSetUp(
     graph: string
 ): (connection: oracledb.Connection, requestedTag: string, done: (error?: Error) => void) => void {
-    const statements = [...(storeStatements('oracle', graph).session ?? []), NO_ADAPTIVE_PLANS];
+    const statements = [
+        ...((storeStatements('oracle', graph).session as string[] | undefined) ?? []),
+        NO_ADAPTIVE_PLANS
+    ];
     return (connection, _requestedTag, done) => {
         statements
             .reduce(

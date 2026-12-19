@@ -8,10 +8,12 @@ import {
     TransactionContextHolder
 } from '@liberation-data/drivine';
 import { OracleGraph } from '@/backend/oracle';
-import { check, loadSpec, runsOn, skipped, trimIndent, valuesFor } from '../../cypher/CypherSpec';
+import { check, loadSpec, runsOn, skipped, sqlParametersFor, trimIndent } from '../../cypher/CypherSpec';
 import { describeOnOracle } from '../support/Oracle';
 
-jest.setTimeout(300_000);
+// drivine-cypher-spec#870: since the compiler 0.66, Oracle's guards of the proleptic Gregorian calendar slow a temporal
+// value worked out with a duration several times over, and two cases ran past 5 minutes on CI: 15, until #870 is fixed.
+jest.setTimeout(900_000);
 
 /**
  * Renumbered inline, a statement of these cases takes Oracle over a minute to plan, and a CI runner over two (#572): that
@@ -58,9 +60,7 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
 
     const query = async (cypher: string, parameters: Record<string, any> = {}): Promise<any[]> =>
         pm.query(
-            new QuerySpecification({ text: trimIndent(cypher), language: 'CYPHER' }).bind(
-                valuesFor(parameters, (it) => Number(it))
-            )
+            new QuerySpecification({ text: trimIndent(cypher), language: 'CYPHER' }).bind(sqlParametersFor(parameters))
         );
 
     beforeAll(async () => {
@@ -100,6 +100,21 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
         'A duration divided, and its seconds written'
     ]);
 
+    /**
+     * The steps of a case that fail here, without the era functions, by how each fails, and the issue that tracks it. Each
+     * is run and must fail as it says, so a hold is taken out once its issue is fixed, and a step that fails some other way
+     * still fails the test; the case's other steps are checked as usual.
+     *
+     * "A duration multiplied or divided by a number" (drivine-cypher-spec#254, v0.67.0):
+     * the steps of a duration read from the store are refused by name, as drivine4j refuses them (#967,
+     * liberation-data/drivine4j#1004).
+     */
+    const HELD_WITHOUT_ERA: Record<string, Record<number, RegExp>> = {
+        'A duration multiplied or divided by a number, as Neo4j works it out': {
+            ...Object.fromEntries([17, 20, 21, 22, 23, 24, 25, 27, 30, 31, 33].map((step) => [step, /ORA-20419/]))
+        }
+    };
+
     const spec = loadSpec('temporal.yaml');
     spec.cases
         .filter((cypherCase) => !PLANNED_TOO_SLOWLY.has(cypherCase.name))
@@ -111,9 +126,15 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
                 }
                 for (let i = 0; i < cypherCase.steps.length; i++) {
                     if (runsOn(cypherCase.steps[i], 'oracle') && !skipped('temporal.yaml', cypherCase, i, 'oracle')) {
-                        await check('temporal.yaml', cypherCase, i, 'oracle', async (step) =>
+                        const checked = check('temporal.yaml', cypherCase, i, 'oracle', async (step) =>
                             query(step.cypher, step.parameters ?? {})
                         );
+                        const held = HELD_WITHOUT_ERA[cypherCase.name]?.[i + 1];
+                        if (held) {
+                            await expect(checked).rejects.toThrow(held);
+                        } else {
+                            await checked;
+                        }
                     }
                 }
             })

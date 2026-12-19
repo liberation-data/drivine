@@ -1,9 +1,13 @@
-import { ensuringRefused, missingStoreFunction, STORE_LAYOUT_URL } from '@/connection/StoreLayout';
+import { ensuringRefused, missingStoreFunction, STORE_LAYOUT, STORE_LAYOUT_URL } from '@/connection/StoreLayout';
+import { storeStatements } from '@/backend/StoreStatements';
 import { DrivineError } from '@/DrivineError';
 
 describe('missingStoreFunction', () => {
-    it('links the page of the store layout drivine:18', () => {
-        expect(STORE_LAYOUT_URL).toBe('https://drivine.org/store-layout/18/');
+    it("links the page of the store layout the module's statements mark a graph with", () => {
+        expect(STORE_LAYOUT_URL).toBe('https://drivine.org/store-layout/19/');
+        expect(storeStatements('postgres', 'drivine').ddl).toContain(
+            `COMMENT ON TABLE drivine_node IS '${STORE_LAYOUT}'`
+        );
     });
 
     it("names the graph's list's text function, and what to do, where Postgres has no such function", () => {

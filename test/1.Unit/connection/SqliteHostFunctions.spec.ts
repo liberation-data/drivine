@@ -78,7 +78,9 @@ describe('SqliteHostFunctions', () => {
                 BigInt(1),
                 '9007199254740994'
             ]);
-            expect(row('SELECT drivine_host_version()')).toEqual([BigInt(7)]);
+            // The package's own version of its host functions, read from it rather than written here.
+            const version = nodeRequire<{ hostVersion(): number }>(PACKAGE).hostVersion();
+            expect(row('SELECT drivine_host_version()')).toEqual([BigInt(version)]);
         });
 
         it('gives null back as null, and a float back as a float', () => {

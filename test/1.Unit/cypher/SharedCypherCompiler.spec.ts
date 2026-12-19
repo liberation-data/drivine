@@ -429,7 +429,8 @@ describe('SharedCypherCompiler', () => {
     });
 
     it("says which of an Oracle graph's stored functions the last statement calls, and calls none the store doesn't keep", () => {
-        const cypher = "RETURN toString(date('-0044-03-15') + duration('P1D'))";
+        // A stored date's arithmetic: a literal date's is worked out as the statement compiles, and calls none.
+        const cypher = "MATCH (n:T) RETURN toString(n.day + duration('P1D'))";
         const stored = new SharedCypherCompiler('oracle', { name: 'g' });
         expect(stored.compile(cypher).sql).toContain('g_era(');
         expect(stored.callsStoredEra).toBe(true);

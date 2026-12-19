@@ -1,8 +1,14 @@
 import { DrivineError } from '@/DrivineError';
 import { QuerySpecification } from '@/query/QuerySpecification';
 
-/** What a store made by an earlier version needs, and how to give it, for the store layout 18 (drivine-cypher-spec#633). */
-export const STORE_LAYOUT_URL = 'https://drivine.org/store-layout/18/';
+/** The store layout the module's statements mark a graph with, as the node table's comment names it. */
+export const STORE_LAYOUT = 'drivine:19';
+
+/**
+ * What a store made by an earlier version needs, and how to give it, for the store layout {@link STORE_LAYOUT}: the page
+ * of the current layout, as drivine4j's `NeedsEnsuring.PAGE` is.
+ */
+export const STORE_LAYOUT_URL = `https://drivine.org/store-layout/${STORE_LAYOUT.substring('drivine:'.length)}/`;
 
 /**
  * The graph's functions compiled SQL calls that a store made by an earlier version may lack, by the suffix of their

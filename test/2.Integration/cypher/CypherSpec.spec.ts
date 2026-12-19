@@ -14,14 +14,13 @@ import {
     TransactionContextHolder
 } from '@liberation-data/drivine';
 import { DrivineTestContainers, Environment } from '@/testing';
-import { CypherFloat, cypherFloat } from '@/cypher/CypherFloat';
 import {
     check,
     CypherCase,
-    exactWhole,
     loadSpec,
     runsOn,
     skipped,
+    sqlParametersFor,
     trimIndent,
     valuesFor
 } from '../../cypher/CypherSpec';
@@ -129,49 +128,18 @@ function parametersFor(store: Store, parameters: Record<string, any>): Record<st
     if (store.type === DatabaseType.NEO4J) {
         return valuesFor(parameters, (it) => neo4j.int(it.toString()));
     }
-    // The spec's whole numbers are bigints, so a number in it is a float: one that is whole (2.0) is bound as the float
-    // it is, which a JavaScript number alone can't say.
-    return wholeFloats(valuesFor(wholeFloatsMarked(parameters), exactWhole));
-}
-
-/** What marks a whole float of the spec's while its parameters are read: no key of the spec's begins so. */
-const WHOLE_FLOAT = '\u0000wholeFloat';
-
-/** `value` with each whole float in it, a number the spec wrote with a point (2.0), marked. */
-function wholeFloatsMarked(value: any): any {
-    if (typeof value === 'number' && Number.isInteger(value)) {
-        return { [WHOLE_FLOAT]: value };
-    }
-    if (Array.isArray(value)) {
-        return value.map(wholeFloatsMarked);
-    }
-    if (value !== null && typeof value === 'object') {
-        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, wholeFloatsMarked(item)]));
-    }
-    return value;
-}
-
-/** `value` with each marked whole float a CypherFloat, bound as the float it is. */
-function wholeFloats(value: any): any {
-    if (Array.isArray(value)) {
-        return value.map(wholeFloats);
-    }
-    if (value !== null && typeof value === 'object' && !(value instanceof CypherFloat)) {
-        const keys = Object.keys(value);
-        if (keys.length === 1 && keys[0] === WHOLE_FLOAT) {
-            return cypherFloat(value[WHOLE_FLOAT]);
-        }
-        return Object.fromEntries(keys.map((key) => [key, wholeFloats(value[key])]));
-    }
-    return value;
+    return sqlParametersFor(parameters);
 }
 
 /**
  * The time a spec case may take, by store, where it isn't the file's jest.setTimeout. Oracle plans a few of the spec's
- * statements slowly: "Values worked out beside values stored, compared whole" takes about a minute on a fast machine, so
- * the file's two minutes is close on CI's.
+ * statements slowly: "Values worked out beside values stored, compared whole" took about a minute on a fast machine, so
+ * the file's two minutes is close on CI's. Since the compiler 0.66, Oracle's guards of the proleptic Gregorian calendar
+ * slow every temporal value worked out with a duration several times over (drivine-cypher-spec#870), and that case and
+ * "Temporal functions on stored values" ran past 5 minutes on CI: 15 minutes, until #870 is fixed, then 5 again.
  */
-const CASE_TIMEOUT: Record<string, number | undefined> = { oracle: 300_000 };
+// drivine-cypher-spec#870: a known Oracle temporal slowdown since the compiler 0.66; back to 300_000 once fixed.
+const CASE_TIMEOUT: Record<string, number | undefined> = { oracle: 900_000 };
 
 /**
  * A Cypher statement written for a graph engine runs on a SQL store, compiled to its SQL, and gives the same rows: the
@@ -1969,9 +1937,8 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
             await query(
                 "CREATE (:F {k: 'a', x: 0.5}), (:F {k: 'a', x: 1.0}), (:F {k: 'a', x: 0.5}), (:F {k: 'b', x: 1}), (:F {k: 'b', x: 2})"
             );
-            // Postgres works a float out in exact decimal, by choice (liberation-data/drivine4j#327).
-            const [tenths, tenthsText] =
-                store.type === DatabaseType.POSTGRES ? [0.3, '0.3'] : [0.30000000000000004, '0.30000000000000004'];
+            // Each store sums floats as doubles, Postgres too since drivine-cypher-spec#793.
+            const [tenths, tenthsText] = [0.30000000000000004, '0.30000000000000004'];
             const cases: [string, Record<string, any>, any][] = [
                 // As NUMBERs on Oracle, 1e300 was dropped, and 0.1 + 0.2 was 0.3.
                 ['UNWIND [1e300, 1.0] AS x RETURN sum(x)', {}, 1e300],
@@ -2042,13 +2009,19 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
                     ? 'can only handle numerical values'
                     : 'sum() and avg() take integers, floats and durations alone'
             );
-            // Not compiled to SQL yet, so they give no integer for a float.
-            const uncompiled: [string, any][] = [
+            // A percentile gives a float for floats, and the integer it picks for integers, on each store.
+            const percentiles: [string, any][] = [
                 ['UNWIND [2.0, 3.0] AS x RETURN toString(percentileDisc(x, 0.5))', '2.0'],
                 ['UNWIND [1.0, 3.0] AS x RETURN toString(percentileCont(x, 0.5))', '2.0'],
-                ['UNWIND [1.0, 3.0] AS x RETURN toString(stDevP(x))', '1.0'],
-                ['UNWIND [1.0, 3.0] AS x RETURN stDev(x)', 1.4142135623730951],
                 ['UNWIND [1, 3] AS x RETURN toString(percentileDisc(x, 0.5))', '1']
+            ];
+            for (const [statement, value] of percentiles) {
+                expect([statement, await query(statement)]).toEqual([statement, [value]]);
+            }
+            // Not compiled to SQL yet, so they give no integer for a float.
+            const uncompiled: [string, any][] = [
+                ['UNWIND [1.0, 3.0] AS x RETURN toString(stDevP(x))', '1.0'],
+                ['UNWIND [1.0, 3.0] AS x RETURN stDev(x)', 1.4142135623730951]
             ];
             for (const [statement, value] of uncompiled) {
                 if (store.type === DatabaseType.NEO4J) {

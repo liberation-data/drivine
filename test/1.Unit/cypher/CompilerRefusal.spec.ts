@@ -258,17 +258,18 @@ describe('The Cypher compiler refuses', () => {
                 'MATCH (a) WITH a, 1 AS b ORDER BY size([(a)-->(x) | x]) RETURN b',
                 'MATCH (a) MATCH p = (a)-->() RETURN nodes(p)',
                 'MATCH ()-[r*]->() RETURN size(r)',
-                'MATCH (a) WITH collect(a) AS ns UNWIND ns AS n MATCH (n)-->(m) RETURN m'
+                'MATCH (a) WITH collect(a) AS ns UNWIND ns AS n MATCH (n)-->(m) RETURN m',
+                // A relationship bound before and matched again.
+                'MATCH ()-[r]->() WITH r MATCH ()-[r]->() RETURN r',
+                'MATCH (a)-[r]->() RETURN EXISTS { (a)-[r]->() } AS e'
             ].forEach((cypher) => compiler().compile(cypher));
             // Neo4j takes these too, and the compiler refuses them for what it does not compile yet, as before. So it refuses a
             // relationship bound before a CREATE or a MERGE that makes it again, as the spec has it, which Neo4j refuses as bound already.
             const boundBefore =
                 'A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.';
             [
-                ['MATCH ()-[r]->() WITH r MATCH ()-[r]->() RETURN r', boundBefore],
                 ['MATCH (a)-[r*]->() WITH r MATCH ()-[r*]->() RETURN r', boundBefore],
                 ['WITH [] AS r MATCH ()-[r*]-() RETURN r', boundBefore],
-                ['MATCH (a)-[r]->() RETURN EXISTS { (a)-[r]->() } AS e', boundBefore],
                 ['MATCH (a)-[r]->(b) MERGE (a)-[r]->(b)', boundBefore],
                 ['MATCH ()-[r]->() FOREACH (x IN [1] | CREATE ()-[r:T]->())', boundBefore],
                 [
