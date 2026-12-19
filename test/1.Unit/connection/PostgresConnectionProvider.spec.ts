@@ -328,10 +328,13 @@ describe('PostgresConnectionProvider', () => {
         it("should hear an idle session's end, which the pool says of it", () => {
             const warn = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
             const provider = new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, {}, 'pg_idle');
-            const pool = (provider as any).pool as EventEmitter;
-            expect(() =>
-                pool.emit('error', new Error('terminating connection due to administrator command'))
-            ).not.toThrow();
+            // Both pools: the one with Drivine's startup options, and the one without them (#957).
+            for (const pool of [(provider as any).pool, (provider as any).withoutOptions] as EventEmitter[]) {
+                expect(() =>
+                    pool.emit('error', new Error('terminating connection due to administrator command'))
+                ).not.toThrow();
+            }
+            expect(warn).toHaveBeenCalledTimes(2);
             expect(warn).toHaveBeenCalledWith(expect.stringContaining('administrator command'));
             warn.mockRestore();
         });
@@ -477,6 +480,30 @@ describe("PostgresConnectionProvider's startup options refused", () => {
             refusesOptions(Object.assign(new Error('unsupported startup parameter: options'), { code: '28P01' }))
         ).toBe(false);
         expect(refusesOptions(undefined)).toBe(false);
+    });
+
+    it('should end both pools', async () => {
+        const it = new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, {}, 'pg_refused') as any;
+        await it.end();
+        expect([it.pool.ended, it.withoutOptions.ended]).toEqual([true, true]);
+    });
+
+    it('should fall back once for several connections refused together, and lose none', async () => {
+        const warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        const { provider: it, withOptions, without }: Refused = provider(refusal(), refusal(), refusal());
+        const clients = await Promise.all([0, 1, 2].map(() => (it as any).checkout()));
+        expect(clients.every((client) => client !== undefined)).toBe(true);
+        expect([withOptions.mock.calls.length, without.mock.calls.length]).toEqual([3, 3]);
+        expect(
+            warned.mock.calls.filter(([message]) => String(message).includes('refuses startup options'))
+        ).toHaveLength(1);
+    });
+
+    it("should throw a refusal of the user's own options, from the pool without Drivine's", async () => {
+        jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        const { provider: it, without }: Refused = provider(refusal());
+        without.mockImplementationOnce(async () => Promise.reject(refusal()));
+        await expect((it as any).checkout()).rejects.toMatchObject({ code: '08P01' });
     });
 
     it("should open the plain pool with the user's own options alone", () => {

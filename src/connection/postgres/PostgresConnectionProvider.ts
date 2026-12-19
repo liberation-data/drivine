@@ -162,8 +162,7 @@ export class PostgresConnectionProvider implements ConnectionProvider {
                             this.graphName,
                             undefined
                         )}'. ` +
-                        `Behind PgBouncer, add \`options\` to its ignore_startup_parameters, or set the threshold on the ` +
-                        `database: ALTER ROLE <user> SET jit_above_cost = -1.`
+                        `Set the threshold on the database instead: ALTER ROLE <user> SET jit_above_cost = -1.`
                 );
             }
             return this.withoutOptions.connect();
