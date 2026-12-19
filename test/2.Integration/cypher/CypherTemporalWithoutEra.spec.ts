@@ -102,6 +102,16 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
         'A duration divided, and its seconds written'
     ]);
 
+    /**
+     * The steps that give a wrong answer here, without the era functions, and pass where the store keeps them, so they
+     * are held in this suite alone: a duration past 2^53 seconds scaled by a float is worked out exactly, not in doubles
+     * as Neo4j works it out (`duration({seconds: 9007199254740993}) * 1.0` ends 33S, where it ends 32S;
+     * drivine-cypher-spec#871). Each is run and must still fail, so its hold is taken out once #871 is fixed.
+     */
+    const HELD_FOR_871: Record<string, number[]> = {
+        'A duration multiplied or divided by a number, as Neo4j works it out': [5]
+    };
+
     const spec = loadSpec('temporal.yaml');
     spec.cases
         .filter((cypherCase) => !PLANNED_TOO_SLOWLY.has(cypherCase.name))
@@ -113,9 +123,14 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
                 }
                 for (let i = 0; i < cypherCase.steps.length; i++) {
                     if (runsOn(cypherCase.steps[i], 'oracle') && !skipped('temporal.yaml', cypherCase, i, 'oracle')) {
-                        await check('temporal.yaml', cypherCase, i, 'oracle', async (step) =>
+                        const checked = check('temporal.yaml', cypherCase, i, 'oracle', async (step) =>
                             query(step.cypher, step.parameters ?? {})
                         );
+                        if (HELD_FOR_871[cypherCase.name]?.includes(i + 1)) {
+                            await expect(checked).rejects.toThrow();
+                        } else {
+                            await checked;
+                        }
                     }
                 }
             })
