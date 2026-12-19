@@ -535,6 +535,12 @@ const names = await pm.query<string>(
   each repetition matched. On Oracle, whose recursive queries read nothing of the row they are in, its `WHERE` and
   properties read no variable from outside it, and hold a subquery only where no variable of its `MATCH` or before it
   is named, and that walks no variable-length relationship or quantified path pattern of its own; on Postgres they may.
+  A `rand()` or `randomUUID()` in a variable-length relationship's or a quantified path pattern's map or `WHERE` is
+  drawn once for each relationship of each row on Postgres and SQLite, so two paths of one row that step over the same
+  relationship share its draw, where Neo4j may draw it for each path: each path matches as often as in Neo4j, but two
+  such paths matching together can differ
+  ([drivine-cypher-spec#867](https://github.com/liberation-data/drivine-cypher-spec/issues/867)).
+  Oracle refuses such a statement.
 - A map or a list that holds a node or a relationship (`{x: r}`, `[r, 1]`) compares by what it holds, not by its
   properties, through a `WITH` or a `CALL { … }` too, as on a graph engine. Unwound by `UNWIND`, as a comprehension's
   or a reduce's variable, or carried past a write in the statement, it compares by its properties.
