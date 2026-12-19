@@ -1969,9 +1969,8 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
             await query(
                 "CREATE (:F {k: 'a', x: 0.5}), (:F {k: 'a', x: 1.0}), (:F {k: 'a', x: 0.5}), (:F {k: 'b', x: 1}), (:F {k: 'b', x: 2})"
             );
-            // Postgres works a float out in exact decimal, by choice (liberation-data/drivine4j#327).
-            const [tenths, tenthsText] =
-                store.type === DatabaseType.POSTGRES ? [0.3, '0.3'] : [0.30000000000000004, '0.30000000000000004'];
+            // Each store sums floats as doubles, Postgres too since drivine-cypher-spec#793.
+            const [tenths, tenthsText] = [0.30000000000000004, '0.30000000000000004'];
             const cases: [string, Record<string, any>, any][] = [
                 // As NUMBERs on Oracle, 1e300 was dropped, and 0.1 + 0.2 was 0.3.
                 ['UNWIND [1e300, 1.0] AS x RETURN sum(x)', {}, 1e300],

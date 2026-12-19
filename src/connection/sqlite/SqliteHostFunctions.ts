@@ -15,6 +15,7 @@ export const SQLITE_HOST_FUNCTIONS: Readonly<Record<string, number>> = {
     drivine_canonical: 1,
     drivine_sort_key: 1,
     drivine_list_order: 2,
+    drivine_percentile: 3,
     drivine_round: 3,
     regexp: 2,
     drivine_regex_group: 3,

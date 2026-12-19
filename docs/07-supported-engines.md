@@ -709,11 +709,10 @@ const names = await pm.query<string>(
   that reads the row, in the select list of a lateral view that begins a subquery's `FROM`, was worked out once for
   the statement and not for each row, so `WHERE 'b' IN keys(n)` found nothing
   ([#448](https://github.com/liberation-data/drivine/issues/448)).
-- On Postgres, float arithmetic, `sum()` and `avg()` are worked out in exact decimal (`numeric`), not as doubles, so
-  they are more accurate: `0.1 + 0.2` is `0.3`, where Neo4j gives `0.30000000000000004`. A result differs from a
-  graph engine's only around its 16th significant digit, and still comes back as a float. It shows only where a result
-  is compared for exact equality with one worked out in doubles, which is fragile with floats anyway. A float's text
-  carries no trailing zeros: `toString(4.0 / 2)` is `"2.0"`.
+- On Postgres, float arithmetic, `sum()` and `avg()` are worked out in doubles, as Neo4j works them
+  ([drivine-cypher-spec#793](https://github.com/liberation-data/drivine-cypher-spec/issues/793)): `0.1 + 0.2` is
+  `0.30000000000000004`, and an integer's arithmetic stays exact. A float's text carries no trailing zeros:
+  `toString(4.0 / 2)` is `"2.0"`.
 - On Postgres, text is compared and sorted by its code points, as Cypher does (`B, a, b`), not by the database's
   collation: in the `C` collation, whose byte order is code point order in a UTF-8 database, as `initdb` and Postgres's
   images make one. In a list the statement makes, such as `ORDER BY [n.last, n.first]`, a text is ordered by its code
