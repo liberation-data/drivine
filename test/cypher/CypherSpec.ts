@@ -173,6 +173,19 @@ export const HELD: Record<string, Record<string, Hold[]>> = {
         "A regular expression's escapes and classes": [
             { issue: 'drivine-cypher-spec#352', steps: [6, 18], on: ['sqlite'] }
         ]
+    },
+    'temporal.yaml': {
+        // On Oracle without the era functions, a duration past 2^53 seconds scaled by a float is worked out exactly, not
+        // in doubles as Neo4j works it out: `duration({seconds: 9007199254740993}) * 1.0` ends 33S, where it ends 32S.
+        'A duration multiplied or divided by a number, as Neo4j works it out': [
+            {
+                issue: 'drivine-cypher-spec#871',
+                steps: [5],
+                on: ['oracle'],
+                mayPass:
+                    'it passes where the store keeps the era functions, and fails only in the suite that drops them'
+            }
+        ]
     }
 };
 

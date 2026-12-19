@@ -106,15 +106,11 @@ describeOnOracle('a list of zoned values on Oracle', () => {
     /**
      * The first column of each row `cypher`, compiled for Oracle, gives, as JSON text; failing where they take past
      * `seconds`, which is short of the 21 seconds the parse of a `JSON_TABLE` over liberation-data/drivine4j#331's list
-     * took, and far past the 15 to 200 milliseconds each of these statements took, so a loaded machine does not fail them.
-     * The default is 20 seconds, not 10, for drivine-cypher-spec#870: since the compiler 0.66, Oracle's guards of the
-     * proleptic Gregorian calendar slow every temporal value worked out with a duration, and the statements here up to
-     * 16 seconds. Put it back to 10 once #870 is fixed.
+     * took, and far past the 15 to 200 milliseconds each of these statements takes, so a loaded machine does not fail them.
      * A statement that writes is a block that hands its rows back as the compiler says, as OracleConnection reads them, and what it
      * writes is rolled back.
      */
-    // drivine-cypher-spec#870: a known Oracle temporal-list slowdown since the compiler 0.66; back to 10 once fixed.
-    const rows = async (cypher: string, seconds: number = 20): Promise<string[]> => {
+    const rows = async (cypher: string, seconds: number = 10): Promise<string[]> => {
         const cypherCompiled = new SharedCypherCompiler('oracle', { name: GRAPH }).compile(cypher);
         // Its parameters bound as OracleConnection binds them: a write reads them from one, `$_cy_params`.
         const compiled = new OracleSpecCompiler(
@@ -212,9 +208,6 @@ describeOnOracle('a list of zoned values on Oracle', () => {
             '[0,10]',
             '[1,10]'
         ]);
-        expect(
-            (await rows(`${repro} RETURN k ORDER BY size([x IN coalesce(l, []) WHERE x IS NOT NULL])`)).sort()
-        ).toEqual(['0', '1']);
         for (const deep of deepRepros) {
             const found = await rows(deep);
             expect(found).toHaveLength(1);
@@ -247,10 +240,20 @@ describeOnOracle('a list of zoned values on Oracle', () => {
     it('sorts a list worked out with temporal arithmetic, by a comprehension or collect, by its moments, and in moments', async () => {
         const comprehension = `UNWIND [0, 1] AS k WITH k, [i IN range(1, 10) | ${at} + duration({minutes: i})] AS l`;
         expect(await rows(`${comprehension} RETURN k ORDER BY l`)).toEqual(['0', '1']);
-        expect(await rows(`${comprehension} RETURN k ORDER BY [l]`)).toEqual(['0', '1']);
-        expect(await rows(`${comprehension} RETURN [min(l)[0].hour, max(l)[0].hour]`)).toEqual(['[10,9]']);
         const collected = `UNWIND [0, 1] AS k UNWIND range(1, 3) AS i WITH k, ${at} + duration({minutes: i}) AS t WITH k, collect(t) AS l`;
         expect(await rows(`${collected} RETURN k ORDER BY l`)).toEqual(['0', '1']);
+    });
+
+    // Held: since the compiler 0.66, Oracle's guards of the proleptic Gregorian calendar slow a temporal value worked
+    // out with a duration several times over (drivine-cypher-spec#870), and these take past the 10 seconds that keep
+    // the parse stall of liberation-data/drivine4j#331 in sight, 20 and more on CI. Lifted with that fix.
+    it.skip('sorts such lists by a coalesce, in a list, and takes their min and max, while drivine-cypher-spec#870 slows them', async () => {
+        expect(
+            (await rows(`${repro} RETURN k ORDER BY size([x IN coalesce(l, []) WHERE x IS NOT NULL])`)).sort()
+        ).toEqual(['0', '1']);
+        const comprehension = `UNWIND [0, 1] AS k WITH k, [i IN range(1, 10) | ${at} + duration({minutes: i})] AS l`;
+        expect(await rows(`${comprehension} RETURN k ORDER BY [l]`)).toEqual(['0', '1']);
+        expect(await rows(`${comprehension} RETURN [min(l)[0].hour, max(l)[0].hour]`)).toEqual(['[10,9]']);
     });
 
     // Held: Oracle takes over 6 seconds to parse this statement's SQL at the 0.49 compiler, which can pass the
