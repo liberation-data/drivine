@@ -133,13 +133,10 @@ function parametersFor(store: Store, parameters: Record<string, any>): Record<st
 
 /**
  * The time a spec case may take, by store, where it isn't the file's jest.setTimeout. Oracle plans a few of the spec's
- * statements slowly: "Values worked out beside values stored, compared whole" took about a minute on a fast machine, so
- * the file's two minutes is close on CI's. Since the compiler 0.66, Oracle's guards of the proleptic Gregorian calendar
- * slow every temporal value worked out with a duration several times over (drivine-cypher-spec#870), and that case and
- * "Temporal functions on stored values" ran past 5 minutes on CI: 15 minutes, until #870 is fixed, then 5 again.
+ * statements slowly: "Values worked out beside values stored, compared whole" takes about a minute on a fast machine, so
+ * the file's two minutes is close on CI's.
  */
-// drivine-cypher-spec#870: a known Oracle temporal slowdown since the compiler 0.66; back to 300_000 once fixed.
-const CASE_TIMEOUT: Record<string, number | undefined> = { oracle: 900_000 };
+const CASE_TIMEOUT: Record<string, number | undefined> = { oracle: 300_000 };
 
 /**
  * A Cypher statement written for a graph engine runs on a SQL store, compiled to its SQL, and gives the same rows: the

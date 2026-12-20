@@ -202,10 +202,7 @@ describeOnOracle('a list of zoned values on Oracle', () => {
         ]);
     });
 
-    // Held: since the compiler 0.66, Oracle's guards of the proleptic Gregorian calendar slow a temporal value worked
-    // out with a duration several times over (drivine-cypher-spec#870), and this test's statements take past the 10
-    // seconds that keep the parse stall of liberation-data/drivine4j#331 in sight, 20 and more on CI. Lifted with that fix.
-    it.skip('reads a coalesce of such a list, and a list of lists of them or of maps of them, in moments', async () => {
+    it('reads a coalesce of such a list, and a list of lists of them or of maps of them, in moments', async () => {
         // 21 to 106 seconds each, before liberation-data/drivine4j#347.
         expect(await rows(`${repro} RETURN [k, size([x IN coalesce(l, []) WHERE x IS NOT NULL])] ORDER BY k`)).toEqual([
             '[0,10]',
@@ -243,10 +240,7 @@ describeOnOracle('a list of zoned values on Oracle', () => {
         expect(await rows(unwoundRepros[4])).toEqual(['10', '10']);
     });
 
-    // Held: since the compiler 0.66, Oracle's guards of the proleptic Gregorian calendar slow a temporal value worked
-    // out with a duration several times over (drivine-cypher-spec#870), and this test's statements take past the 10
-    // seconds that keep the parse stall of liberation-data/drivine4j#331 in sight, 20 and more on CI. Lifted with that fix.
-    it.skip('sorts a list worked out with temporal arithmetic, by a comprehension or collect, by its moments, and in moments', async () => {
+    it('sorts a list worked out with temporal arithmetic, by a comprehension or collect, by its moments, and in moments', async () => {
         const comprehension = `UNWIND [0, 1] AS k WITH k, [i IN range(1, 10) | ${at} + duration({minutes: i})] AS l`;
         expect(await rows(`${comprehension} RETURN k ORDER BY l`)).toEqual(['0', '1']);
         expect(await rows(`${comprehension} RETURN k ORDER BY [l]`)).toEqual(['0', '1']);

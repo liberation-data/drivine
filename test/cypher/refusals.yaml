@@ -1305,47 +1305,57 @@ cases:
       - cypher: "MATCH (a) ((x)-[:R]->(y)){3,1} (b) RETURN a"
         error: "A quantifier's least bound is at most its greatest, and 3 is more than 1."
 
-  - name: "A walk's map that makes a value anew, on Oracle"
-    description: "rand() or randomUUID() in the map of a variable-length relationship, a quantified relationship, a quantified path pattern's relationship or node, or a shortest path's relationship is made for each relationship or node the walk steps over, for each row, as Neo4j makes it (queries.yaml, #817). Oracle's walk reads nothing of the row it is in, and is worked out once for the statement, so the value would be the same for every row, a wrong answer with no error: it is refused there until its walk is worked out for each row (#821). A walk's map that makes no value anew is compiled as before, and so is a value made anew in the map of a node the walk starts or ends at."
+  - name: "A walk's map or WHERE that makes a value anew, on Oracle"
+    description: "rand() or randomUUID() in the map of a variable-length relationship, a quantified relationship, a quantified path pattern's relationship or node, or a shortest path's relationship is made for each relationship or node the walk steps over, for each row, as Neo4j makes it (queries.yaml, #817), and in a quantified path pattern's own WHERE, for each step (#823). Oracle's walk reads nothing of the row it is in, and is worked out once for the statement, so the value would be the same for every row, a wrong answer with no error: it is refused there until its walk is worked out for each row (#821). A walk's map that makes no value anew is compiled as before, and so is a value made anew in the map of a node the walk starts or ends at."
     steps:
       - note: "A variable-length relationship's map: queries.yaml's step (#817), which Neo4j, Postgres and SQLite run."
         only: [oracle]
         cypher: "UNWIND range(1, 2000) AS i MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN*2..2 {role: CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END}]-(:Person {name: 'Carrie'}) WITH count(p) AS n RETURN n >= 600 AND n <= 1400"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH (:Person {name: 'Keanu'})-[:ACTED_IN*1..2 {id: randomUUID()}]-(m) RETURN m"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - note: "A quantified path pattern's relationship's map, and its node's."
         only: [oracle]
         cypher: "MATCH (:Person {name: 'Keanu'})(()-[:ACTED_IN {born: toInteger(rand() * 2)}]-()){2}(b:Person) RETURN b.name"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH (:Person {name: 'Keanu'})((x)-[:ACTED_IN]-(y {born: toInteger(rand() * 2)})){1,2}(b) RETURN b"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - note: "A quantified relationship's map."
         only: [oracle]
         cypher: "MATCH (:Person {name: 'Keanu'})-[:ACTED_IN {role: rand()}]-{1,2}(b) RETURN b"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - note: "A shortest path's, all shortest paths' too."
         only: [oracle]
         cypher: "MATCH p = shortestPath((:Person {name: 'Keanu'})-[:ACTED_IN* {role: CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END}]-(:Person {name: 'Carrie'})) RETURN length(p)"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH p = allShortestPaths((:Person {name: 'Keanu'})-[:ACTED_IN* {role: CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END}]-(:Person {name: 'Carrie'})) RETURN length(p)"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - note: "An OPTIONAL MATCH's, a COUNT { … }'s, an EXISTS { … }'s and a pattern comprehension's."
         only: [oracle]
         cypher: "UNWIND range(1, 3) AS i OPTIONAL MATCH (:Person {name: 'Keanu'})-[:ACTED_IN*1..2 {role: rand()}]-(m) RETURN count(m)"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH (a:Person) RETURN COUNT { MATCH (a)-[:ACTED_IN*1..2 {role: rand()}]-() } AS c"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH (a:Person) WHERE EXISTS { MATCH (a)-[:ACTED_IN*1..2 {role: rand()}]-() } RETURN a.name"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH (a:Person) RETURN [(a)-[:ACTED_IN*1..2 {role: rand()}]-(m) | m.title] AS titles"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+      - note: "A quantified path pattern's own WHERE: queries.yaml's step (#823), which Neo4j, Postgres and SQLite run."
+        only: [oracle]
+        cypher: "UNWIND range(1, 2000) AS i MATCH p = (:Person {name: 'Keanu'})((a)-[:ACTED_IN]-(b) WHERE rand() < 0.5){2}(:Person {name: 'Carrie'}) WITH count(p) AS n RETURN n >= 600 AND n <= 1400"
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+      - only: [oracle]
+        cypher: "MATCH (:Person {name: 'Keanu'})((x)-[r:ACTED_IN]-(y) WHERE r.role = CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END){1,2}(b) RETURN b.name"
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+      - only: [oracle]
+        cypher: "MATCH (a:Person) RETURN COUNT { MATCH (a)((x)-[:ACTED_IN]-(y) WHERE rand() < 0.5){1,2}(b) } AS c"
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
 
   - name: "Whole number too large"
     description: "A whole number written past the least or greatest 64-bit integer is refused."
@@ -1415,7 +1425,7 @@ cases:
         error: "DELETE takes a node, a relationship or a path, not a float, as in Neo4j."
 
   - name: "DELETE of a value not built of nodes and relationships alone"
-    description: "A DELETE of an expression is compiled only where the value is built of nodes and relationships alone, so each row gives a node, a relationship or null (writes.yaml's \"DELETE of an expression\"): a variable bound to a node or a relationship, a list or a map written of such values alike or of nulls, collect() of one, an item or a key's value of one, a variable a WITH, a CALL's RETURN or each query of a UNION binds to one, and a variable bound to a list of nodes or of relationships, however it is made. Any other value is refused as not compiled yet, though Neo4j deletes the node or the relationship it gives, or fails the statement as it runs where it gives no node, relationship or path: a list or a map of values of many kinds, a CASE, a function but collect(), a map projection, a +, a slice, a comprehension, a parameter, and a map with a key a node's identity is held at. So is a variable deleted alone that a WITH binds to a map's value or to a null, though it is built of nodes and relationships alone: its row carries no id for it where no DELETE of the statement takes an expression."
+    description: "A DELETE of an expression is compiled only where the value is built of nodes and relationships alone, so each row gives a node, a relationship or null (writes.yaml's \"DELETE of an expression\"): a variable bound to a node or a relationship, a list or a map written of such values alike or of nulls, collect() of one, an item or a key's value of one, a variable a WITH, a CALL's RETURN or each query of a UNION binds to one, and a variable bound to a list of nodes or of relationships, however it is made. So are head() and last() of such a list, coalesce() of such values, startNode() and endNode() of a relationship, a CASE of results so built, and a variable a WITH binds to head() or last() of a list of nodes or of relationships and a DELETE takes alone (writes.yaml's \"DELETE of head(), last(), coalesce(), startNode(), endNode() or a CASE\"). Any other value is refused as not compiled yet, though Neo4j deletes the node or the relationship it gives, or fails the statement as it runs where it gives no node, relationship or path: a list or a map of values of many kinds, a CASE or a coalesce() of values built apart, any other function, a map projection, a +, a slice, a comprehension, a parameter, and a map with a key a node's identity is held at. So is a variable deleted alone that a WITH binds to a map's value or to a null, though it is built of nodes and relationships alone: its row carries no id for it where no DELETE of the statement takes an expression."
     steps:
       - note: "A list's item, beside an integer: Neo4j fails l[1] as it runs, and deletes the node l[0] gives."
         cypher: "MATCH (n) WITH n, [n, 1] AS l DETACH DELETE l[1]"
@@ -1427,12 +1437,12 @@ cases:
         error: "A DELETE of a value not built of nodes and relationships alone is Cypher, and is not compiled to SQL yet."
       - cypher: "MATCH (n) WITH n, {key: [n]} AS m DETACH DELETE m.key"
         error: "A DELETE of a value not built of nodes and relationships alone is Cypher, and is not compiled to SQL yet."
-      - note: "A CASE, a coalesce() and head(), each of which may give a node."
-        cypher: "MATCH (n) DETACH DELETE CASE WHEN n.k = 1 THEN n END"
+      - note: "A CASE, a coalesce() and head() of values of many kinds, each of which may give a node: writes.yaml's \"DELETE of head(), last(), coalesce(), startNode(), endNode() or a CASE\" deletes them of nodes or relationships alone."
+        cypher: "MATCH (n) DETACH DELETE CASE WHEN n.k = 1 THEN n ELSE 1 END"
         error: "A DELETE of a value not built of nodes and relationships alone is Cypher, and is not compiled to SQL yet."
-      - cypher: "MATCH (n) DETACH DELETE coalesce(n)"
+      - cypher: "MATCH (n) DETACH DELETE coalesce(n, 1)"
         error: "A DELETE of a value not built of nodes and relationships alone is Cypher, and is not compiled to SQL yet."
-      - cypher: "MATCH (n) WITH head(collect(n)) AS h DELETE h"
+      - cypher: "MATCH (n) WITH head([n, 1]) AS h DELETE h"
         error: "A DELETE of a value not built of nodes and relationships alone is Cypher, and is not compiled to SQL yet."
       - note: "A map projection's value, and an item of a list +."
         cypher: "MATCH (n) WITH n {k: n} AS m DETACH DELETE m.k"
@@ -1459,6 +1469,26 @@ cases:
         error: "A DELETE of a value not built of nodes and relationships alone is Cypher, and is not compiled to SQL yet."
       - cypher: "MATCH (n) WITH n, null AS x DELETE x"
         error: "A DELETE of a value not built of nodes and relationships alone is Cypher, and is not compiled to SQL yet."
+
+  - name: "DETACH DELETE of startNode() or endNode(), or DELETE of one beside a value that may delete a relationship"
+    description: "A DETACH DELETE one of whose values reads startNode() or endNode(), in a coalesce() or a CASE too, and a DELETE of one beside another value that may delete a relationship, or in one, as CASE WHEN i = 1 THEN r ELSE startNode(r) END is, are refused as not compiled yet. Neo4j reads the endpoint of a relationship that an earlier value, or an earlier row, of the same DELETE deleted as null, and before it otherwise: DETACH DELETE r, startNode(r) keeps the node, DETACH DELETE startNode(r), r deletes it, and DETACH DELETE b, startNode(r) keeps it, as b takes r with it. Over (a)-[:R]->(b)-[:R]->(a), MATCH ()-[r]->() DETACH DELETE startNode(r) keeps one of a and b, as the first row takes both relationships with its node. Which takes the relationship first only the rows' order may tell. A plain DELETE of an endpoint, alone or beside values that hold only nodes, deletes no relationship, so it is read before anything is deleted (writes.yaml's \"DELETE of head(), last(), coalesce(), startNode(), endNode() or a CASE\")."
+    steps:
+      - cypher: "MATCH ()-[r]->() DETACH DELETE r, startNode(r)"
+        error: "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship, is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH ()-[r]->() DETACH DELETE startNode(r), r"
+        error: "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship, is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH ()-[r]->() WITH r, [r] AS l DETACH DELETE l[0], startNode(r)"
+        error: "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship, is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH (a)-[r]->(b) DETACH DELETE r, coalesce(startNode(r), b)"
+        error: "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship, is Cypher, and is not compiled to SQL yet."
+      - note: "A DETACH DELETE of an endpoint alone: one row may take another row's relationship with its node."
+        cypher: "MATCH ()-[r]->() DETACH DELETE startNode(r)"
+        error: "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship, is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH ()-[r]->() DETACH DELETE endNode(r)"
+        error: "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship, is Cypher, and is not compiled to SQL yet."
+      - note: "A node before the endpoint, which a DETACH DELETE takes with its relationships."
+        cypher: "MATCH ()-[r]->(b) DETACH DELETE b, startNode(r)"
+        error: "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship, is Cypher, and is not compiled to SQL yet."
 
   - name: "DELETE of a value that calls rand() or randomUUID()"
     description: "A DELETE of an expression that calls rand() or randomUUID() anywhere in it, in a subquery too, is refused as not compiled yet, though Neo4j works the value out once for the row and deletes what it gives: each read of the value, of a node's ids, of a relationship's and, for a plain DELETE, to test its nodes for relationships, would work it out anew. Made first in a WITH, the value is one for the row, and is deleted. What a clock gives is deleted (writes.yaml's \"DELETE of a list's item picked by a clock\"), as each store reads it once for the statement."

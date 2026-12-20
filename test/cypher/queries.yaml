@@ -8800,21 +8800,21 @@ cases:
         only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775807, 0.5] AS x RETURN sum(x)"
         rows: [9.223372036854776e+18]
-      - note: "Integers whose sum is past a long's range sum to a float, as on Neo4j. Oracle's NUMBER and Postgres's numeric summed them exactly, past a long (drivine4j#339)."
-        only: [neo4j, postgres, oracle]
+      - note: "Integers whose sum is past a long's range sum to a float, as on Neo4j. Oracle's NUMBER and Postgres's numeric summed them exactly, past a long (drivine4j#339), and SQLite's sum() failed with \"integer overflow\" (#843)."
+        only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775807, 1] AS x RETURN sum(x)"
         rows: [9.223372036854776e+18]
-      - only: [neo4j, postgres, oracle]
+      - only: [neo4j, sql]
         cypher: "UNWIND [-9223372036854775807, -2] AS x RETURN sum(x)"
         rows: [-9.223372036854776e+18]
-      - only: [neo4j, postgres, oracle]
+      - only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775807, 9223372036854775807] AS x RETURN sum(x)"
         rows: [1.8446744073709552e+19]
-      - only: [neo4j, postgres, oracle]
+      - only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775807, 9223372036854775807, 1] AS x RETURN sum(DISTINCT x)"
         rows: [9.223372036854776e+18]
       - note: "Two longs past a double's precision are two values a DISTINCT sum keeps, though they round to the same double (#793)."
-        only: [neo4j, postgres]
+        only: [neo4j, postgres, sqlite]
         cypher: "UNWIND [9223372036854775807, 9223372036854775806] AS x RETURN sum(DISTINCT x)"
         rows: [1.8446744073709552e+19]
       - note: "A sum that reaches a long's bounds, and no further, is still an integer."
@@ -8824,10 +8824,6 @@ cases:
       - only: [neo4j, sql]
         cypher: "UNWIND [-9223372036854775807, -1] AS x RETURN sum(x)"
         rows: [-9223372036854775808]
-      - note: "SQLite's sum() fails with \"integer overflow\" where a total of integers passes a long's range."
-        only: [sqlite]
-        cypher: "UNWIND [9223372036854775807, 1] AS x RETURN sum(x)"
-        error: true
 
   - name: "Floats written as text"
     description: "A float is written as Java writes a double: from 10^7, or under 10^-3, in scientific notation, as returned, by toString() and added to a text."
@@ -9211,6 +9207,10 @@ cases:
         cypher: "UNWIND range(1, 2000) AS i WITH i WHERE (:Person {name: 'Keanu'})-[:ACTED_IN {role: CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END}]->(:Movie {title: 'The Matrix'}) WITH count(*) AS n RETURN n >= 800 AND n <= 1200"
         rows: [true]
         only: [neo4j, sql]
+      - note: "Made again for each step of a quantified path pattern whose own WHERE makes a value, for each row (#823): written into the walk's step, it was made once for the statement, and every row matched the same paths. Each path from Keanu to Carrie takes two steps, each kept with chance one half, so of the 4,000 paths about 1,000 match, a standard deviation under 28: outside 600 to 1,400 has a chance below 1e-40. Made once for the statement, it matched 0, 2,000 or 4,000, and made once for each path or once for each row, about 2,000. Oracle refuses it, as its walk reads nothing of the row it is in (refusals.yaml, #821)."
+        cypher: "UNWIND range(1, 2000) AS i MATCH p = (:Person {name: 'Keanu'})((a)-[:ACTED_IN]-(b) WHERE rand() < 0.5){2}(:Person {name: 'Carrie'}) WITH count(p) AS n RETURN n >= 600 AND n <= 1400"
+        rows: [true]
+        only: [neo4j, postgres, sqlite]
       - note: "An aggregate whose argument calls rand() or randomUUID(), at any depth but a subquery's, a pattern comprehension's, a pattern's or EXISTS { … }'s, fails, as in Neo4j: it is made first in a WITH, as above."
         cypher: "UNWIND range(1, 3) AS i RETURN collect(rand())"
         error: true
@@ -10853,12 +10853,12 @@ cases:
   - name: "A sum past a long's range, as text"
     description: "Integers whose sum is past a long's range sum to a float, which toString() writes as a float and which is equal to that float: so a host whose numbers hold neither the float nor the exact sum tells them apart."
     steps:
-      - note: "Postgres's numeric and Oracle's NUMBER summed them exactly, past a long (drivine4j#339). SQLite's sum() fails (see Aggregates of floats)."
-        only: [neo4j, postgres, oracle]
+      - note: "Postgres's numeric and Oracle's NUMBER summed them exactly, past a long (drivine4j#339), and SQLite's sum() failed (#843)."
+        only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775807, 9223372036854775807] AS x RETURN [toString(sum(x)), sum(x) = 1.8446744073709552E19]"
         rows: [["1.8446744073709552E19", true]]
       - note: "Oracle writes this float to 17 digits, not as Java's shortest text (drivine4j#456)."
-        only: [neo4j, postgres]
+        only: [neo4j, postgres, sqlite]
         cypher: "UNWIND [-9223372036854775807, -2] AS x RETURN toString(sum(x))"
         rows: ["-9.223372036854776E18"]
 
@@ -10957,6 +10957,68 @@ cases:
         only: [neo4j, sql]
         cypher: "UNWIND [] AS x RETURN x + 9223372036854775807"
         rows: []
+
+  - name: "sum() of integers past a long's range"
+    description: "A sum of integers is an integer where it is within a long's range, and past it a float, as on Neo4j; floats summed with them, nulls and no values at all are summed as before. SQLite's sum() failed with \"integer overflow\" wherever a total of integers passed a long's range (#843). Neo4j's sum is an ordered fold: it adds longs until one would overflow, and from that row on adds doubles, so where the total passes a long's range and comes back within it, its answer follows the order of the rows, which no SQL store keeps; those sums are left to a later change (#843)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807, 1] AS x RETURN sum(x)"
+        rows: [9.223372036854776e+18]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808, -1] AS x RETURN sum(x)"
+        rows: [-9.223372036854776e+18]
+      - note: "Within a long's range, past a double's precision, an integer still, exactly."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9007199254740993, 9007199254740993] AS x RETURN sum(x)"
+        rows: [18014398509481986]
+      - note: "A total that lands on a long's ends is an integer."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775806, 1] AS x RETURN sum(x)"
+        rows: [9223372036854775807]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775807, -1] AS x RETURN sum(x)"
+        rows: [-9223372036854775808]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808, 0] AS x RETURN sum(x)"
+        rows: [-9223372036854775808]
+      - note: "No values, nulls alone, and no rows sum to 0."
+        only: [neo4j, sql]
+        cypher: "UNWIND [] AS x RETURN sum(x)"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [null, null] AS x RETURN sum(x)"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:Nothing) RETURN sum(n.v)"
+        rows: [0]
+      - note: "Nulls among them are passed by."
+        only: [neo4j, sql]
+        cypher: "UNWIND [null, 9223372036854775807, null, 1] AS x RETURN sum(x)"
+        rows: [9.223372036854776e+18]
+      - note: "DISTINCT sums each value once."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807, 9223372036854775807] AS x RETURN sum(DISTINCT x)"
+        rows: [9223372036854775807]
+      - note: "Integers summed with a float are summed as doubles."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, 2.5, 9223372036854775807] AS x RETURN sum(x)"
+        rows: [9.223372036854776e+18]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807, 1.0] AS x RETURN sum(x)"
+        rows: [9.223372036854776e+18]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807, -9223372036854775807, 0.5] AS x RETURN sum(x)"
+        rows: [0.5]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9007199254740993, 0.0] AS x RETURN sum(x)"
+        rows: [9.007199254740992e+15]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [0.0, 9007199254740993] AS x RETURN sum(x)"
+        rows: [9.007199254740992e+15]
+      - note: "Floats past a long's range are summed as doubles, as before."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1e308, -1e308, 1e308] AS x RETURN sum(x)"
+        rows: [1.0e+308]
 
   - name: "Numbers equal as Neo4j has them"
     description: "An integer and a float are equal where their values are, exactly, past 2^53 too: 1 is 1.0, and 9007199254740993 is not 9007199254740992.0, which it is greater than (#161). An index keys numbers so too (see writes.yaml, Unique over numbers)."

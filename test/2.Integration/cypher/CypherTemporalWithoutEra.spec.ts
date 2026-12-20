@@ -11,9 +11,7 @@ import { OracleGraph } from '@/backend/oracle';
 import { check, loadSpec, runsOn, skipped, sqlParametersFor, trimIndent } from '../../cypher/CypherSpec';
 import { describeOnOracle } from '../support/Oracle';
 
-// drivine-cypher-spec#870: since the compiler 0.66, Oracle's guards of the proleptic Gregorian calendar slow a temporal
-// value worked out with a duration several times over, and two cases ran past 5 minutes on CI: 15, until #870 is fixed.
-jest.setTimeout(900_000);
+jest.setTimeout(300_000);
 
 /**
  * Renumbered inline, a statement of these cases takes Oracle over a minute to plan, and a CI runner over two (#572): that

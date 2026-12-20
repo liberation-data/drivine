@@ -300,7 +300,7 @@ cases:
         rows: []
 
   - name: "DELETE of an expression"
-    description: "DELETE takes an expression, not only a variable: a node or a relationship that is an item of a list, by a parameter's index too, or a key's value of a map, nested or not, is deleted, as Neo4j deletes it (openCypher's TCK, Delete5 [1] to [6]), where each was refused as not compiled yet. DETACH DELETE takes a node's relationships with it, and a DELETE of a node that still has one fails, leaving the graph as it was. A null deletes nothing. A value of a kind the statement knows that is no node, relationship or path, a property of a node or a relationship among them, is refused as it compiles, as Neo4j refuses it (refusals.yaml's \"DELETE of what is no node, relationship or path\"). Only a value built of nodes and relationships alone is deleted so: a list or a map of values of many kinds, and any other value that may give a node, are refused as not compiled yet (refusals.yaml's \"DELETE of a value not built of nodes and relationships alone\")."
+    description: "DELETE takes an expression, not only a variable: a node or a relationship that is an item of a list, by a parameter's index too, or a key's value of a map, nested or not, is deleted, as Neo4j deletes it (openCypher's TCK, Delete5 [1] to [6]), where each was refused as not compiled yet. DETACH DELETE takes a node's relationships with it, and a DELETE of a node that still has one fails, leaving the graph as it was. A null deletes nothing. A value of a kind the statement knows that is no node, relationship or path, a property of a node or a relationship among them, is refused as it compiles, as Neo4j refuses it (refusals.yaml's \"DELETE of what is no node, relationship or path\"). Only a value built of nodes and relationships alone is deleted so: a list or a map of values of many kinds, and any other value that may give a node but those of \"DELETE of head(), last(), coalesce(), startNode(), endNode() or a CASE\", are refused as not compiled yet (refusals.yaml's \"DELETE of a value not built of nodes and relationships alone\")."
     steps:
       - cypher: "CREATE (u:CyWrite {k: 'u'}) CREATE (u)-[:FRIEND {i: 1}]->(:CyWrite {k: 'f1'}) CREATE (u)-[:FRIEND {i: 2}]->(:CyWrite {k: 'f2'}) CREATE (u)-[:FRIEND {i: 3}]->(:CyWrite {k: 'f3'})"
       - note: "An index past either end of a list of four nodes, written or a parameter's, gives null and deletes nothing. On Oracle one before the front is read by a JSON path's index below 0."
@@ -399,6 +399,140 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r]-() RETURN count(r)"
         rows: [0]
+
+  - name: "DELETE of head(), last(), coalesce(), startNode(), endNode() or a CASE"
+    description: "A DELETE of head() or last() of a list of nodes or of relationships, of coalesce() of nodes or of relationships, of startNode() or endNode() of a relationship, and of a CASE whose results are each a node, a relationship or a null, deletes the node or the relationship it gives, as Neo4j does, where each was refused as not compiled yet (refusals.yaml's \"DELETE of a value not built of nodes and relationships alone\"). So does a DELETE of a variable a WITH binds to head() or last() of such a list. A plain DELETE of a node that still has a relationship fails, leaving the graph as it was. A CASE's condition and coalesce()'s test that read the graph are worked out once for the row, before anything is deleted, as Neo4j works them out. A DETACH DELETE of startNode() or endNode(), and a DELETE of one beside or in a value that may delete a relationship, are refused, as Neo4j's result hangs on the order of the values and of the rows (refusals.yaml's \"DETACH DELETE of startNode() or endNode(), or DELETE of one beside a value that may delete a relationship\"); a plain DELETE of one is compiled. Each graph is a and c, a related to b. A list or a map of nodes beside values of other kinds stays refused."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "The first node of a list, by head(), with its relationship."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS ns DETACH DELETE head(ns)"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["b", "c"], 0]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "The last, by last()."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS ns DETACH DELETE last(ns)"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["a", "b"], 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "coalesce() of a node."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {k: 'c'}) DETACH DELETE coalesce(n)"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["a", "b"], 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "coalesce() of a null node and a node: the first that is not null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {k: 'c'}) OPTIONAL MATCH (m:CyNope) DETACH DELETE coalesce(m, n)"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["a", "b"], 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "A CASE that gives a node, its ELSE a null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {k: 'c'}) DETACH DELETE CASE WHEN true THEN n END"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["a", "b"], 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "A variable a WITH binds to head() of a list of nodes, deleted alone."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH head(collect(n)) AS h DETACH DELETE h"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["b", "c"], 0]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "A plain DELETE of coalesce() of a null written and a node with no relationship."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {k: 'c'}) DELETE coalesce(null, n)"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["a", "b"], 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "A plain DELETE of startNode() of a relationship, whose node still has it, fails, and the statement deletes nothing."
+        only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]->() DELETE startNode(r)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["a", "b", "c"], 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "A CASE whose condition reads the graph works it out once for the row, before anything is deleted: COUNT is 1, so r alone goes."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->() DETACH DELETE CASE WHEN COUNT { (a)-->() } > 0 THEN r ELSE a END"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["a", "b", "c"], 0]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "So does one that reads the relationship's type."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->() DELETE CASE WHEN type(r) = 'R' THEN r ELSE a END"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["a", "b", "c"], 0]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "And a CASE of a subject."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->() DELETE CASE type(r) WHEN 'R' THEN r ELSE a END"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["a", "b", "c"], 0]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - note: "coalesce() of a relationship and a node gives the relationship, tested once for the row."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->() DETACH DELETE coalesce(r, a)"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
+        rows: [[["a", "b", "c"], 0]]
 
   - name: "DELETE of a list's item picked by a clock"
     description: "An index a clock gives (datetime(), timestamp() and the like) picks the item a DELETE removes, as on Neo4j: each store reads the clock once for the statement, so the node's ids and the relationship's are read at the same moment, and exactly one item goes. A value that calls rand() or randomUUID() is still refused (refusals.yaml's \"DELETE of a value that calls rand() or randomUUID()\")."
@@ -8877,3 +9011,18 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH ()-[r:T]->(b) RETURN b:B"
         rows: [true]
+
+  - name: "sum() of stored integers past a long's range"
+    description: "Stored integers whose total passes a long's range sum to a float, as on Neo4j, and within it to an integer, in a group too. SQLite's sum() failed with \"integer overflow\" (liberation-data/drivine-cypher-spec#843)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {g: 'a', v: 9223372036854775807}), (:CyWrite {g: 'a', v: 1}), (:CyWrite {g: 'b', v: 9223372036854775806}), (:CyWrite {g: 'b', v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.g = 'a' RETURN sum(n.v)"
+        rows: [9.223372036854776e+18]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.g AS g, sum(n.v) AS s ORDER BY g"
+        rows: [["a", 9.223372036854776e+18], ["b", 9223372036854775807]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.g = 'a' RETURN sum(DISTINCT n.v)"
+        rows: [9.223372036854776e+18]
