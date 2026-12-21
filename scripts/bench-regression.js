@@ -15,9 +15,10 @@
  *
  * There are no absolute ceilings for the warm compile or the first compile: shared runners differ too much from run to
  * run. A regression it fails on is compared with again each night until a nightly passes, and a nightly that passes is
- * the next baseline. The summary says when the compiler's version or the machine differs from the last nightly's. A
- * slowdown that is accepted is recorded as the baseline by running the nightly by hand with `record-bench`, which gives
- * this no file of the last nightly's.
+ * the next baseline. The summary says when the compiler's version, the machine or the CPU differs from the numbers
+ * compared with. A slowdown that is accepted is recorded as the baseline by running the nightly by hand with
+ * `record-bench`, which gives this no file of the last nightly's, so it keeps no numbers of another CPU either: each
+ * other CPU records its own on its next night.
  *
  * It compares like with like: numbers of one CPU (`cpuOf`) only with numbers of the same CPU. GitHub's runners are of
  * several kinds, and one kind is slower than another by itself, by more than LIMIT on a first compile, which a rerun on

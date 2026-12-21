@@ -239,8 +239,10 @@ function main() {
     const { name, version } = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'));
     const spec = fs.readFileSync(path.join(SPEC, 'VERSION'), 'utf8').trim();
     const cpus = os.cpus();
+    // The CPU, as the nightly (scripts/bench-regression.js) compares like with like: in the machine too, as it was before.
+    const cpu = `${cpus[0]?.model} x${cpus.length}`;
     const machine =
-        `Node ${process.version}, ${os.platform()} ${os.release()} ${os.arch()}, ${cpus[0]?.model} x${cpus.length},` +
+        `Node ${process.version}, ${os.platform()} ${os.release()} ${os.arch()}, ${cpu},` +
         ` ${Math.round(os.totalmem() / 2 ** 30)} GiB`;
     const out = [];
     const say = (line = '') => {
@@ -355,7 +357,7 @@ function main() {
     if (json) {
         const numbers = {
             machine,
-            cpu: `${cpus[0]?.model} x${cpus.length}`,
+            cpu,
             compiler: { name, version },
             spec,
             coldRuns,
