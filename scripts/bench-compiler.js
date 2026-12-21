@@ -25,7 +25,7 @@
  * numbers of #685, Drivine's own compiler (src/cypher/sql, since deleted) on an Apple M2 Max, for reference only:
  * they're of another machine and a compiler that is gone, so they are not enforced. Oracle's warm compile is over 1.5x
  * of them until liberation-data/drivine-cypher-spec#122. A regression of the warm compile or of a store's first compile
- * is caught by the nightly instead (scripts/bench-regression.js), against the previous night's numbers.
+ * is caught by the nightly instead (scripts/bench-regression.js), against the last night's numbers on the same CPU.
  *
  * The compiler is the installed dependency, unless DRIVINE_WASM_COMPILER names another: a candidate build, timed before
  * it is published. Given its `.tgz` (in drivine-cypher-spec's `compiler`, `./gradlew npmPackage`, then `npm pack` of
