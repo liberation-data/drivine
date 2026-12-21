@@ -772,8 +772,9 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                         <p class="eyebrow">PERFORMANCE</p>
                         <h2>One statement, one round trip.</h2>
                         <p>
-                            Drivine loads a view and all its relationships in a single statement. Saving the view also takes
-                            one statement. There’s no lazy loading, session cache or extra query per relationship.
+                            Drivine is built to be fast, and next to a typical OGM it is: no lazy loading, no session cache to
+                            keep warm, and no query per relationship. A view and everything related to it loads in one statement,
+                            and a save is one statement too.
                         </p>
                         <p>
                             <a href="https://github.com/liberation-data/graph-bench">Graph Bench</a> uses drivine4j to compare
