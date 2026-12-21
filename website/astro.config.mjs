@@ -32,13 +32,16 @@ const playgroundOnDevServer = {
 // Served by GitHub Pages at drivine.org; liberation-data.github.io/drivine redirects there.
 export default defineConfig({
     site: 'https://drivine.org',
-    // Addresses the upgrade chapters' sections had while each was a page of its own.
+    // The per-major upgrade chapters are consolidated into one Breaking changes page, so their pages, and the pages
+    // their sections once had of their own, redirect to it. Version-to-version detail is in the GitHub Releases.
     redirects: {
-        '/ts/breaking-changes/': '/ts/upgrading-to-6-0/#breaking-changes',
-        '/ts/loading-and-speed/': '/ts/upgrading-to-4-0/#loading-and-speed',
-        '/ts/nan-and-the-infinities/': '/ts/upgrading-to-4-0/#nan-and-the-infinities',
-        '/ts/oracle/': '/ts/upgrading-to-4-0/#oracle',
-        '/ts/whole-numbers-past-2-53/': '/ts/upgrading-to-4-0/#whole-numbers-past-253'
+        '/ts/upgrading-to-4-0/': '/ts/breaking-changes/',
+        '/ts/upgrading-to-5-0/': '/ts/breaking-changes/',
+        '/ts/upgrading-to-6-0/': '/ts/breaking-changes/',
+        '/ts/loading-and-speed/': '/ts/breaking-changes/',
+        '/ts/nan-and-the-infinities/': '/ts/breaking-changes/',
+        '/ts/oracle/': '/ts/breaking-changes/',
+        '/ts/whole-numbers-past-2-53/': '/ts/breaking-changes/'
     },
     vite: { plugins: [playgroundOnDevServer] },
     integrations: [
