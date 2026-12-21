@@ -3,7 +3,7 @@ import * as path from 'path';
 const ROOT = path.resolve(__dirname, '../../..');
 // The script is plain JavaScript, run by nightly.yml; its functions are typed loosely here.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const { LIMIT, judge, regressions, summary }: Record<string, any> = require(
+const { LIMIT, cpuOf, judge, recorded, regressions, summary }: Record<string, any> = require(
     path.join(ROOT, 'scripts/bench-regression.js')
 );
 
@@ -66,6 +66,11 @@ function bench(...runs: ReturnType<typeof numbers>[]) {
 const BASELINE_MEDIANS = { postgres: 0.25, oracle: 0.5, sqlite: 0.25 };
 const MACHINE = 'AMD EPYC 7763 x4';
 const BASELINE = numbers(BASELINE_MEDIANS);
+// GitHub's runners, as the bench writes its machine: after Node, the kernel's release, which changes often, and the CPU.
+const AZURE = 'linux 7.0.0';
+const AWS = 'linux 7.0.0-1021-aws x64';
+const EPYC = 'AMD EPYC 7763 64-Core Processor x4';
+const XEON = 'Intel(R) Xeon(R) 6975P-C x4';
 
 describe('The nightly check of the compiler bench (scripts/bench-regression.js)', () => {
     it('passes, on one run, when every warm median is within the limit of the last nightly', () => {
@@ -182,10 +187,85 @@ describe('The nightly check of the compiler bench (scripts/bench-regression.js)'
         expect(text).not.toContain('The machine is');
     });
 
-    it('says the machine changed', () => {
-        const tonight = numbers({ postgres: 0.25 }, '0.32.0', 'Intel Xeon 8370C x4');
-        const text = summary(BASELINE, judge(BASELINE, bench(tonight)));
-        expect(text).toContain('The machine is Intel Xeon 8370C x4 tonight, and was AMD EPYC 7763 x4.');
+    it('says the machine changed when its CPU is the same, and compares', () => {
+        const was = numbers(BASELINE_MEDIANS, '0.32.0', `${AZURE}-1021-azure x64, ${EPYC}, 16 GiB`);
+        const tonight = numbers(
+            { ...BASELINE_MEDIANS, oracle: 0.9 },
+            '0.32.0',
+            `${AZURE}-1024-azure x64, ${EPYC}, 16 GiB`
+        );
+        const verdict = judge(was, bench(tonight, tonight));
+        expect(verdict.outcome).toBe('fail');
+        const text = summary(was, verdict);
+        expect(text).toContain(`The machine is ${AZURE}-1024-azure x64, ${EPYC}, 16 GiB tonight, and was`);
+        expect(text).not.toContain('The last nightly ran on');
         expect(text).not.toContain('The compiler is');
+    });
+
+    it("compares nothing on a CPU no nightly's numbers are of, however slower it is, and records it beside the others", () => {
+        // #966's nightlies: a first compile 1.60x on an EPYC 7763 against a Xeon 6975P's, the compiler unchanged.
+        const xeon = numbers(BASELINE_MEDIANS, '0.62.0', `${AWS}, ${XEON}, 16 GiB`, { sqlite: 56.3 });
+        const epyc = numbers(BASELINE_MEDIANS, '0.62.0', `${AZURE}-1024-azure x64, ${EPYC}, 16 GiB`, { sqlite: 90.1 });
+        const run = bench(epyc);
+        const verdict = judge(xeon, run);
+        expect(verdict.outcome).toBe('other-cpu');
+        expect(run).toHaveBeenCalledTimes(1);
+        const text = summary(xeon, verdict);
+        expect(text).toContain(`**Not compared:** the last nightly ran on a ${XEON}, and tonight's on a ${EPYC}`);
+        expect(text).not.toContain('Regressed');
+        expect(recorded(xeon, verdict.numbers)).toEqual({ ...epyc, others: { [XEON]: xeon } });
+    });
+
+    it("compares a night with the last nightly's numbers of its own CPU, and fails on a regression against them", () => {
+        const epycBefore = numbers(BASELINE_MEDIANS, '0.62.0', `${AZURE}-1020-azure x64, ${EPYC}, 16 GiB`, {
+            sqlite: 20
+        });
+        const xeon = numbers(BASELINE_MEDIANS, '0.62.0', `${AWS}, ${XEON}, 16 GiB`, { sqlite: 12 });
+        const last = recorded(epycBefore, xeon);
+        expect(Object.keys(last.others)).toEqual([EPYC]);
+        // Within the limit of the EPYC's, though over it of the Xeon's that ran last.
+        const within = numbers(BASELINE_MEDIANS, '0.62.0', `${AZURE}-1024-azure x64, ${EPYC}, 16 GiB`, { sqlite: 25 });
+        const passed = judge(last, bench(within));
+        expect(passed.outcome).toBe('pass');
+        expect(passed.against).toEqual(epycBefore);
+        expect(summary(last, passed)).toContain(
+            `The last nightly ran on a ${XEON}, and tonight's on a ${EPYC}: tonight's are compared with the last` +
+                ` nightly's numbers on a ${EPYC}.`
+        );
+        expect(summary(last, passed)).toContain('| sqlite | first compile | 20.000 | 25.000 | 1.25x |');
+        // The Xeon's are kept for the next night on one, and the EPYC's are tonight's.
+        expect(recorded(last, within)).toEqual({ ...within, others: { [XEON]: xeon } });
+        const over = numbers(BASELINE_MEDIANS, '0.62.0', `${AZURE}-1024-azure x64, ${EPYC}, 16 GiB`, { sqlite: 40 });
+        const failed = judge(last, bench(over, over));
+        expect(failed.outcome).toBe('fail');
+        expect(failed.runs[1]).toEqual([
+            { store: 'sqlite', measure: 'firstCompileMs', before: 20, after: 40, ratio: 2 }
+        ]);
+    });
+
+    it('keeps every other CPU through a file written and read back, with no others nested, and compares none of them', () => {
+        const xeon = numbers(BASELINE_MEDIANS, '0.62.0', `${AWS}, ${XEON}, 16 GiB`, { sqlite: 12 });
+        const epyc = numbers(BASELINE_MEDIANS, '0.62.0', `${AZURE}-1024-azure x64, ${EPYC}, 16 GiB`, { sqlite: 20 });
+        const genoa = 'AMD EPYC 9V74 80-Core Processor x4';
+        const third = { ...numbers(BASELINE_MEDIANS, '0.62.0', 'anything'), cpu: genoa };
+        const file = (it: object) => JSON.parse(JSON.stringify(it));
+        const two = file(recorded(file(recorded(undefined, xeon)), epyc));
+        // A CPU neither is of: nothing compared, and both kept.
+        const other = judge(two, bench(third));
+        expect(other.outcome).toBe('other-cpu');
+        const three = file(recorded(two, other.numbers));
+        expect(three).toEqual({ ...third, others: { [XEON]: xeon, [EPYC]: epyc } });
+        // A night on the Xeon is compared with the Xeon's only, and the other two are kept.
+        const passed = judge(three, bench(xeon));
+        expect(passed.outcome).toBe('pass');
+        expect(passed.against).toEqual(xeon);
+        expect(file(recorded(three, xeon))).toEqual({ ...xeon, others: { [EPYC]: epyc, [genoa]: third } });
+    });
+
+    it("reads the CPU from the bench's cpu, or from the machine before the bench wrote it", () => {
+        expect(cpuOf({ machine: `Node v24.24.0, ${AWS}, ${XEON}, 16 GiB` })).toBe(XEON);
+        expect(cpuOf({ machine: 'anything', cpu: EPYC })).toBe(EPYC);
+        expect(cpuOf({ machine: MACHINE })).toBe(MACHINE);
+        expect(recorded(undefined, BASELINE)).toBe(BASELINE);
     });
 });
