@@ -18,6 +18,12 @@
  * the next baseline. The summary says when the compiler's version or the machine differs from the last nightly's. A
  * slowdown that is accepted is recorded as the baseline by running the nightly by hand with `record-bench`, which gives
  * this no file of the last nightly's.
+ *
+ * It compares like with like: numbers of one CPU (`cpuOf`) only with numbers of the same CPU. GitHub's runners are of
+ * several kinds, and one kind is slower than another by itself, by more than LIMIT on a first compile, which a rerun on
+ * it doesn't filter out. So the file it writes keeps, beside tonight's numbers, the last numbers that passed of each other
+ * CPU (`others`), and a night is compared with the last nightly's numbers of its own CPU. A night on a CPU none of them
+ * is of compares nothing: it says so, with a warning, and records its numbers for the next night on that CPU.
  */
 const childProcess = require('child_process');
 const fs = require('fs');
@@ -28,6 +34,28 @@ const path = require('path');
 const LIMIT = 1.5;
 // The measures compared, each a store's number in the bench's JSON, with what the summary calls it.
 const MEASURES = { warmMedianMs: 'warm median', firstCompileMs: 'first compile' };
+
+/**
+ * The CPU `numbers` were taken on, its model and how many: what is compared like with like. The bench writes it as
+ * `cpu`; numbers from before it did have it only in `machine`, after the kernel's release, which changes far more often.
+ */
+function cpuOf(numbers) {
+    return numbers.cpu ?? numbers.machine?.match(/, ([^,]+ x\d+), \d+ GiB$/)?.[1] ?? numbers.machine;
+}
+
+/** The last numbers that passed on each CPU, by CPU, in the last nightly's file: its own and its `others`. */
+function byCpu(baseline) {
+    if (baseline === undefined) return {};
+    const { others, ...own } = baseline;
+    return { ...(others ?? {}), [cpuOf(own)]: own };
+}
+
+/** The file to write for the next night: `numbers`, with the last nightly's numbers of every other CPU. */
+function recorded(baseline, numbers) {
+    const cpu = cpuOf(numbers);
+    const others = Object.fromEntries(Object.entries(byCpu(baseline)).filter(([it]) => it !== cpu));
+    return Object.keys(others).length === 0 ? numbers : { ...numbers, others };
+}
 
 /**
  * A store's `measure` in the last nightly's numbers, or undefined when they haven't it. Before the bench timed the
@@ -58,21 +86,26 @@ function regressions(baseline, current) {
 }
 
 /**
- * The verdict on the bench, whose run `bench` gives the numbers of, against `baseline` (undefined without one):
- * `no-baseline`, `pass`, `pass-on-rerun` or `fail`, with the numbers it was reached on, and the runs' regressions.
+ * The verdict on the bench, whose run `bench` gives the numbers of, against the last nightly's file `baseline`
+ * (undefined without one): `no-baseline`, `other-cpu` (it has no numbers of tonight's CPU), `pass`, `pass-on-rerun` or
+ * `fail`, with the numbers it was reached on, the numbers they were compared with (`against`), and the runs' regressions.
  */
 function judge(baseline, bench) {
     const first = bench();
     if (baseline === undefined) {
         return { outcome: 'no-baseline', numbers: first, runs: [] };
     }
-    const found = regressions(baseline, first);
+    const against = byCpu(baseline)[cpuOf(first)];
+    if (against === undefined) {
+        return { outcome: 'other-cpu', numbers: first, runs: [] };
+    }
+    const found = regressions(against, first);
     if (found.length === 0) {
-        return { outcome: 'pass', numbers: first, runs: [found] };
+        return { outcome: 'pass', numbers: first, against, runs: [found] };
     }
     const second = bench();
-    const again = regressions(baseline, second);
-    return { outcome: again.length === 0 ? 'pass-on-rerun' : 'fail', numbers: second, runs: [found, again] };
+    const again = regressions(against, second);
+    return { outcome: again.length === 0 ? 'pass-on-rerun' : 'fail', numbers: second, against, runs: [found, again] };
 }
 
 const ms = (value) => value.toFixed(3);
@@ -87,22 +120,39 @@ function summary(baseline, verdict) {
         );
         return lines.join('\n');
     }
-    if (baseline.compiler?.version !== verdict.numbers.compiler?.version) {
+    if (verdict.outcome === 'other-cpu') {
         lines.push(
-            `The compiler is ${verdict.numbers.compiler?.version} tonight, and was ${baseline.compiler?.version}.`,
+            `**Not compared:** the last nightly ran on a ${cpuOf(baseline)}, and tonight's on a ${cpuOf(
+                verdict.numbers
+            )}, of which no nightly's numbers are kept. One kind of runner is slower than another by itself, so tonight's` +
+                ` are recorded for the next night on a ${cpuOf(verdict.numbers)}, and nothing is compared.`
+        );
+        return lines.join('\n');
+    }
+    const against = verdict.against;
+    if (cpuOf(baseline) !== cpuOf(verdict.numbers)) {
+        lines.push(
+            `The last nightly ran on a ${cpuOf(baseline)}, and tonight's on a ${cpuOf(
+                verdict.numbers
+            )}: tonight's are compared with the last nightly's numbers on a ${cpuOf(verdict.numbers)}.`,
             ''
         );
     }
-    // A runner of another kind can be slower by itself, which a rerun on it doesn't filter out.
-    if (baseline.machine !== verdict.numbers.machine) {
-        lines.push(`The machine is ${verdict.numbers.machine} tonight, and was ${baseline.machine}.`, '');
+    if (against.compiler?.version !== verdict.numbers.compiler?.version) {
+        lines.push(
+            `The compiler is ${verdict.numbers.compiler?.version} tonight, and was ${against.compiler?.version}.`,
+            ''
+        );
+    }
+    if (against.machine !== verdict.numbers.machine) {
+        lines.push(`The machine is ${verdict.numbers.machine} tonight, and was ${against.machine}.`, '');
     }
     const header = ['Store', 'Measure', 'Last nightly, ms', 'Tonight, ms', 'Rise'];
     // The stores each measure has no number of the last nightly's for, by what the summary calls it.
     const unmatched = new Map();
     const rows = Object.entries(verdict.numbers.stores).flatMap(([store, it]) =>
         Object.entries(MEASURES).map(([measure, called]) => {
-            const was = before(baseline, store, measure);
+            const was = before(against, store, measure);
             if (was === undefined) {
                 unmatched.set(called, [...(unmatched.get(called) ?? []), store]);
                 return [store, called, 'none', ms(it[measure]), ''];
@@ -157,16 +207,21 @@ function main() {
     }
     const baseline = fs.existsSync(baselineFile) ? JSON.parse(fs.readFileSync(baselineFile, 'utf8')) : undefined;
     const verdict = judge(baseline, runBench);
-    fs.writeFileSync(outFile, `${JSON.stringify(verdict.numbers, null, 4)}\n`);
+    fs.writeFileSync(outFile, `${JSON.stringify(recorded(baseline, verdict.numbers), null, 4)}\n`);
     const text = summary(baseline, verdict);
     console.log(`\n${text}`);
+    if (verdict.outcome === 'other-cpu') {
+        console.log(
+            `::warning title=Compiler bench not compared::No nightly's numbers are of a ${cpuOf(verdict.numbers)}.`
+        );
+    }
     if (process.env.GITHUB_STEP_SUMMARY) {
         fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${text}\n`);
     }
     if (verdict.outcome === 'fail') process.exitCode = 1;
 }
 
-module.exports = { LIMIT, MEASURES, regressions, judge, summary };
+module.exports = { LIMIT, MEASURES, cpuOf, regressions, judge, recorded, summary };
 
 if (require.main === module) {
     main();

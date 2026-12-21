@@ -353,7 +353,16 @@ function main() {
     );
 
     if (json) {
-        const numbers = { machine, compiler: { name, version }, spec, coldRuns, warmupRounds, rounds, stores: results };
+        const numbers = {
+            machine,
+            cpu: `${cpus[0]?.model} x${cpus.length}`,
+            compiler: { name, version },
+            spec,
+            coldRuns,
+            warmupRounds,
+            rounds,
+            stores: results
+        };
         fs.writeFileSync(json, `${JSON.stringify(numbers, null, 4)}\n`);
     }
     if (process.env.GITHUB_STEP_SUMMARY) {
