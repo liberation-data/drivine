@@ -139,6 +139,16 @@ function parametersFor(store: Store, parameters: Record<string, any>): Record<st
 const CASE_TIMEOUT: Record<string, number | undefined> = { oracle: 300_000 };
 
 /**
+ * Held for drivine-cypher-spec#874: "Values worked out beside values stored, compared whole" ran past 5 minutes on
+ * Oracle on a CI runner at the compiler 0.67.2, though within them at 0.62 and on the test box: the first parse of
+ * its statements, which 0.66's proleptic Gregorian guards slowed. Given 15 minutes, that case alone, until #874 is fixed,
+ * then the 5 again: take this out with it.
+ */
+const HELD_FOR_874: Record<string, Record<string, number>> = {
+    oracle: { 'Values worked out beside values stored, compared whole': 900_000 }
+};
+
+/**
  * A Cypher statement written for a graph engine runs on a SQL store, compiled to its SQL, and gives the same rows: the
  * spec's statements (`test/cypher`), run on Neo4j, Postgres and Oracle, give the rows it says on each.
  */
@@ -236,7 +246,7 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
                         }
                     }
                 },
-                CASE_TIMEOUT[store.name]
+                HELD_FOR_874[store.name]?.[cypherCase.name] ?? CASE_TIMEOUT[store.name]
             )
         );
     });
