@@ -240,19 +240,37 @@ describeOnOracle('a list of zoned values on Oracle', () => {
         expect(await rows(unwoundRepros[4])).toEqual(['10', '10']);
     });
 
-    it('sorts a list worked out with temporal arithmetic, by a comprehension or collect, by its moments, and in moments', async () => {
-        const comprehension = `UNWIND [0, 1] AS k WITH k, [i IN range(1, 10) | ${at} + duration({minutes: i})] AS l`;
-        expect(await rows(`${comprehension} RETURN k ORDER BY l`)).toEqual(['0', '1']);
-        expect(await rows(`${comprehension} RETURN k ORDER BY [l]`)).toEqual(['0', '1']);
-        expect(await rows(`${comprehension} RETURN [min(l)[0].hour, max(l)[0].hour]`)).toEqual(['[10,9]']);
-        const collected = `UNWIND [0, 1] AS k UNWIND range(1, 3) AS i WITH k, ${at} + duration({minutes: i}) AS t WITH k, collect(t) AS l`;
-        expect(await rows(`${collected} RETURN k ORDER BY l`)).toEqual(['0', '1']);
-    });
+    /**
+     * Held for drivine-cypher-spec#874: since the proleptic Gregorian guards of the compiler 0.66, a statement over a
+     * collected list of moments takes Oracle 26 to 36 seconds to parse in drivine4j, and the test of its min and max 19.5
+     * here at 0.67.1, past the 10 `rows` gives, where 0.62 took about 2. The cost is paid once, on the first parse of the
+     * collected list, by whichever statement parses it first: run again it takes milliseconds. Given 120 seconds, as
+     * drivine4j gives it, until #874 is fixed, then the 10 again: take this out with it.
+     */
+    const HELD_FOR_874 = 120;
 
-    // Held: Oracle takes over 6 seconds to parse this statement's SQL at the 0.49 compiler, which can pass the
-    // 10-second budget on a loaded runner (drivine-cypher-spec#244). Lifted with that fix.
-    it.skip('takes the min and max of a collected list worked out with temporal arithmetic', async () => {
-        const collected = `UNWIND [0, 1] AS k UNWIND range(1, 3) AS i WITH k, ${at} + duration({minutes: i}) AS t WITH k, collect(t) AS l`;
-        expect(await rows(`${collected} RETURN [min(l)[0].hour, max(l)[0].hour]`)).toEqual(['[10,9]']);
-    });
+    it(
+        'sorts a list worked out with temporal arithmetic, by a comprehension or collect, by its moments, and in moments',
+        async () => {
+            const comprehension = `UNWIND [0, 1] AS k WITH k, [i IN range(1, 10) | ${at} + duration({minutes: i})] AS l`;
+            expect(await rows(`${comprehension} RETURN k ORDER BY l`)).toEqual(['0', '1']);
+            expect(await rows(`${comprehension} RETURN k ORDER BY [l]`)).toEqual(['0', '1']);
+            expect(await rows(`${comprehension} RETURN [min(l)[0].hour, max(l)[0].hour]`)).toEqual(['[10,9]']);
+            const collected = `UNWIND [0, 1] AS k UNWIND range(1, 3) AS i WITH k, ${at} + duration({minutes: i}) AS t WITH k, collect(t) AS l`;
+            // Past the 10 seconds on a CI runner at 0.67.2, as the first parse of the collected list (#874).
+            expect(await rows(`${collected} RETURN k ORDER BY l`, HELD_FOR_874)).toEqual(['0', '1']);
+        },
+        (3 * 10 + HELD_FOR_874 + 60) * 1000
+    );
+
+    it(
+        'takes the min and max of a collected list worked out with temporal arithmetic',
+        async () => {
+            const collected = `UNWIND [0, 1] AS k UNWIND range(1, 3) AS i WITH k, ${at} + duration({minutes: i}) AS t WITH k, collect(t) AS l`;
+            expect(await rows(`${collected} RETURN [min(l)[0].hour, max(l)[0].hour]`, HELD_FOR_874)).toEqual([
+                '[10,9]'
+            ]);
+        },
+        (HELD_FOR_874 + 60) * 1000
+    );
 });

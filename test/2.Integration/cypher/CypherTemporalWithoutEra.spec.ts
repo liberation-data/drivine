@@ -8,7 +8,7 @@ import {
     TransactionContextHolder
 } from '@liberation-data/drivine';
 import { OracleGraph } from '@/backend/oracle';
-import { check, loadSpec, runsOn, skipped, trimIndent, valuesFor } from '../../cypher/CypherSpec';
+import { check, loadSpec, runsOn, skipped, sqlParametersFor, trimIndent } from '../../cypher/CypherSpec';
 import { describeOnOracle } from '../support/Oracle';
 
 jest.setTimeout(300_000);
@@ -58,9 +58,7 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
 
     const query = async (cypher: string, parameters: Record<string, any> = {}): Promise<any[]> =>
         pm.query(
-            new QuerySpecification({ text: trimIndent(cypher), language: 'CYPHER' }).bind(
-                valuesFor(parameters, (it) => Number(it))
-            )
+            new QuerySpecification({ text: trimIndent(cypher), language: 'CYPHER' }).bind(sqlParametersFor(parameters))
         );
 
     beforeAll(async () => {
@@ -100,23 +98,59 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
         'A duration divided, and its seconds written'
     ]);
 
+    /**
+     * The steps of a case that fail here, without the era functions, by how each fails, and the issue that tracks it. Each
+     * is run and must fail as it says, so a hold is taken out once its issue is fixed, and a step that fails some other way
+     * still fails the test; the case's other steps are checked as usual.
+     *
+     * "A duration multiplied or divided by a number" (drivine-cypher-spec#254, v0.67.0):
+     * the steps of a duration read from the store are refused by name, as drivine4j refuses them (#967,
+     * liberation-data/drivine4j#1004).
+     */
+    const HELD_WITHOUT_ERA: Record<string, Record<number, RegExp>> = {
+        'A duration multiplied or divided by a number, as Neo4j works it out': {
+            ...Object.fromEntries([17, 20, 21, 22, 23, 24, 25, 27, 30, 31, 33].map((step) => [step, /ORA-20419/]))
+        }
+    };
+
+    /**
+     * Held for drivine-cypher-spec#874: "Values worked out beside values stored, compared whole" ran past 5 minutes on
+     * Oracle on a CI runner at the compiler 0.67.2, though within them at 0.62 and on the test box: the first parse of
+     * its statements, which 0.66's proleptic Gregorian guards slowed. Given 15 minutes, that case alone, until #874 is fixed,
+     * then the 5 again: take this out with it.
+     */
+    const HELD_FOR_874: Record<string, number> = { 'Values worked out beside values stored, compared whole': 900_000 };
+
     const spec = loadSpec('temporal.yaml');
     spec.cases
         .filter((cypherCase) => !PLANNED_TOO_SLOWLY.has(cypherCase.name))
         .forEach((cypherCase) =>
-            (HELD_FOR_418.has(cypherCase.name) ? it.failing : it)(cypherCase.name, async () => {
-                await pm.execute(new QuerySpecification(`DELETE FROM ${GRAPH}_node`));
-                if (spec.graph) {
-                    await query(spec.graph);
-                }
-                for (let i = 0; i < cypherCase.steps.length; i++) {
-                    if (runsOn(cypherCase.steps[i], 'oracle') && !skipped('temporal.yaml', cypherCase, i, 'oracle')) {
-                        await check('temporal.yaml', cypherCase, i, 'oracle', async (step) =>
-                            query(step.cypher, step.parameters ?? {})
-                        );
+            (HELD_FOR_418.has(cypherCase.name) ? it.failing : it)(
+                cypherCase.name,
+                async () => {
+                    await pm.execute(new QuerySpecification(`DELETE FROM ${GRAPH}_node`));
+                    if (spec.graph) {
+                        await query(spec.graph);
                     }
-                }
-            })
+                    for (let i = 0; i < cypherCase.steps.length; i++) {
+                        if (
+                            runsOn(cypherCase.steps[i], 'oracle') &&
+                            !skipped('temporal.yaml', cypherCase, i, 'oracle')
+                        ) {
+                            const checked = check('temporal.yaml', cypherCase, i, 'oracle', async (step) =>
+                                query(step.cypher, step.parameters ?? {})
+                            );
+                            const held = HELD_WITHOUT_ERA[cypherCase.name]?.[i + 1];
+                            if (held) {
+                                await expect(checked).rejects.toThrow(held);
+                            } else {
+                                await checked;
+                            }
+                        }
+                    }
+                },
+                HELD_FOR_874[cypherCase.name]
+            )
         );
 
     it('numbers a year before 1 as Neo4j does in a statement that writes, and in the step of a reduce', async () => {

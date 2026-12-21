@@ -273,6 +273,20 @@ same rows with `invalid input syntax for type integer: "<message> …"`, the mes
 graph store like the others, so a schema catalog that names no database applies to it too, and makes its indexes at
 startup: to keep a database you use only for plain SQL free of them, narrow the catalog with `.forDatabase(...)`.
 
+Postgres JIT-compiles no statement of Drivine's (`jit_above_cost` at -1;
+[drivine-cypher-spec#697](https://github.com/liberation-data/drivine-cypher-spec/issues/697),
+[#841](https://github.com/liberation-data/drivine-cypher-spec/issues/841)). At Postgres's default, 100,000, it compiled
+the compiled statements over tens of thousands of rows for no gain, about 17 ms a call, and no threshold is safe, as a
+compiled statement's planned cost says little of its work. A pool of Drivine's opens each connection with
+`-c jit_above_cost=-1` as a startup option, before the `options` of the `PoolConfig` you give a
+`PostgresConnectionProvider` (`PGOPTIONS` where you give none), so a setting of your own wins. An `options` in a
+`connectionString` replaces them all, JIT's included, as `pg` reads the string over the config: give yours as `options`
+instead. PgBouncer refuses a connection whose startup carries options, unless its `ignore_startup_parameters` names
+`options`: on the first refusal Drivine says so, once, and from then on connects with your own options alone, and runs
+no `SET` in their place, which behind a pooler in transaction mode would reach other clients' statements. There, set
+the threshold on the database: `ALTER ROLE <user> SET jit_above_cost = -1`. `options` in `ignore_startup_parameters`
+stops the refusal, but PgBouncer then drops the options, JIT's and your own alike.
+
 **How a graph is stored.** drivine4j's store, byte for byte, so the JVM, Node and Python read and write one graph:
 `<graph>_node (nid, labels, props, stamp)` and `<graph>_edge (eid, src, dst, type, props)`, with `labels` and `props`
 as `jsonb` and a GIN index over the labels, so a node carries any number of them; `<graph>_schema`, the indexes and
@@ -706,11 +720,10 @@ const names = await pm.query<string>(
   that reads the row, in the select list of a lateral view that begins a subquery's `FROM`, was worked out once for
   the statement and not for each row, so `WHERE 'b' IN keys(n)` found nothing
   ([#448](https://github.com/liberation-data/drivine/issues/448)).
-- On Postgres, float arithmetic, `sum()` and `avg()` are worked out in exact decimal (`numeric`), not as doubles, so
-  they are more accurate: `0.1 + 0.2` is `0.3`, where Neo4j gives `0.30000000000000004`. A result differs from a
-  graph engine's only around its 16th significant digit, and still comes back as a float. It shows only where a result
-  is compared for exact equality with one worked out in doubles, which is fragile with floats anyway. A float's text
-  carries no trailing zeros: `toString(4.0 / 2)` is `"2.0"`.
+- On Postgres, float arithmetic, `sum()` and `avg()` are worked out in doubles, as Neo4j works them
+  ([drivine-cypher-spec#793](https://github.com/liberation-data/drivine-cypher-spec/issues/793)): `0.1 + 0.2` is
+  `0.30000000000000004`, and an integer's arithmetic stays exact. A float's text carries no trailing zeros:
+  `toString(4.0 / 2)` is `"2.0"`.
 - On Postgres, text is compared and sorted by its code points, as Cypher does (`B, a, b`), not by the database's
   collation: in the `C` collation, whose byte order is code point order in a UTF-8 database, as `initdb` and Postgres's
   images make one. In a list the statement makes, such as `ORDER BY [n.last, n.first]`, a text is ordered by its code

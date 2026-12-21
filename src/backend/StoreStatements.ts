@@ -66,6 +66,19 @@ export interface StoredFunctions {
 }
 
 /**
+ * On Postgres, the session the module's compiled statements are planned for (drivine-cypher-spec#697): JIT off, as the
+ * planned cost of the compiler's SQL, its untaken branches counted, passes any threshold, and JIT then compiles
+ * statements that gain nothing from it. A library opens each connection of its own with {@link options}, before any of
+ * the user's own, and runs {@link statements} on a connection the application hands it.
+ */
+export interface PostgresSession {
+    /** The startup options, `-c jit_above_cost=-1`. */
+    options: string;
+    /** The same settings as statements, for a connection opened elsewhere. */
+    statements: string[];
+}
+
+/**
  * The store's own statements, as the shared module writes them (its `storeStatements` request, drivine-cypher-spec#107,
  * #135), so TypeScript makes, stamps and marks a store with drivine4j's and drivine-python's statements, byte for byte,
  * and keeps no copy of its own. `store.yaml` and `marker.yaml` pin every one.
@@ -87,9 +100,10 @@ export interface StoreStatements {
     storedFunctions?: StoredFunctions;
     /**
      * On Oracle, the statements a library runs once on each connection as it opens it, before any other: text compared
-     * and sorted by its code points whatever the session's `NLS_COMP` and `NLS_SORT` (drivine-cypher-spec#372).
+     * and sorted by its code points whatever the session's `NLS_COMP` and `NLS_SORT` (drivine-cypher-spec#372). On
+     * Postgres, a {@link PostgresSession}.
      */
-    session?: string[];
+    session?: string[] | PostgresSession;
     /**
      * On Oracle, the query that lists the graph's labelled indexes, a row each, `{kind, label, properties}`: what a
      * library tells the compiler of as `indexedProperties` (drivine-cypher-spec#432, see `OracleIndexedProperties`).

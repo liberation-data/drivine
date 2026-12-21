@@ -1095,9 +1095,10 @@ describe('a SQLite store', () => {
                 expect(
                     await cypher(`${nan} RETURN [p IN [p], p IN [p, null], 1 IN [p, null], 1 IN [p], p IN [1.0, null]]`)
                 ).toEqual([[false, null, null, false, null]]);
+                // NaN compared with a number is false, as in Neo4j, not null.
                 expect(
                     await cypher(`${nan} RETURN [[p] = [p], [[p]] = [[p]], [p] IN [[p]], p = p, p <> p, p < 1, p > 1]`)
-                ).toEqual([[false, false, false, false, true, null, null]]);
+                ).toEqual([[false, false, false, false, true, false, false]]);
             });
 
             it("should tell a map of a user's own keyed as SQLite writes NaN from NaN, as layout 2 holds its key escaped", async () => {

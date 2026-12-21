@@ -137,12 +137,103 @@ cases:
       - cypher: "MATCH (p:Person)-[:KNOWS|ACTED_IN]->(:Person) RETURN DISTINCT p.name ORDER BY p.name"
         rows: ["Keanu", "Laurence"]
 
+  - name: "startNode() and endNode()"
+    description: "startNode(r) gives the node a relationship goes from, endNode(r) the node it goes to, read from the node table by the ids the relationship holds, as whole nodes: Keanu KNOWS Carrie, and Laurence KNOWS Keanu. openCypher TCK Merge5 (drivine-cypher-spec#747)."
+    steps:
+      - cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() RETURN startNode(r).name AS s, endNode(r).name AS e"
+        only: [neo4j, sql]
+        rows: [["Keanu", "Carrie"]]
+      - note: "The nodes come back whole: equal to the pattern's nodes, with their labels and properties."
+        cypher: "MATCH (a:Person {name: 'Keanu'})-[r:KNOWS]->(b) RETURN startNode(r) = a AS sa, endNode(r) = b AS eb"
+        only: [neo4j, sql]
+        rows: [[true, true]]
+      - cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() RETURN [labels(startNode(r)), startNode(r).born, endNode(r).born]"
+        only: [neo4j, sql]
+        rows: [[["Person", "CyTest"], 1964, 1967]]
+      - cypher: "MATCH ()-[r:KNOWS]->(:Person {name: 'Keanu'}) RETURN startNode(r).name AS s, endNode(r).name AS e"
+        only: [neo4j, sql]
+        rows: [["Laurence", "Keanu"]]
+      - note: "A null relationship, as an OPTIONAL MATCH leaves, gives null; startNode()/endNode() of a node is refused."
+        cypher: "MATCH (p:Person {name: 'Hugo'}) OPTIONAL MATCH (p)-[r:KNOWS]->() RETURN startNode(r)"
+        only: [neo4j, sql]
+        rows: [null]
+
   - name: "Distinct relationships in one match"
     description: "Two relationships in one pattern never match the same relationship."
     steps:
       - note: "Keanu's co-actors: the same ACTED_IN is not read for both sides."
         cypher: "MATCH (a:Person {name: 'Keanu'})-[:ACTED_IN]->(m)<-[:ACTED_IN]-(other) RETURN other.name ORDER BY other.name"
         rows: ["Carrie", "Carrie", "Laurence"]
+
+  - name: "A relationship bound before its pattern"
+    description: "A relationship variable bound before its pattern, by a MATCH before or earlier in the same pattern, matches that relationship, its type, direction, ends and properties met by it, as in Neo4j: an end bound before is the relationship's, one not bound is bound to it, and undirected it fits either way. A null one matches nothing, an OPTIONAL MATCH it does not fit keeps its row, and no other relationship of the pattern is it, so one variable named for two relationships of one MATCH matches nothing. coalesce() of nodes, or of relationships, that a WITH binds is one, which a pattern after matches as one. The SQL stores refused each before (drivine4j#427)."
+    steps:
+      - cypher: "MATCH (a)-[r]->(b) MATCH (b)-[r]->(c) RETURN c"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() WITH r MATCH (a)-[r]->(b) RETURN [a.name, type(r), b.name]"
+        only: [neo4j, sql]
+        rows: [["Keanu", "KNOWS", "Carrie"]]
+      - note: "Of another type, nothing; of a type among several, it."
+        cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() WITH r MATCH (a)-[r:ACTED_IN]->(b) RETURN b.name"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH ()-[r:KNOWS]->() WITH r MATCH (a)-[r:ACTED_IN|KNOWS]->(b) RETURN a.name + '>' + b.name AS s ORDER BY s"
+        only: [neo4j, sql]
+        rows: ["Keanu>Carrie", "Laurence>Keanu"]
+      - note: "Undirected, a row each way."
+        cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() WITH r MATCH (a)-[r]-(b) RETURN a.name + '-' + b.name AS s ORDER BY s"
+        only: [neo4j, sql]
+        rows: ["Carrie-Keanu", "Keanu-Carrie"]
+      - note: "An end bound before that is not the relationship's at that end: nothing, and an OPTIONAL MATCH keeps the row."
+        cypher: "MATCH (k:Person {name: 'Keanu'})-[r:KNOWS]->() WITH k, r MATCH (k)<-[r]-(b) RETURN b.name"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (k:Person {name: 'Keanu'})-[r:KNOWS]->() WITH k, r OPTIONAL MATCH (k)<-[r]-(b) RETURN [k.name, type(r), b.name]"
+        only: [neo4j, sql]
+        rows: [["Keanu", "KNOWS", null]]
+      - note: "A null one matches nothing."
+        cypher: "MATCH (h:Person {name: 'Hugo'}) OPTIONAL MATCH (h)-[r]->() WITH h, r MATCH (a)-[r]->(b) RETURN a.name"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (h:Person {name: 'Hugo'}) OPTIONAL MATCH (h)-[r]->() WITH h, r OPTIONAL MATCH (a)-[r]->(b) RETURN [h.name, a.name]"
+        only: [neo4j, sql]
+        rows: [["Hugo", null]]
+      - note: "One variable for two relationships of one MATCH, in a pattern or across its patterns, bound before or not, matches nothing: no relationship is two of a match's. The openCypher TCK's Match3 #29 expects an error here, and Neo4j 2026.10 gives no rows (liberation-data/drivine-cypher-spec#751)."
+        cypher: "MATCH (a)-[r]->()-[r]->(a) RETURN r"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (a)-[r]->(b), (x)-[r]->(y) RETURN r"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() WITH r MATCH (a)-[r]->(b)-[r]->(c) RETURN a.name"
+        only: [neo4j, sql]
+        rows: []
+      - note: "No other relationship of the pattern is it."
+        cypher: "MATCH (:Person {name: 'Laurence'})-[r:KNOWS]->() WITH r MATCH (a)-[r]->(b)-[t]->(c) RETURN coalesce(c.name, c.title) AS s ORDER BY s"
+        only: [neo4j, sql]
+        rows: ["Carrie", "Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - note: "Its properties met in a WHERE, and in the pattern."
+        cypher: "MATCH (:Person {name: 'Keanu'})-[r:ACTED_IN]->() WITH r MATCH (a)-[r]->(m) WHERE r.role = 'Neo' RETURN m.title ORDER BY m.title"
+        only: [neo4j, sql]
+        rows: ["The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH ()-[r:ACTED_IN]->() WITH r MATCH (a)-[r {role: 'Trinity'}]->(m) RETURN a.name + ': ' + m.title AS s ORDER BY s"
+        only: [neo4j, sql]
+        rows: ["Carrie: The Matrix", "Carrie: The Matrix Reloaded"]
+      - note: "coalesce() of nodes, null, matches nothing; else the first not null."
+        cypher: "MATCH (h:Person {name: 'Hugo'}) OPTIONAL MATCH (h)-->(b) OPTIONAL MATCH (h)<--(c) WITH coalesce(b, c) AS x MATCH (x)-->(d) RETURN d"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (k:Person {name: 'Keanu'}) OPTIONAL MATCH (k)-[:NONE]->(b) OPTIONAL MATCH (k)<-[:KNOWS]-(c) WITH coalesce(b, c) AS x MATCH (x)-[:ACTED_IN]->(m) RETURN [x.name, m.title]"
+        only: [neo4j, sql]
+        rows: [["Laurence", "The Matrix"]]
+      - cypher: "MATCH (k:Person {name: 'Keanu'}) OPTIONAL MATCH (k)-[r:NONE]->() OPTIONAL MATCH (k)-[s:KNOWS]->() WITH coalesce(r, s) AS x MATCH (a)-[x]->(b) RETURN [type(x), b.name]"
+        only: [neo4j, sql]
+        rows: [["KNOWS", "Carrie"]]
+      - note: "Grouped, beside an aggregate: the null one a group of its own, which matches nothing."
+        cypher: "MATCH (k:Person) OPTIONAL MATCH (k)-[:NONE]->(b) OPTIONAL MATCH (k)<-[:KNOWS]-(c) WITH coalesce(b, c) AS x, count(*) AS n MATCH (x)-->(d) RETURN [x.name + ' > ' + coalesce(d.name, d.title), n] AS s ORDER BY s"
+        only: [neo4j, sql]
+        rows: [["Keanu > Carrie", 1], ["Keanu > Johnny Mnemonic", 1], ["Keanu > The Matrix", 1], ["Keanu > The Matrix Reloaded", 1], ["Laurence > Keanu", 1], ["Laurence > The Matrix", 1]]
 
   - name: "Optional match"
     description: "OPTIONAL MATCH keeps the row, with null where it finds nothing."
@@ -172,6 +263,28 @@ cases:
         rows: ["The Matrix Reloaded"]
       - cypher: "MATCH ()-[r:ACTED_IN]->() RETURN DISTINCT r.role ORDER BY r.role"
         rows: ["Johnny", "Morpheus", "Neo", "Trinity"]
+
+  - name: "SKIP and LIMIT of a deterministic expression"
+    description: "SKIP and LIMIT take any value that reads no variable, is no aggregate and is the same each time Neo4j reads it (so Neo4j works it out once, before the rows), not only a written whole number or a parameter: Neo4j, Postgres and SQLite worked it out, where the SQL stores refused such a value before (drivine-cypher-spec#749). Oracle refuses it, as its row-limiting clause takes no subquery (refusals.yaml); a value that reads a variable or holds an aggregate is refused on every store (refusals.yaml), and one that may differ each read (rand()) is left refused."
+    steps:
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY p.name SKIP toInteger(ceil(1.7)) LIMIT 1 + 1"
+        only: [neo4j, postgres, sqlite]
+        rows: ["Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY p.name SKIP abs(-1) LIMIT toInteger(1.9)"
+        only: [neo4j, postgres, sqlite]
+        rows: ["Hugo"]
+      - note: "A WITH takes them too, worked out once before its rows."
+        cypher: "MATCH (p:Person) WITH p ORDER BY p.name SKIP 4 / 2 RETURN p.name"
+        only: [neo4j, postgres, sqlite]
+        rows: ["Keanu", "Laurence"]
+      - note: "An expression below 0, which Neo4j works out only as the query runs, fails then, not refused as a literal or a parameter is (refusals.yaml)."
+        cypher: "MATCH (p:Person) RETURN p.name ORDER BY p.name LIMIT toInteger(ceil(-1.7))"
+        only: [neo4j, postgres, sqlite]
+        error: true
+      - note: "A negation of a non-literal is worked out as any other expression is, not refused as a value yet to compile: -abs(1) is -1, which fails as the query runs."
+        cypher: "MATCH (p:Person) RETURN p.name ORDER BY p.name LIMIT -abs(1)"
+        only: [neo4j, postgres, sqlite]
+        error: true
 
   - name: "WITH groups by kept variables"
     description: "A WITH that aggregates groups by the other variables it keeps."
@@ -638,6 +751,229 @@ cases:
           WITH p.name AS name, collect(m.title) AS titles WHERE name = 'Keanu'
           RETURN titles
         rows: [["The Matrix Reloaded", "The Matrix", "Johnny Mnemonic"]]
+
+  - name: "Percentiles"
+    description: "percentileDisc() gives one of a group's numbers as it is, keeping whether it is a float; percentileCont() gives the number at the percentile's place where that place is whole, as it is too, an integer still one, and else the two either side interpolated, a float. Each SQL store works them out as Neo4j does: it gathers the group's numbers as collect() does, orders them and picks or interpolates in doubles, where Postgres's and Oracle's own percentile_disc and percentile_cont picked and interpolated otherwise, and SQLite had none (drivine-cypher-spec#736, #741, #742, #782). The three Persons with a born year are 1961, 1964 and 1967; Hugo has none, which is passed by."
+    steps:
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, 0.0) AS p"
+        only: [neo4j, sql]
+        rows: [1961]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, 0.5) AS p"
+        only: [neo4j, sql]
+        rows: [1964]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, 1.0) AS p"
+        only: [neo4j, sql]
+        rows: [1967]
+      - note: "Of integers at a whole place, the integer, as Neo4j gives it, where the SQL stores gave a float (drivine-cypher-spec#742); a null is passed by."
+        cypher: "MATCH (p:Person) RETURN percentileCont(p.born, 0.5) AS p"
+        only: [neo4j, sql]
+        rows: [1964]
+      - cypher: "MATCH (p:Person) RETURN percentileCont(p.born, 0.0) AS a, percentileCont(p.born, 1.0) AS b, percentileCont(p.born, 0.25) AS c"
+        only: [neo4j, sql]
+        rows: [[1961, 1967, 1962.5]]
+      - note: "Of floats, a float."
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), 0.0) AS p"
+        only: [neo4j, sql]
+        rows: [1961.0]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), 0.5) AS p"
+        only: [neo4j, sql]
+        rows: [1964.0]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), 1.0) AS p"
+        only: [neo4j, sql]
+        rows: [1967.0]
+      - note: "percentileDisc() of floats gives a float, kept as one; the percentile may be bound to a parameter."
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(toFloat(p.born), $pct) AS p"
+        parameters: {pct: 0.5}
+        only: [neo4j, sql]
+        rows: [1964.0]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), $pct) AS p"
+        parameters: {pct: 0.0}
+        only: [neo4j, sql]
+        rows: [1961.0]
+      - note: "A percentile written out of [0, 1] is refused as the statement compiles, with one message on every SQL store, as Neo4j refuses it as it plans the statement (42N31)."
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(p.born, 1000)"
+        only: [sql]
+        error: "percentileCont() takes a percentile from 0.0 to 1.0, not 1000, as in Neo4j."
+      - note: "One a parameter gives out of [0, 1] fails the statement as a row is read, as Neo4j fails it (22N03), and over no rows gives null."
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, $param)"
+        parameters: {param: -1}
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(p.born, $param)"
+        parameters: {param: 1.1}
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (p:Person) WHERE p.born > 3000 RETURN percentileCont(p.born, $param)"
+        parameters: {param: 1.1}
+        only: [neo4j, sql]
+        rows: [null]
+      - note: "A percentile a grouped value gives, the same for no two rows, is refused as the statement compiles: Neo4j reads the first row's, here out of range, which it fails as it runs. Postgres and Oracle failed it in the store."
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL WITH p.born AS b WITH b RETURN percentileCont(1.0, b)"
+        only: [sql]
+        error: "percentileCont() takes its percentile as a literal, a parameter or an expression of them, not from a variable or a subquery, which Neo4j reads at the first row: that is not compiled to SQL yet (drivine-cypher-spec#789)."
+
+  - name: "Percentiles as Neo4j orders, picks and interpolates them"
+    description: "Each SQL store orders a group's numbers by their doubles, NaN last and those equal in the order they came, and picks or interpolates in IEEE doubles as Neo4j does, to the last digit: percentileDisc() is the number at ceil(p * n) - 1, and percentileCont() is lo * (ceil(i) - i) + hi * (i - floor(i)) at i = p * (n - 1), or the number at i as it is where i is whole. Oracle's own percentile_disc gave 2 for the 10th percentile of 1 to 10, and Postgres's percentile_cont 2.6 for [1, 1, 1, 5, 5] at 0.6; SQLite had none (drivine-cypher-spec#741, #742, #782). DISTINCT takes each number once, 1 and 1.0 as one, where the SQL stores refused it (#783). Measured on Neo4j 2026.11."
+    steps:
+      - cypher: "UNWIND range(1, 10) AS x RETURN percentileDisc(x, 0.1) AS a, percentileDisc(x, 0.9) AS b, percentileCont(x, 0.1) AS c, percentileCont(x, 0.33) AS d, percentileCont(x, 0.99) AS e"
+        only: [neo4j, sql]
+        rows: [[1, 9, 1.9, 3.97, 9.91]]
+      - cypher: "UNWIND range(1, 100) AS x RETURN percentileDisc(x, 0.07) AS a, percentileDisc(x, 0.29) AS b, percentileCont(x, 0.07) AS c"
+        only: [neo4j, sql]
+        rows: [[8, 29, 7.930000000000001]]
+      - cypher: "UNWIND [1, 1, 1, 5, 5] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.6) AS c"
+        only: [neo4j, sql]
+        rows: [[1, 2.5999999999999996]]
+      - note: "Integers past 2^53, interpolated as the doubles nearest them, and picked as they are."
+        cypher: "UNWIND [9007199254740993, 9007199254740995] AS x RETURN percentileCont(x, 0.5) AS c, percentileDisc(x, 0.5) AS d"
+        only: [neo4j, sql]
+        rows: [[9.007199254740994e15, 9007199254740993]]
+      - note: "Integers equal as doubles in the order they came, as Neo4j orders them, not by their exact values: each store orders by the double, Postgres by the float8 and not the exact numeric."
+        cypher: "UNWIND [9007199254740993, 9007199254740992] AS x RETURN percentileDisc(x, 0.5) AS a, percentileDisc(x, 1.0) AS b"
+        only: [neo4j, sql]
+        rows: [[9007199254740993, 9007199254740992]]
+      - cypher: "UNWIND [9007199254740992, 9007199254740993] AS x RETURN percentileDisc(x, 0.5) AS a, percentileDisc(x, 1.0) AS b"
+        only: [neo4j, sql]
+        rows: [[9007199254740992, 9007199254740993]]
+      - cypher: "UNWIND [9007199254740993, 9007199254740992.0, 9007199254740992] AS x RETURN percentileDisc(x, 0.34) AS a, percentileDisc(x, 0.67) AS b, percentileDisc(x, 1.0) AS c"
+        only: [neo4j, sql]
+        rows: [[9.007199254740992e15, 9007199254740992, 9007199254740992]]
+      - cypher: "UNWIND [9007199254740993, 9007199254740992] AS x RETURN percentileCont(x, 0.0) AS a, percentileCont(x, 1.0) AS b"
+        only: [neo4j, sql]
+        rows: [[9007199254740993, 9007199254740992]]
+      - note: "Whole floats stay floats, picked or at a whole place."
+        cypher: "UNWIND [2.0, 3.0, 4.0] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[3.0, 3.0]]
+      - note: "At a whole place, the number as it is: an integer still one."
+        cypher: "UNWIND [10, 20, 30, 40, 50] AS x RETURN percentileCont(x, 0.25) AS a, percentileCont(x, 0.75) AS b"
+        only: [neo4j, sql]
+        rows: [[20, 40]]
+      - cypher: "UNWIND [1, 2] AS x RETURN percentileCont(x, 0.5) AS a, percentileCont(x, 1.0) AS b, percentileDisc(x, 0) AS c, percentileDisc(x, 1) AS d"
+        only: [neo4j, sql]
+        rows: [[1.5, 2, 1, 2]]
+      - cypher: "UNWIND [-3, -1, 2, 8] AS x RETURN percentileCont(x, 0.5) AS c, percentileDisc(x, 0.5) AS d"
+        only: [neo4j, sql]
+        rows: [[0.5, -1]]
+      - cypher: "UNWIND [3, 1.5, 2, 0.5] AS x RETURN percentileDisc(x, 0.5) AS a, percentileCont(x, 0.5) AS b"
+        only: [neo4j, sql]
+        rows: [[1.5, 1.75]]
+      - note: "Numbers equal as doubles in the order they came: the median of 2, 2.0 and 1 is the integer 2, and the last the float 2.0."
+        cypher: "UNWIND [2, 2.0, 1] AS x RETURN percentileDisc(x, 0.5) AS a, percentileDisc(x, 1.0) AS b"
+        only: [neo4j, sql]
+        rows: [[2, 2.0]]
+      - note: "NaN last, and an interpolation beside it NaN."
+        cypher: "UNWIND [-1.0, 0.0 / 0.0, -5.0, 2.0] AS x RETURN percentileDisc(x, 1.0) AS hi, percentileDisc(x, 0.0) AS lo, percentileCont(x, 0.9) AS c"
+        only: [neo4j, sql]
+        rows: [[{$float: NaN}, -5.0, {$float: NaN}]]
+      - cypher: "UNWIND [1.0, 0.0 / 0.0, 3.0] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[3.0, 3.0]]
+      - note: "The infinities in their places."
+        cypher: "UNWIND [1.0, 1.0 / 0.0, -1.0 / 0.0, 2.0] AS x RETURN percentileDisc(x, 0.0) AS lo, percentileDisc(x, 1.0) AS hi, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[{$float: -Infinity}, {$float: Infinity}, 1.5]]
+      - cypher: "UNWIND [1.0, 1.0 / 0.0] AS x RETURN percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [{$float: Infinity}]
+      - note: "Neo4j orders -0.0 before 0.0; no SQL store holds a negative zero (drivine4j#552, see \"A zero keeps the sign\"), so each gives 0.0 for both."
+        cypher: "UNWIND [0.0, -0.0] AS x RETURN percentileDisc(x, 0.0) AS lo, percentileDisc(x, 1.0) AS hi"
+        only: [neo4j]
+        rows: [[-0.0, 0.0]]
+      - cypher: "UNWIND [0.0, -0.0] AS x RETURN percentileDisc(x, 0.0) AS lo, percentileDisc(x, 1.0) AS hi"
+        only: [sql]
+        rows: [[0.0, 0.0]]
+      - note: "Nulls passed by; of no number, or none at all, null; of one, that one."
+        cypher: "UNWIND [1, null, 3, null, 5] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[3, 3]]
+      - cypher: "UNWIND [null, null] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[null, null]]
+      - cypher: "UNWIND [] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[null, null]]
+      - cypher: "UNWIND [7] AS x RETURN percentileDisc(x, 0.3) AS d, percentileCont(x, 0.3) AS c"
+        only: [neo4j, sql]
+        rows: [[7, 7]]
+      - note: "DISTINCT takes each number once, as Neo4j does, where the SQL stores refused it (drivine-cypher-spec#783)."
+        cypher: "UNWIND [1, 1, 1, 5, 5] AS x RETURN percentileDisc(DISTINCT x, 0.5) AS d, percentileCont(DISTINCT x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[1, 3.0]]
+      - note: "Of each group, beside count() and the key; read past a WITH; in a list."
+        cypher: "UNWIND [[1, 'a'], [2, 'a'], [3, 'a'], [10, 'b'], [20, 'b']] AS r RETURN r[1] AS k, count(*) AS n, percentileDisc(r[0], 0.5) AS d, percentileCont(r[0], 0.5) AS c ORDER BY k"
+        only: [neo4j, sql]
+        rows: [["a", 3, 2, 2], ["b", 2, 10, 15.0]]
+      - cypher: "UNWIND [3, 1, 2] AS x WITH percentileDisc(x, 0.5) AS m RETURN m * 10 AS r"
+        only: [neo4j, sql]
+        rows: [20]
+      - cypher: "UNWIND [3, 1, 2] AS x RETURN [percentileDisc(x, 0.5), percentileCont(x, 0.25)] AS r"
+        only: [neo4j, sql]
+        rows: [[2, 1.5]]
+      - cypher: "UNWIND [1, 2, 3, 4] AS x RETURN percentileDisc(x * 2, 0.5) AS d"
+        only: [neo4j, sql]
+        rows: [4]
+
+  - name: "A percentile's values and its percentile, tested as the statement runs"
+    description: "A value read from the store that is no number fails the statement as a row is read, as Neo4j fails it (22N01); so does a percentile given as null, or worked out out of [0, 1], beside a number (22N37, 22N03): Neo4j reads the percentile at a group's first number, so over no number each gives null. A percentile worked out of constants alone is read as any other (drivine-cypher-spec#784). A percentile of NaN picks the first number, as Neo4j casts NaN to 0, where the SQL stores refused or failed it; and a product of the interpolation that rounds to 0 is 0, where Postgres failed it."
+    steps:
+      - cypher: "MATCH (c:Code) RETURN percentileDisc(c.code, 0.5) AS d"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (c:Code) RETURN percentileCont(c.code, 0.5) AS c"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (c:Code) WHERE c.code = 8 RETURN percentileDisc(c.code, 0.5) AS d"
+        only: [neo4j, sql]
+        rows: [null]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, $pct) AS d"
+        parameters: {pct: null}
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (p:Person) WHERE p.born > 3000 RETURN percentileDisc(p.born, $pct) AS d"
+        parameters: {pct: null}
+        only: [neo4j, sql]
+        rows: [null]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, 0.25 + 0.25) AS d, percentileCont(p.born, $a * 2) AS c"
+        parameters: {a: 0.125}
+        only: [neo4j, sql]
+        rows: [[1964, 1962.5]]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(p.born, $a * 2) AS c"
+        parameters: {a: 0.75}
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (p:Person) WHERE p.born > 3000 RETURN percentileCont(p.born, $a * 2) AS c"
+        parameters: {a: 0.75}
+        only: [neo4j, sql]
+        rows: [null]
+      - note: "A percentile of NaN is no failure: Neo4j casts its places to int, NaN to 0, so it picks the first number, as it is."
+        cypher: "UNWIND [3, 1, 2] AS x RETURN percentileDisc(x, $p) AS d, percentileCont(x, $p) AS c"
+        parameters: {p: {$float: "NaN"}}
+        only: [neo4j, sql]
+        rows: [[1, 1]]
+      - cypher: "UNWIND [] AS x RETURN percentileDisc(x, $p) AS d"
+        parameters: {p: {$float: "NaN"}}
+        only: [neo4j, sql]
+        rows: [null]
+      - cypher: "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, 0.0 / 0.0) AS d"
+        only: [neo4j, sql]
+        rows: [1]
+      - note: "Interpolated past a product that rounds to 0, which Postgres's float8 fails, as Java's doubles give it; and at a double's ends."
+        cypher: "UNWIND [5e-324, 1e-323] AS x RETURN percentileCont(x, 0.5) AS a, percentileCont(x, 0.3) AS b"
+        only: [neo4j, sql]
+        rows: [[4.9E-324, 9.9E-324]]
+      - cypher: "UNWIND [0.0, 5e-324] AS x RETURN percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [0.0]
+      - cypher: "UNWIND [1.7976931348623157e308, 1.7976931348623157e308] AS x RETURN percentileCont(x, 0.3) AS c"
+        only: [neo4j, sql]
+        rows: [1.7976931348623155E308]
+      - cypher: "UNWIND [-1.7976931348623157e308, 1.7976931348623157e308] AS x RETURN percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [0.0]
+      - cypher: "UNWIND [-1.0 / 0.0, 1.0 / 0.0] AS x RETURN percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [{$float: "NaN"}]
 
   - name: "Grouping by maps and lists"
     description: "RETURN groups by a map, list or pattern comprehension, and orders by an aggregate or expression it doesn't return."
@@ -2382,6 +2718,53 @@ cases:
         only: [neo4j, sql]
         rows: [[0.0, 2], [1.0, 1]]
 
+  - name: "Arithmetic in a CALL that keeps its rows distinct"
+    description: "Arithmetic worked out in a CALL whose rows a DISTINCT then compares gives its value, and leaves the imported value as it is: on Oracle each was null where the CALL's query held a value bound in a subquery and Oracle merged the rows the CALL is called for, an UNWIND's or a WITH's, into the query that joins it, as it did where a CALL within the CALL kept its rows distinct (#835, #837). Postgres is left off the ^ steps: it fails a negative number raised to a non-integer power, where Neo4j gives NaN (#810)."
+    steps:
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { WITH DISTINCT i, i / 0.0 * 0.0 AS k RETURN i AS j, k } RETURN i, j, k"
+        only: [neo4j, sql]
+        rows: [[1, 1, {$float: "NaN"}], [1, 1, {$float: "NaN"}], [2, 2, {$float: "NaN"}]]
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { WITH DISTINCT i, (-2.0 * i) ^ 0.5 AS k RETURN i AS j, k } RETURN i, j, k"
+        only: [neo4j, oracle, sqlite]
+        rows: [[1, 1, {$float: "NaN"}], [1, 1, {$float: "NaN"}], [2, 2, {$float: "NaN"}]]
+      - note: "The rows the CALL is called for are a WITH's, not the UNWIND's."
+        cypher: "UNWIND [1, 1, 2] AS i WITH i * 1 AS i CALL (i) { WITH DISTINCT i, (-2.0 * i) ^ 0.5 AS k RETURN i AS j, k } RETURN i, j, k"
+        only: [neo4j, oracle, sqlite]
+        rows: [[1, 1, {$float: "NaN"}], [1, 1, {$float: "NaN"}], [2, 2, {$float: "NaN"}]]
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y * 2 * 3 AS k WITH DISTINCT k RETURN k } RETURN i, k"
+        only: [neo4j, sql]
+        rows: [[1, 6], [1, 6], [2, 12]]
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y * 2.5 * 3 AS k WITH DISTINCT k RETURN k } RETURN i, k"
+        only: [neo4j, sql]
+        rows: [[1, 7.5], [1, 7.5], [2, 15.0]]
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y + 2 + 3 AS k WITH DISTINCT k RETURN k } RETURN i, k"
+        only: [neo4j, sql]
+        rows: [[1, 6], [1, 6], [2, 7]]
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y + 2 + 3 + 4 + 5 AS k WITH DISTINCT k RETURN k } RETURN i, k"
+        only: [neo4j, sql]
+        rows: [[1, 15], [1, 15], [2, 16]]
+      - note: "An UNWIND of the CALL's own beside the DISTINCT."
+        cypher: "UNWIND [1] AS i CALL { WITH * UNWIND [5] AS k WITH i + k AS x WITH DISTINCT x RETURN x } RETURN x"
+        only: [neo4j, sql]
+        rows: [6]
+      - note: "The imported value kept distinct beside an UNWIND of the CALL's own: each row of the outer UNWIND once."
+        cypher: "UNWIND [1, 1, 2] AS i CALL { WITH * UNWIND [5, 5] AS k WITH i, i + k + 2 + 3 + 4 + 5 AS x WITH DISTINCT i, x RETURN i AS j, x } RETURN i, j, x"
+        only: [neo4j, sql]
+        rows: [[1, 1, 20], [1, 1, 20], [2, 2, 21]]
+      - note: "The DISTINCT in a CALL within a CALL that compares no rows: the inner CALL reads the row through the outer's, so Oracle merged the outer's rows the same."
+        cypher: "UNWIND [1, 1, 2] AS i CALL (i) { CALL (i) { WITH DISTINCT i, i / 0.0 * 0.0 AS k RETURN i AS j, k } RETURN j, k } RETURN i, j, k"
+        only: [neo4j, sql]
+        rows: [[1, 1, {$float: "NaN"}], [1, 1, {$float: "NaN"}], [2, 2, {$float: "NaN"}]]
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { CALL (i) { UNWIND [i, i] AS y WITH y * 2 * 3 AS k WITH DISTINCT k RETURN k } RETURN k } RETURN i, k"
+        only: [neo4j, sql]
+        rows: [[1, 6], [1, 6], [2, 12]]
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { CALL (i) { UNWIND [i, i] AS y WITH y + 2 + 3 + 4 + 5 AS k WITH DISTINCT k RETURN k } RETURN k } RETURN i, k"
+        only: [neo4j, sql]
+        rows: [[1, 15], [1, 15], [2, 16]]
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { CALL (i) { WITH DISTINCT i, (-2.0 * i) ^ 0.5 AS k RETURN i AS j, k } RETURN j, k } RETURN i, j, k"
+        only: [neo4j, oracle, sqlite]
+        rows: [[1, 1, {$float: "NaN"}], [1, 1, {$float: "NaN"}], [2, 2, {$float: "NaN"}]]
+
   - name: "CALL imports only what it names"
     description: "A CALL sees only what its brackets or its leading WITH import: any other name in it is a new variable."
     steps:
@@ -3507,123 +3890,104 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q) ((a)-->(b))+ () } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE p.name IS NOT NULL RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE p.name IS NOT NULL RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->() WHERE p.name IS NOT NULL } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->() WHERE p.name IS NOT NULL } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q) ((a)-->(b))+ () RETURN q AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->() WHERE p.name IS NOT NULL RETURN q AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->() WHERE p.name IS NOT NULL RETURN q AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q) ((a)-->(b))+ () } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->() WHERE p.name IS NOT NULL } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->() WHERE p.name IS NOT NULL } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q) ((a)-->(b))+ () RETURN q AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->() WHERE p.name IS NOT NULL RETURN q AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->() WHERE p.name IS NOT NULL RETURN q AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { (w1) ((a)-->(b))+ () }]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE p.name IS NOT NULL]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE p.name IS NOT NULL]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE EXISTS { (m1) ((a)-->(b))+ () } } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE EXISTS { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { (m1) ((a)-->(b))+ () } > 0 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } > 0 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE size([w2 IN [m1] WHERE EXISTS { (w2) ((a)-->(b))+ () }]) > 0 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { (m1) ((a)-->(b))+ () } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE EXISTS { (w2) ((a)-->(b))+ () }]) > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (m1) { MATCH (m1) ((p)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -3646,58 +4010,51 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+      - note: "Neo4j reads a variable from outside the subquery in the order of its WITH that groups, where the SQL stores don't yet, and refuse it."
         cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name IS NOT NULL } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name IS NOT NULL } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN EXISTS { (m1) ((a)-->(b))+ () } AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN p.name IS NOT NULL AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN p.name IS NOT NULL AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (m1) { RETURN m1 AS x2 UNION MATCH (m1) ((p)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -3708,80 +4065,68 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { (m1) ((a)-->(b))+ () } } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { (m1) ((a)-->(b))+ () } > 0 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } > 0 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE size([w2 IN [m1] WHERE EXISTS { (w2) ((a)-->(b))+ () }]) > 0 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { (m1) ((a)-->(b))+ () } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE EXISTS { (w2) ((a)-->(b))+ () }]) > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (m1) { MATCH (m1) ((p)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -3804,58 +4149,51 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+      - note: "Neo4j reads a variable from outside the subquery in the order of its WITH that groups, where the SQL stores don't yet, and refuse it."
         cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name IS NOT NULL } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name IS NOT NULL } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN EXISTS { (m1) ((a)-->(b))+ () } AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN p.name IS NOT NULL AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN p.name IS NOT NULL AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (m1) { RETURN m1 AS x2 UNION MATCH (m1) ((p)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -3866,77 +4204,65 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE EXISTS { (m1) ((a)-->(b))+ () } | 1]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } | 1]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } | 1]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE EXISTS { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } | 1]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } | 1]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } | 1]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { (m1) ((a)-->(b))+ () } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE size([w2 IN [m1] WHERE EXISTS { (w2) ((a)-->(b))+ () }]) > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { (w1)-->() WHERE p.name IS NOT NULL }]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { (w1)-->() WHERE p.name IS NOT NULL }]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { MATCH (w1) ((a)-->(b))+ () RETURN w1 AS x2 }]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { MATCH (w1)-->() WHERE p.name IS NOT NULL RETURN w1 AS x2 }]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { MATCH (w1)-->() WHERE p.name IS NOT NULL RETURN w1 AS x2 }]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { (w1) ((a)-->(b))+ () } > 0]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { (w1)-->() WHERE p.name IS NOT NULL } > 0]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { (w1)-->() WHERE p.name IS NOT NULL } > 0]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { MATCH (w1) ((a)-->(b))+ () RETURN w1 AS x2 } > 0]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { MATCH (w1)-->() WHERE p.name IS NOT NULL RETURN w1 AS x2 } > 0]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { MATCH (w1)-->() WHERE p.name IS NOT NULL RETURN w1 AS x2 } > 0]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE size([(w1)-->() WHERE p.name IS NOT NULL | 1]) > 0]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE size([(w1)-->() WHERE p.name IS NOT NULL | 1]) > 0]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE size([w2 IN [w1] WHERE EXISTS { (w2) ((a)-->(b))+ () }]) > 0]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE size([w2 IN [w1] WHERE p.name IS NOT NULL]) > 0]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE size([w2 IN [w1] WHERE p.name IS NOT NULL]) > 0]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
 
   - name: "Nesting of a dropped variable: a WITH that drops p, in its ORDER BY"
@@ -4654,9 +4980,9 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { (q) ((a)-->(b))+ () }, q.name RETURN q.name"
         only: [neo4j, sql]
         rows: ["Hugo", "Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
+      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, and so do the SQL stores, which refused it (#803)."
         cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY p.name IS NOT NULL, q.name RETURN q.name"
-        only: [neo4j]
+        only: [neo4j, sql]
         rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { MATCH (q) ((p)-->(b))+ () RETURN q AS x1 }, q.name RETURN q.name"
         only: [neo4j, sql]
@@ -5319,9 +5645,9 @@ cases:
       - cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { (q) ((a)-->(b))+ () }, q.name RETURN q.name"
         only: [neo4j, sql]
         rows: ["Hugo", "Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
+      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, and so do the SQL stores, which refused it (#803)."
         cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY p.name IS NOT NULL, q.name RETURN q.name"
-        only: [neo4j]
+        only: [neo4j, sql]
         rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q) ((p)-->(b))+ () RETURN q AS x1 }, q.name RETURN q.name"
         only: [neo4j, sql]
@@ -5701,9 +6027,8 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q ORDER BY EXISTS { MATCH (q)-->(m1) CALL (m1) { RETURN m1 AS x2 UNION MATCH (m1)-->(m2) CALL (m2) { RETURN m2 AS x3 UNION MATCH (m2) ((p)-->(b))+ () RETURN m2 AS x3 } RETURN m2 AS x2 } RETURN m1 AS x1 }, q.name RETURN q.name"
         only: [neo4j, sql]
         rows: ["Hugo", "Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE size([w2 IN [m1] WHERE size([w3 IN [w2] WHERE p.name IS NOT NULL]) > 0]) > 0 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE size([w2 IN [m1] WHERE size([w3 IN [w2] WHERE p.name IS NOT NULL]) > 0]) > 0 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY COUNT { MATCH (q)-->(m1) CALL (m1) { MATCH (m1)-->(m2) WITH m2, count(*) AS c3 ORDER BY EXISTS { (m2) ((a)-->(b))+ () } RETURN m2 AS x2 } RETURN m1 AS x1 } > 0, name"
         only: [neo4j, sql]
@@ -6274,30 +6599,26 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q ORDER BY EXISTS { MATCH (q)-->(m1) CALL (*) { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 }, q.name RETURN q.name"
         only: [neo4j, sql]
@@ -6518,19 +6839,19 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q RETURN q.name AS name, count(*) AS c ORDER BY COUNT { MATCH (n0:Person {name: name})-->(m1) WITH n0 ORDER BY COUNT { CALL (m1) { MATCH (m1)<--(x) RETURN x } RETURN x } RETURN n0 } DESC, name"
         only: [neo4j, sql]
         rows: [["Keanu", 1], ["Carrie", 1], ["Laurence", 1], ["Hugo", 1]]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+      - note: "Neo4j reads a variable the WITH drops in a pattern in its WHERE, a subquery's there among them, where the SQL stores refuse a pattern that names one (drivine4j#504)."
         cypher: "MATCH (p:Person) WITH p AS q RETURN q.name AS name, count(*) AS c ORDER BY COUNT { MATCH (n0:Person {name: name})-->(m1) WITH n0 WHERE COUNT { CALL (m1) { MATCH (m1)<--(x) RETURN x } RETURN x } > 1 RETURN n0 } DESC, name"
         only: [neo4j]
         rows: [["Carrie", 1], ["Keanu", 1], ["Laurence", 1], ["Hugo", 1]]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+      - note: "Neo4j reads a variable the WITH drops in a pattern in its WHERE, a subquery's there among them, where the SQL stores refuse a pattern that names one (drivine4j#504)."
         cypher: "MATCH (p:Person) WITH p AS q RETURN q.name AS name, count(*) AS c ORDER BY COUNT { MATCH (n0:Person {name: name})-->(m1) WITH n0 WHERE COUNT { CALL (*) { MATCH (m1)<--(x) RETURN x } RETURN x } > 1 RETURN n0 } DESC, name"
         only: [neo4j]
         rows: [["Carrie", 1], ["Keanu", 1], ["Laurence", 1], ["Hugo", 1]]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+      - note: "Neo4j reads a variable the WITH drops in a pattern in its WHERE, a subquery's there among them, where the SQL stores refuse a pattern that names one (drivine4j#504)."
         cypher: "MATCH (p:Person) WITH p AS q RETURN q.name AS name, count(*) AS c ORDER BY COUNT { MATCH (n0:Person {name: name})-->(m1) WITH n0 WHERE COUNT { MATCH (m1)<--(x) RETURN x } > 1 RETURN n0 } DESC, name"
         only: [neo4j]
         rows: [["Carrie", 1], ["Keanu", 1], ["Laurence", 1], ["Hugo", 1]]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+      - note: "Neo4j reads a variable the WITH drops in a pattern in its WHERE, a subquery's there among them, where the SQL stores refuse a pattern that names one (drivine4j#504)."
         cypher: "MATCH (p:Person) WITH p.name AS name, count(*) AS c WHERE EXISTS { MATCH (n0:Person {name: name})-->(m1) WITH n0 WHERE COUNT { CALL (m1) { MATCH (m1)<--(x) RETURN x } RETURN x } > 1 RETURN n0 } RETURN name, c ORDER BY name"
         only: [neo4j]
         rows: [["Carrie", 1], ["Keanu", 1], ["Laurence", 1]]
@@ -7208,6 +7529,17 @@ cases:
         rows: [["CARRIE", 2], ["KEANU", 3], ["LAURENCE", 1]]
       - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN p.name AS n, count(*) AS c ORDER BY p.name + toString(count(*))"
         rows: [["Carrie", 2], ["Keanu", 3], ["Laurence", 1]]
+      - note: "A term that reads a key as written, with no aggregate, reads the key too: Oracle and SQLite refused it, p is not defined, where Neo4j and Postgres answer (#803)."
+        cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN p.name AS n, count(*) AS c ORDER BY 'x' + p.name DESC"
+        rows: [["Laurence", 1], ["Keanu", 3], ["Carrie", 2]]
+        only: [neo4j, sql]
+      - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN DISTINCT p.name AS n ORDER BY p.name + 'x' DESC"
+        rows: ["Laurence", "Keanu", "Carrie"]
+        only: [neo4j, sql]
+      - note: "Beside an item made anew, the rows come sorted by u + n, so the UUIDs gathered in their order with the names are in order too (#803)."
+        cypher: "CALL () { MATCH (p:Person) RETURN randomUUID() AS u, p.name AS n, count(*) AS c ORDER BY u + p.name } WITH collect(u + n) AS ks RETURN all(k IN range(1, size(ks) - 1) WHERE ks[k - 1] <= ks[k])"
+        rows: [true]
+        only: [neo4j, sql]
       - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN p, count(*) AS c ORDER BY p.name + toString(count(*))"
         rows: [[{name: "Carrie", born: 1967}, 2], [{name: "Keanu", born: 1964}, 3], [{name: "Laurence", born: 1961}, 1]]
       - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) WITH p, count(*) AS c ORDER BY p.born + count(*) RETURN p.name, c"
@@ -7450,6 +7782,40 @@ cases:
       - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) WITH p, count(*) AS c WHERE EXISTS { MATCH (p)-[:KNOWS]->(q) WITH q, count(*) AS k WHERE count(*) > 0 RETURN q } RETURN p.name ORDER BY p.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
+
+  - name: "Variable before a WITH that groups nothing, in its WHERE"
+    description: "The WHERE of a WITH that neither aggregates nor is DISTINCT reads a variable bound before the WITH that the WITH does not pass on, as Neo4j reads it there: a friend of a friend that is no friend, OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL, as in the openCypher TCK's triadic selection. Such a variable is no variable after the WITH, and an item of its name is that item. The WHERE is met after the WITH's ORDER BY, SKIP and LIMIT. The SQL stores refused it before (liberation-data/drivine-cypher-spec#729). A WITH that groups reads in its WHERE only a key it groups by (see \"Aggregate in the WHERE of a WITH that groups\")."
+    steps:
+      - cypher: "MATCH (a:Person {name: 'Laurence'})-[:KNOWS]->(b)-[:KNOWS]->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL RETURN c.name"
+        rows: ["Carrie"]
+      - cypher: "MATCH (a:Person {name: 'Laurence'})-[:KNOWS]->(b)-[:KNOWS]->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NOT NULL RETURN c.name"
+        rows: []
+      - cypher: "MATCH (p:Person) OPTIONAL MATCH (p)-[r:KNOWS]->() WITH p.name AS name WHERE r IS NULL RETURN name ORDER BY name"
+        rows: ["Carrie", "Hugo"]
+      - cypher: "MATCH (p:Person) WITH p.name AS name WHERE p.born < 1965 RETURN name ORDER BY name"
+        rows: ["Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) WITH p.name AS name WHERE name = 'Hugo' OR p.born > 1965 RETURN name ORDER BY name"
+        rows: ["Carrie", "Hugo"]
+      - note: "A null it reads is null under NOT, as anywhere: no row is kept for it."
+        cypher: "MATCH (p:Person) WITH p.name AS name WHERE NOT (p.born > 1962) RETURN name ORDER BY name"
+        rows: ["Laurence"]
+      - note: "Met after the WITH's ORDER BY and LIMIT."
+        cypher: "MATCH (p:Person) WITH p.name AS name ORDER BY name LIMIT 2 WHERE p.born > 1965 RETURN name"
+        rows: ["Carrie"]
+      - note: "No variable after the WITH: a MATCH after it finds each Person anew, and an item of the name is the item."
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WITH p.born AS born WHERE p.born > 0 MATCH (p:Person) RETURN count(p)"
+        rows: [4]
+      - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH {born: 1} AS p WHERE p.born = 1 RETURN p.born"
+        rows: [1]
+      - note: "In a CALL whose brackets import, and through two WITHs."
+        cypher: "MATCH (a:Person {name: 'Keanu'}) CALL (a) { MATCH (a)-[r]->(m) WITH m WHERE type(r) = 'KNOWS' RETURN m.name AS n } RETURN n"
+        rows: ["Carrie"]
+      - cypher: "MATCH (p:Person) OPTIONAL MATCH (p)-[r:KNOWS]->(q) WITH p, q WHERE r IS NULL WITH q WHERE p.name = 'Hugo' RETURN q"
+        rows: [null]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { CALL { WITH p MATCH (p)-->() RETURN 1 AS x } RETURN x } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
+        note: "Within a subquery there, a CALL that imports the variable with a WITH of its own reads it as Neo4j reads it, in a pattern too."
+        rows: ["Carrie", "Keanu", "Laurence"]
 
   - name: "Variable-length ranges"
     description: "A variable-length relationship matches each length in its range."
@@ -8156,25 +8522,190 @@ cases:
     steps:
       - cypher: "RETURN [4.0 / 2, 1.0 / 3, 1.5 - 0.2, 7 / 2.0, 2.0 * 3, 1.0 / 3 * 3, 1e10 * 1e10]"
         rows: [[2.0, 0.3333333333333333, 1.3, 3.5, 6.0, 1.0, 1.0e+20]]
-      - note: "Postgres works a float out in exact decimal, not a double (drivine4j#188): 0.1 + 0.2 is 0.3 there."
-        cypher: "RETURN [0.1 + 0.2, 0.1 * 3]"
-        except: [postgres]
+      - cypher: "RETURN [0.1 + 0.2, 0.1 * 3]"
         rows: [[0.30000000000000004, 0.30000000000000004]]
       - cypher: "RETURN [toString(4.0 / 2), toString(1.5 - 0.2), toString(7 / 2.0), toString(10.0 / 4)]"
         rows: [["2.0", "1.3", "3.5", "2.5"]]
-      - note: "Postgres works a float out in exact decimal, not a double (drivine4j#188), written without trailing zeros: 1.0 / 3 has twenty digits there, and 0.1 + 0.2 is 0.3."
-        cypher: "RETURN [toString(1.0 / 3), toString(0.1 + 0.2), toString(1.0 / 3 * 3)]"
-        except: [postgres]
+      - cypher: "RETURN [toString(1.0 / 3), toString(0.1 + 0.2), toString(1.0 / 3 * 3)]"
         rows: [["0.3333333333333333", "0.30000000000000004", "1.0"]]
       - note: "sqrt() and ^ work in doubles too, with a double's digits."
         cypher: "RETURN [sqrt(2), sqrt(2.0), 10 ^ -1, toString(sqrt(2))]"
         rows: [[1.4142135623730951, 1.4142135623730951, 0.1, "1.4142135623730951"]]
-      - note: "Postgres works ^ out in decimal, not a double (drivine4j#188): 2 ^ 0.5 is 1.414213562373095 there."
-        cypher: "RETURN [2 ^ 0.5, 2.0 ^ 0.5]"
-        except: [postgres]
+      - cypher: "RETURN [2 ^ 0.5, 2.0 ^ 0.5]"
         rows: [[1.4142135623730951, 1.4142135623730951]]
       - cypher: "MATCH (m:Movie) RETURN [toString(avg(m.released)), toString(sum(m.released * 1.5))]"
         rows: [["1999.0", "8995.5"]]
+
+  - name: "Float arithmetic as the statement runs"
+    description: "A float worked out of values the statement reads, is given or unwinds is a double's too, and so is what compares with it, sorts it, sums it or writes it as text; an integer's stays exact (#793)."
+    steps:
+      - cypher: "RETURN [0.3 - 0.1, 0.1 * 0.1, toFloat(3) * 0.1, 0.1 * 3 = 0.30000000000000004, 2 ^ 3, 1.5 * 2, 7 * 3]"
+        rows: [[0.19999999999999998, 0.010000000000000002, 0.30000000000000004, true, 8.0, 3.0, 21]]
+      - cypher: "RETURN [$a * $b, $a + $c, $a * $b = 0.30000000000000004, $b * $b]"
+        parameters: {a: 0.1, b: 3, c: 0.2}
+        rows: [[0.30000000000000004, 0.30000000000000004, true, 9]]
+      - cypher: "UNWIND [0.1, 0.2] AS x RETURN [x + x * 2, x * 3 - x]"
+        rows: [[0.30000000000000004, 0.20000000000000004], [0.6000000000000001, 0.4000000000000001]]
+      - cypher: "UNWIND range(1, 3) AS x RETURN collect(x * 0.1)"
+        rows: [[0.1, 0.2, 0.30000000000000004]]
+      - note: "A sum of floats is a double's, and of integers exact."
+        cypher: "UNWIND [0.1, 0.2] AS x RETURN sum(x)"
+        rows: [0.30000000000000004]
+      - note: "SQLite's sum() is compensated, so it is 3.8 (#806)."
+        except: [sqlite]
+        cypher: "UNWIND [1, 2.5, 0.1, 0.2] AS x RETURN sum(x)"
+        rows: [3.8000000000000003]
+      - cypher: "UNWIND [1, 2] AS x RETURN sum(x)"
+        rows: [3]
+      - note: "A sum of a number written or given is of each row's."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, 2, 3] AS x RETURN [sum(0.5), sum(1), sum($p)]"
+        parameters: {p: 0.25}
+        rows: [[1.5, 3, 0.75]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [] AS x RETURN sum(0.5)"
+        rows: [0]
+      - note: "Arithmetic of a float over an aggregate is a double's too, and of integers exact."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, 2, 3] AS x RETURN [count(*) * 0.1, count(*) % 0.5, sum(0.5) % 0.3, sum(x * 0.1) * 3, count(*) % 2, count(*) % 2 + 1]"
+        rows: [[0.30000000000000004, 0.0, 5.551115123125783e-17, 1.8000000000000003, 1, 2]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1, 2, 3, 4] AS x WITH x % 2 AS k, count(*) AS c WHERE c % 0.7 > 0.5 RETURN k, c ORDER BY k"
+        rows: [[0, 2], [1, 2]]
+      - cypher: "UNWIND [0.1, 0.2] AS x WITH sum(x) AS s RETURN [s = 0.30000000000000004, s = 0.3]"
+        rows: [[true, false]]
+      - cypher: "UNWIND [0.1, 0.2, 0.3] AS x WITH x * 3 AS y RETURN y ORDER BY y"
+        rows: [0.30000000000000004, 0.6000000000000001, 0.8999999999999999]
+      - cypher: "UNWIND [1, 2, 3] AS x WITH x * 0.1 AS y WHERE y = 0.30000000000000004 RETURN y"
+        rows: [0.30000000000000004]
+      - cypher: "UNWIND [0.1, 0.30000000000000004] AS x RETURN DISTINCT x * 1.0 = 0.1 * 3 AS e, count(*) AS c ORDER BY e"
+        rows: [[false, 1], [true, 1]]
+      - cypher: "UNWIND [0.1] AS x RETURN [toString(x * 3), toString(x * 3 + 1), x * 3 < 0.3, x * 3 > 0.3]"
+        rows: [["0.30000000000000004", "1.3", false, true]]
+      - cypher: "RETURN [0.1 + 0.2 + 0.3, 0.3 + 0.2 + 0.1, 1e16 + 1.0, 1e16 + 2.0]"
+        rows: [[0.6000000000000001, 0.6, 1.0e+16, 1.0000000000000002e+16]]
+      - note: "An integer past 2^53 with a float is the double nearest it."
+        cypher: "UNWIND [9007199254740993] AS x RETURN [x * 1.0, x + 0.0, x - 1.5]"
+        rows: [[9007199254740992.0, 9007199254740992.0, 9007199254740990.0]]
+      - note: "toFloat() of an integer past 2^53 is the double nearest it too, so equal to the integer worked out with a float."
+        cypher: "UNWIND [9007199254740993] AS x RETURN [toFloat(x), toFloat(-x), toFloat(x) = x * 1.0]"
+        rows: [[9007199254740992.0, -9007199254740992.0, true]]
+      - note: "Past a double's range, an infinity, and within its least, 0.0, as Java gives them."
+        cypher: "UNWIND [1e308] AS x RETURN [x * 10, x + x, -x - x, x / 1e-10]"
+        rows: [[{$float: Infinity}, {$float: Infinity}, {$float: -Infinity}, {$float: Infinity}]]
+      - cypher: "UNWIND [1e-200] AS x RETURN [x * x, x / 1e200]"
+        rows: [[0.0, 0.0]]
+      - note: "A remainder of a float smaller than its divisor is the float, however far apart they are."
+        cypher: "RETURN [1e-200 % 1e200, 1e-170 % 1e170, -1e-200 % 1e200]"
+        rows: [[1.0e-200, 1.0e-170, -1.0e-200]]
+      - cypher: "UNWIND [1e-300] AS x RETURN x % 1e30"
+        rows: [1.0e-300]
+      - note: "A sum of the least doubles is each as it is."
+        only: [neo4j, sql]
+        cypher: "UNWIND [4.9E-324] AS x RETURN sum(x)"
+        rows: [4.9e-324]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1.5E-323] AS x RETURN sum(x)"
+        rows: [1.5e-323]
+      - note: "Oracle failed a power past a double's range, ORA-01426 (#805); every store gives it now."
+        cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5]"
+        rows: [[{$float: Infinity}, 0.0, 3.1622776601683795]]
+      - note: "A power past a double's range is an infinity, and within its least 0.0, as Java's pow gives them: Oracle failed each, ORA-01426 (#805)."
+        only: [neo4j, sql]
+        cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5, x ^ 308, x ^ 309, x ^ -323, x ^ -324]"
+        rows: [[{$float: "Infinity"}, 0.0, 3.1622776601683795, 1.0e+308, {$float: "Infinity"}, 9.9e-324, 0.0]]
+      - note: "Of integers too, as ^ is always a float. Postgres gives 4.9E-324 for 2 ^ -1075, where Java rounds it to 0.0 (#810)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [10] AS x RETURN [x ^ 400, x ^ -400, x ^ 2, 2 ^ 1023, 2 ^ 1024, 2 ^ -1074, 2 ^ -1075]"
+        rows: [[{$float: "Infinity"}, 0.0, 100.0, 8.98846567431158e+307, {$float: "Infinity"}, 4.9e-324, 0.0]]
+      - note: "In doubles, of each side's double, as Java's pow gives it: Oracle gave 1.0E-3 and 2.5937424601, the powers of the decimals, where it worked ^ out of NUMBERs (#805)."
+        only: [neo4j, sql]
+        cypher: "UNWIND [[0.1, 1.1]] AS x RETURN [x[0] ^ 3, x[1] ^ 10]"
+        rows: [[1.0000000000000002e-3, 2.5937424601000023]]
+      - note: "0 to a negative power is an infinity, and a negative number to a fraction NaN, as Java's pow gives them: Oracle failed each, ORA-01426 and ORA-01428, and Postgres fails each still (#810)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [0.0] AS x RETURN [x ^ -1, x ^ 0, x ^ 0.0, x ^ -0.5, (-x) ^ -1]"
+        rows: [[{$float: "Infinity"}, 1.0, 1.0, {$float: "Infinity"}, {$float: "Infinity"}]]
+      - note: "A negative number to a fraction is NaN, as Java's pow gives it: SQLite gave null (#811). Postgres fails it (#810)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [-8.0] AS x RETURN [x ^ (1.0/3), x ^ 0.5, x ^ 3, x ^ -3, x ^ 401, x ^ 400]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, -512.0, -0.001953125, {$float: "-Infinity"}, {$float: "Infinity"}]]
+      - note: "Of properties, of parameters, and written in the statement, the same."
+        only: [neo4j, sql]
+        cypher: "CREATE (:P {f: 10.0, i: 10, e: 400, h: 0.5}) WITH 1 AS one MATCH (n:P) RETURN [n.f ^ n.e, n.i ^ n.e, n.f ^ -n.e, n.i ^ n.h, n.f ^ n.f]"
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, 0.0, 3.1622776601683795, 1.0e+10]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [$f ^ 400, $i ^ 400, 10 ^ $f]"
+        parameters: {f: 10.0, i: 10}
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, 1.0e+10]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [10.0 ^ 400, 10 ^ 400, 1e308 ^ 2, 1.5 ^ 2000, 0.5 ^ 2000]"
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, {$float: "Infinity"}, {$float: "Infinity"}, 0.0]]
+      - note: "An infinity a power gives is a float like any other: worked out, written as text and compared (#809)."
+        only: [neo4j, sql]
+        cypher: "UNWIND [10.0] AS x RETURN [x ^ 400 - x ^ 400, x ^ 400 * 0, toString(x ^ 400), x ^ 400 > 1e308]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, "Infinity", true]]
+      - note: "An exponent too small or too large for Oracle's NUMBER is a double's like any other: Oracle gave 1.0 for 0.0 ^ 1e-200 and null for 1e200, before it worked ^ out in doubles. Postgres fails both (#810)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e-200] AS e RETURN [0.0 ^ e, 2.0 ^ e, 0.0 ^ -e, 10.0 ^ (e * 1e200), 1e-200 ^ 2, 1e-200 ^ 0.5]"
+        rows: [[0.0, 1.0, {$float: "Infinity"}, 10.0, 0.0, 1.0e-100]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e200] AS e RETURN [1.0000001 ^ e, 0.5 ^ e, (-1.0) ^ e, 1.0 ^ e]"
+        rows: [[{$float: "Infinity"}, 0.0, 1.0, 1.0]]
+      - note: "Of NaN or an infinity too: Oracle read 1e-200 as the NUMBER 0, and gave 1.0 for each."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1e-200] AS e RETURN [$i ^ e, $n ^ e, $p ^ e, $i ^ -e, $n ^ -e]"
+        parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, {$float: "NaN"}, 0.0, 0.0]]
+      - note: "-∞ to ∞ is +∞, and to 2^53 - 1, an odd number, -∞, where Oracle's POWER of doubles gives -∞ and +∞."
+        only: [neo4j, sql]
+        cypher: "RETURN [$n ^ $i, $n ^ 9007199254740991.0, $n ^ 9007199254740993.0, $n ^ (-$i), $n ^ 3, $n ^ 2]"
+        parameters: {i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "Infinity"}, {$float: "-Infinity"}, {$float: "Infinity"}, 0.0, {$float: "-Infinity"}, {$float: "Infinity"}]]
+      - note: "Each side read as a double where NaN or an infinity is raised: 1.0 or -1.0 to an infinity is NaN, a negative number past -1 to ∞ is ∞ and within it 0.0, an integer past 2^53 is the even double it is read as, and null is null."
+        only: [neo4j, sql]
+        cypher: "RETURN [$o ^ $i, $o ^ $n, $m ^ $i, (-2.0) ^ $i, (-0.5) ^ $i, (-2) ^ $n, (-0.5) ^ $n, $n ^ 9007199254740993, $n ^ $b, $n ^ -9007199254740993, $n ^ 9007199254740991, $i ^ null, null ^ $n]"
+        parameters: {o: 1.0, m: -1.0, b: 9007199254740993, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, 0.0, 0.0, {$float: "Infinity"}, {$float: "Infinity"}, {$float: "Infinity"}, 0.0, {$float: "-Infinity"}, null, null]]
+      - note: "A float past a double's range, or within its least, read again, is the infinity or 0.0 it is to what reads it, as Java works it out: x * 10 / 10 of 1e308 is Infinity, not 1e308, and x * x = 0.0 of 1e-200 true (#809)."
+        cypher: "UNWIND [1e308] AS x RETURN [x * 10 / 10, -x * 10 / 10, x * 10 > 1e308]"
+        rows: [[{$float: Infinity}, {$float: -Infinity}, true]]
+      - note: "An infinity less itself is NaN. SQLite gives null (#811)."
+        except: [sqlite]
+        cypher: "UNWIND [1e308] AS x RETURN x * 10 - x * 10"
+        rows: [{$float: NaN}]
+      - cypher: "UNWIND [1e-200] AS x RETURN [x * x * 1e200, x * x = 0.0]"
+        rows: [[0.0, true]]
+      - note: "So repeated, each 0.0, where the exact product passed what Postgres's numeric holds."
+        cypher: "UNWIND [1e-300] AS x RETURN x * x * x * x"
+        rows: [0.0]
+      - note: "Below a double's normal range, the double nearest it, as Java's product rounds it."
+        cypher: "UNWIND [1e-160] AS x RETURN [x * x * 1e300, x * x * 1e300 < 1e-20]"
+        rows: [[9.99988867182683e-21, true]]
+      - note: "A double below the normal range is worked with as the double it is, not as the decimal written."
+        cypher: "UNWIND [1e-310] AS x RETURN x * 1e10"
+        rows: [9.999999999999969e-301]
+      - note: "Bound by WITH, given, and aggregated."
+        cypher: "UNWIND [1e308] AS x WITH x * 10 AS y RETURN [y > 1e308, y / 10]"
+        rows: [[true, {$float: Infinity}]]
+      - cypher: "RETURN $a * $b / $c"
+        parameters: {a: 1.0e+200, b: 1.0e+200, c: 1.0e+300}
+        rows: [{$float: Infinity}]
+      - cypher: "UNWIND [1e308, 1.0] AS x RETURN [sum(x * 10), max(x * 10)]"
+        rows: [[{$float: Infinity}, {$float: Infinity}]]
+      - cypher: "UNWIND [2.0] AS x RETURN x ^ 2000 / x"
+        rows: [{$float: Infinity}]
+      - note: "Compared as an item of a DISTINCT, a grouping key or an order term, two floats past a double's range are one infinity, and two within its least one 0.0."
+        cypher: "UNWIND [1e308, 1.5e308] AS x RETURN DISTINCT x * 10"
+        rows: [{$float: Infinity}]
+      - cypher: "UNWIND [1e308, 1.5e308] AS x RETURN x * 10 AS k, count(*) AS c"
+        rows: [[{$float: Infinity}, 2]]
+      - cypher: "UNWIND [1e308, 1.5e308] AS x WITH DISTINCT x * 10 AS y RETURN count(*)"
+        rows: [1]
+      - cypher: "UNWIND [{a: 1.5e308, n: 'a'}, {a: 1e308, n: 'b'}] AS m RETURN m.n ORDER BY m.a * 10, m.n"
+        rows: ["a", "b"]
+      - cypher: "UNWIND [1e-200, 2e-200] AS x RETURN DISTINCT x * x"
+        rows: [0.0]
 
   - name: "Remainder of floats"
     description: "% of two integers is an integer, and where either side is a float, a float, whole or not, as Java's % of doubles gives it: 64.0 % 8.0 is 0.0, not 0 (drivine4j#427)."
@@ -8194,10 +8725,21 @@ cases:
         only: [neo4j, sql]
         cypher: "WITH 9007199254740993 AS x UNWIND [10] AS y RETURN [9007199254740993 % 10, x % 10, x % y, -9007199254740993 % y]"
         rows: [[3, 3, 3, -3]]
-      - note: "A double's remainder, exact, as Java works it out. Postgres works a float out in exact decimal, not a double (drivine4j#188): 0.3 % 0.1 is 0.0 there."
-        only: [neo4j, oracle, sqlite]
-        cypher: "RETURN [1e300 % 7.0, 0.3 % 0.1, 1e17 % 3.0]"
-        rows: [[1.0, 0.09999999999999998, 1.0]]
+      - note: "A double's remainder, exact, as Java works it out, of the doubles themselves, not of the decimals written: 0.3 % 0.1 is 0.09999999999999998, not 0.0, and 1e20 % 0.1, whose quotient is past 2^53, 0.08487687421760604 (#793)."
+        only: [neo4j, sql]
+        cypher: "RETURN [1e300 % 7.0, 0.3 % 0.1, 1e17 % 3.0, 1e20 % 0.1, 1.0 % 0.1, 10 % 0.3]"
+        rows: [[1.0, 0.09999999999999998, 1.0, 0.08487687421760604, 0.09999999999999995, 0.10000000000000037]]
+      - note: "Of doubles far apart, and of those below a double's normal range, exact too: 1e300 % 1e-300 is 4.891554850853602E-301, not 0.0 (#809)."
+        only: [neo4j, sql]
+        cypher: "RETURN [1e300 % 1e-300, 1.7976931348623157e308 % 1e-300, 1e-310 % 3e-320, 1e-300 % 5e-324]"
+        rows: [[4.891554850853602e-301, 2.589523889680434e-302, 4.125e-321, 0.0]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1e300] AS x RETURN x % 1e-300"
+        rows: [4.891554850853602e-301]
+      - note: "Worked out as the statement runs, a remainder's sign the number's taken."
+        only: [neo4j, sql]
+        cypher: "UNWIND [0.3, 1.1, 2.5, -1e20] AS x RETURN x % 0.1"
+        rows: [0.09999999999999998, 2.7755575615628914e-17, 0.09999999999999987, -0.08487687421760604]
       - note: "A float's remainder keeps the sign of the number taken, as Java's does: -7.5 % 2 is -1.5."
         only: [neo4j, sql]
         cypher: "UNWIND [-7.5] AS x RETURN [-7.5 % 2, x % 2.0, x % $d, x % -2]"
@@ -8258,19 +8800,23 @@ cases:
         only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775807, 0.5] AS x RETURN sum(x)"
         rows: [9.223372036854776e+18]
-      - note: "Integers whose sum is past a long's range sum to a float, as on Neo4j. Oracle's NUMBER and Postgres's numeric summed them exactly, past a long (drivine4j#339)."
-        only: [neo4j, postgres, oracle]
+      - note: "Integers whose sum is past a long's range sum to a float, as on Neo4j. Oracle's NUMBER and Postgres's numeric summed them exactly, past a long (drivine4j#339), and SQLite's sum() failed with \"integer overflow\" (#843)."
+        only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775807, 1] AS x RETURN sum(x)"
         rows: [9.223372036854776e+18]
-      - only: [neo4j, postgres, oracle]
+      - only: [neo4j, sql]
         cypher: "UNWIND [-9223372036854775807, -2] AS x RETURN sum(x)"
         rows: [-9.223372036854776e+18]
-      - only: [neo4j, postgres, oracle]
+      - only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775807, 9223372036854775807] AS x RETURN sum(x)"
         rows: [1.8446744073709552e+19]
-      - only: [neo4j, postgres, oracle]
+      - only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775807, 9223372036854775807, 1] AS x RETURN sum(DISTINCT x)"
         rows: [9.223372036854776e+18]
+      - note: "Two longs past a double's precision are two values a DISTINCT sum keeps, though they round to the same double (#793)."
+        only: [neo4j, postgres, sqlite]
+        cypher: "UNWIND [9223372036854775807, 9223372036854775806] AS x RETURN sum(DISTINCT x)"
+        rows: [1.8446744073709552e+19]
       - note: "A sum that reaches a long's bounds, and no further, is still an integer."
         only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775806, 1] AS x RETURN sum(x)"
@@ -8278,10 +8824,6 @@ cases:
       - only: [neo4j, sql]
         cypher: "UNWIND [-9223372036854775807, -1] AS x RETURN sum(x)"
         rows: [-9223372036854775808]
-      - note: "SQLite's sum() fails with \"integer overflow\" where a total of integers passes a long's range."
-        only: [sqlite]
-        cypher: "UNWIND [9223372036854775807, 1] AS x RETURN sum(x)"
-        error: true
 
   - name: "Floats written as text"
     description: "A float is written as Java writes a double: from 10^7, or under 10^-3, in scientific notation, as returned, by toString() and added to a text."
@@ -8567,7 +9109,7 @@ cases:
         rows: [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]
 
   - name: "Functions of numbers"
-    description: "exp, log, log10, sqrt, e, pi, the trigonometric functions, degrees, radians and haversin give the floats Neo4j gives, and null for null."
+    description: "exp, log, log10, sqrt, e, pi, the trigonometric functions, degrees, radians and haversin give the floats Neo4j gives, and null for null. randomUUID() and rand() give a value made anew for each row, and for each item of a comprehension."
     steps:
       - note: Rounded to 10 places, as a store's library and Java's may differ in a double's last digit.
         cypher: |
@@ -8591,6 +9133,91 @@ cases:
       - note: Sorted by, it is sorted by the value given, not one made again.
         cypher: "UNWIND range(1, 20) AS i WITH randomUUID() AS u ORDER BY u WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
         rows: [true]
+      - note: "Returned and sorted by a term that reads it beside what is no item, it is sorted by the value each row is given too. The SQL stores made it again in the term, and sorted the rows by values none was given (#776)."
+        cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY u + toString(i) } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "Sorted by a term written as the item, it is sorted by the item, as Neo4j sorts by it: the SQL stores made the value again in the term (#796)."
+        cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY randomUUID() } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
+      - cypher: "CALL () { UNWIND range(1, 20) AS i RETURN [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()] } WITH collect(us[0]) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "Sorted by a term written in part as the item, it is sorted by the item there too: every UUID is 36 characters, so the rows sorted by u + 'x' come sorted by u. The SQL stores made the value again in the term (#801)."
+        cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY randomUUID() + 'x' } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "rand() is a float from 0 to 1, never 1, made anew for each row: of 2,000 rows, 2,000 values."
+        cypher: "UNWIND range(1, 2000) AS i WITH rand() AS r WITH collect(r) AS rs RETURN all(r IN rs WHERE r >= 0.0 AND r < 1.0)"
+        rows: [true]
+      - cypher: "UNWIND range(1, 2000) AS i WITH rand() AS r RETURN count(DISTINCT r)"
+        rows: [2000]
+      - note: rand() bound by a WITH is one value however often it is read, a float, and sorted by as it is given; two calls are two values.
+        cypher: "UNWIND range(1, 3) AS i WITH rand() AS r RETURN [r = r, r * 2 = r + r, r - r]"
+        rows: [[true, true, 0.0], [true, true, 0.0], [true, true, 0.0]]
+      - cypher: "UNWIND range(1, 20) AS i WITH rand() AS r ORDER BY r WITH collect(r) AS rs RETURN all(k IN range(1, size(rs) - 1) WHERE rs[k - 1] <= rs[k])"
+        rows: [true]
+      - cypher: "CALL () { UNWIND range(1, 20) AS i RETURN rand() AS r ORDER BY r + i * 0 } WITH collect(r) AS rs RETURN all(k IN range(1, size(rs) - 1) WHERE rs[k - 1] <= rs[k])"
+        rows: [true]
+        only: [neo4j, sql]
+      - cypher: "UNWIND range(1, 50) AS i WITH rand() = rand() AS same WITH collect(same) AS sames RETURN any(s IN sames WHERE NOT s)"
+        rows: [true]
+      - note: "Made again for each item of a comprehension, in its WHERE and in what it gives, of a quantifier and of a reduce, for each row: not once for all the items, which would keep every item or none."
+        cypher: "UNWIND [x IN range(1, 200) | rand()] AS r RETURN count(DISTINCT r)"
+        rows: [200]
+      - cypher: "UNWIND range(1, 5) AS i WITH i, size([x IN range(1, 200) WHERE rand() < 0.5]) AS n RETURN collect(n > 0 AND n < 200)"
+        rows: [[true, true, true, true, true]]
+      - cypher: "UNWIND range(1, 5) AS i WITH any(x IN range(1, 200) WHERE rand() < 0.5) AND NOT all(x IN range(1, 200) WHERE rand() < 0.5) AS b RETURN collect(b)"
+        rows: [[true, true, true, true, true]]
+      - cypher: "RETURN reduce(s = 0, x IN range(1, 200) | s + CASE WHEN rand() < 0.5 THEN 1 ELSE 0 END) IN range(1, 199)"
+        rows: [true]
+      - note: "A list chosen by rand() and added to, as the TCK's quantifier invariants choose one (Quantifier9 [5]): Postgres refused it in 0.66.0, taking the list added to for a float past a double's range beside a value made anew (#840)."
+        cypher: "UNWIND [{list: [2], fixed: true}, {list: [6], fixed: true}, {list: [7], fixed: true}, {list: [1, 2, 3, 4, 5, 6, 7, 8, 9], fixed: false}] AS input WITH CASE WHEN input.fixed THEN input.list ELSE null END AS fixedList, CASE WHEN NOT input.fixed THEN input.list ELSE [1] END AS inputList UNWIND inputList AS x WITH fixedList, inputList, x, [y IN inputList WHERE rand() > 0.5 | y] AS list WITH fixedList, inputList, CASE WHEN rand() < 0.5 THEN reverse(list) ELSE list END + x AS list WITH coalesce(fixedList, list) AS list WITH none(x IN list WHERE x % 2 = 0) = (size([x IN list WHERE x % 2 = 0 | x]) = 0) AS result, count(*) AS cnt RETURN result"
+        rows: [true]
+      - note: In a CASE, and in a WHERE over the rows, made for each row.
+        cypher: "UNWIND range(1, 200) AS i WITH CASE WHEN rand() < 0.5 THEN 'a' ELSE 'b' END AS c RETURN count(DISTINCT c)"
+        rows: [2]
+      - cypher: "UNWIND range(1, 200) AS i WITH i WHERE rand() < 0.5 WITH count(*) AS n RETURN n > 0 AND n < 200"
+        rows: [true]
+      - note: "Made again for each row in a COUNT { … } or an EXISTS { … } that reads nothing of the row: the SQL stores worked such a subquery out once, and gave every row the same answer (#797). That all 30 counts of 20 items, each kept with chance one half, are equal has a chance below 1e-22, and that all 60 truths are, below 1e-17."
+        cypher: "UNWIND range(1, 30) AS i WITH COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z } AS c RETURN count(DISTINCT c) > 1"
+        rows: [true]
+        only: [neo4j, sql]
+      - cypher: "UNWIND range(1, 60) AS i WITH EXISTS { UNWIND [1] AS z WITH z WHERE rand() < 0.5 RETURN z } AS b RETURN count(DISTINCT b)"
+        rows: [2]
+        only: [neo4j, sql]
+      - note: "The same in a reduce's step (#797). Each t is a count of 60 items kept with chance one half, whose likeliest value has chance under 0.11, so that all 30 are equal has a chance below 1e-27."
+        cypher: "UNWIND range(1, 30) AS n WITH reduce(s = 0, i IN range(1, 3) | s + COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z }) AS t RETURN count(DISTINCT t) > 1"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "Made again for each node a subquery's pattern tests, in the pattern's map (#807): worked out once, it matched one Person for every row. Each count is of 3 Persons, each matched with chance one third, whose likeliest value has chance under 0.45, so that all 30 are equal has a chance below 1e-10."
+        cypher: "UNWIND range(1, 30) AS i WITH COUNT { MATCH (p:Person {born: 1961 + 3 * toInteger(rand() * 3)}) } AS c RETURN count(DISTINCT c) > 1"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "Made again for each item of a comprehension, items that are equal too (#807): Oracle gave equal items one count. That a row's 16 counts, each of 20 items kept with chance one half, are all equal has a chance below 1e-11."
+        cypher: "UNWIND range(1, 10) AS i WITH i, [k IN [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] | COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z }] AS l UNWIND l AS c WITH i, count(DISTINCT c) AS d RETURN min(d) > 1"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "Made again for each relationship a variable-length relationship's map tests, at each step of a path, for each row (#817): written into the walk's step, it was made again in each place the step read it, and SQLite matched no path. Each path from Keanu to Carrie steps over a role 'Neo', then a role 'Trinity', each matched with chance one half, so of the 4,000 paths about 1,000 match, a standard deviation under 28: outside 600 to 1,400 has a chance below 1e-40. A value made once for each path matches none. Oracle refuses it, as its walk reads nothing of the row it is in (refusals.yaml, #821)."
+        cypher: "UNWIND range(1, 2000) AS i MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN*2..2 {role: CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END}]-(:Person {name: 'Carrie'}) WITH count(p) AS n RETURN n >= 600 AND n <= 1400"
+        rows: [true]
+        only: [neo4j, postgres, sqlite]
+      - note: "Made again for each row in a pattern used as a condition, in its relationship's map (#820): compiled as a subquery that read nothing of the row, it gave every row the same truth, and SQLite kept all 2,000 rows or none. Keanu's role in The Matrix matches with chance one half for each row, so about 1,000 rows are kept: by Hoeffding's bound, outside 800 to 1,200 has a chance below 1e-17."
+        cypher: "UNWIND range(1, 2000) AS i WITH i WHERE (:Person {name: 'Keanu'})-[:ACTED_IN {role: CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END}]->(:Movie {title: 'The Matrix'}) WITH count(*) AS n RETURN n >= 800 AND n <= 1200"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "Made again for each step of a quantified path pattern whose own WHERE makes a value, for each row (#823): written into the walk's step, it was made once for the statement, and every row matched the same paths. Each path from Keanu to Carrie takes two steps, each kept with chance one half, so of the 4,000 paths about 1,000 match, a standard deviation under 28: outside 600 to 1,400 has a chance below 1e-40. Made once for the statement, it matched 0, 2,000 or 4,000, and made once for each path or once for each row, about 2,000. Oracle refuses it, as its walk reads nothing of the row it is in (refusals.yaml, #821)."
+        cypher: "UNWIND range(1, 2000) AS i MATCH p = (:Person {name: 'Keanu'})((a)-[:ACTED_IN]-(b) WHERE rand() < 0.5){2}(:Person {name: 'Carrie'}) WITH count(p) AS n RETURN n >= 600 AND n <= 1400"
+        rows: [true]
+        only: [neo4j, postgres, sqlite]
+      - note: "An aggregate whose argument calls rand() or randomUUID(), at any depth but a subquery's, a pattern comprehension's, a pattern's or EXISTS { … }'s, fails, as in Neo4j: it is made first in a WITH, as above."
+        cypher: "UNWIND range(1, 3) AS i RETURN collect(rand())"
+        error: true
+      - cypher: "UNWIND range(1, 3) AS i RETURN count(DISTINCT randomUUID())"
+        error: true
+      - cypher: "UNWIND range(1, 3) AS i RETURN collect([x IN range(1, 3) WHERE rand() < 0.5])"
+        error: true
       - note: As Java works them out in doubles, the cancellation in haversin of a small angle and all.
         cypher: "RETURN [round(haversin(0.00001) * 100000000000, 8), degrees(0.5)]"
         rows: [[2.50000021, 28.64788975654116]]
@@ -9472,6 +10099,53 @@ cases:
         cypher: "RETURN toInteger(CASE WHEN false THEN [1] END)"
         rows: [null]
 
+  - name: "toBoolean(), toInteger() and toFloat() of an un-coercible value a row makes"
+    description: "Neo4j 2026.10 raises a TypeError (InvalidArgumentValue) for toBoolean(), toInteger() or toFloat() of a value it reaches that is of a kind it can't take — a list, a map, a node or a relationship, and for toBoolean() a float, for toFloat() a truth value — even where the value's kind is only a row's, as in a list comprehension over a list of several kinds; earlier the SQL stores gave null there, in a read (liberation-data/drivine-cypher-spec#738). openCypher TCK TypeConversion1 to TypeConversion3, 'Fail … on invalid types'. A coercible value of the wrong text, or null, is still null, not an error; toString() is not among these, as Cypher 25 gives a list or a map its text (see 'toString() of a list or a map')."
+    steps:
+      - cypher: "RETURN [x IN [true, []] | toBoolean(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [true, {}] | toBoolean(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [true, 1.0] | toBoolean(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:Person) WITH n LIMIT 1 RETURN [x IN [true, n] | toBoolean(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH ()-[r:ACTED_IN]->() WITH r LIMIT 1 RETURN [x IN [true, r] | toBoolean(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [1, []] | toInteger(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [1, {}] | toInteger(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:Person) WITH n LIMIT 1 RETURN [x IN [1, n] | toInteger(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [1.0, true] | toFloat(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [1.0, []] | toFloat(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:Person) WITH n LIMIT 1 RETURN [x IN [1.0, n] | toFloat(x)]"
+        only: [neo4j, sql]
+        error: true
+      - note: "A coercible value a row makes is still read: a text that is no truth value or no number is null, a good one converts, and null is null — the kind test fails nothing it shouldn't."
+        cypher: "RETURN [x IN [true, 'maybe', ' TRUE ', null] | toBoolean(x)]"
+        only: [neo4j, sql]
+        rows: [[true, null, true, null]]
+      - cypher: "RETURN [x IN [1, '2', 'x', null] | toInteger(x)]"
+        only: [neo4j, sql]
+        rows: [[1, 2, null, null]]
+      - cypher: "RETURN [x IN [1.0, '2.5', 'x', null] | toFloat(x)]"
+        only: [neo4j, sql]
+        rows: [[1.0, 2.5, null, null]]
+
   - name: "Round by a mode"
     description: "round(value, precision, mode) rounds in decimal by one of Java's rounding modes, as Neo4j does, so 2.345 is halfway; a null gives null."
     steps:
@@ -9544,6 +10218,64 @@ cases:
       - note: A variable around a CALL { … } that does not import it is not bound in it, so a CALL within it may yield its name.
         cypher: "WITH 1 AS label CALL { CALL db.labels() YIELD label RETURN count(label) AS n } RETURN label, n"
         rows: [[1, 4]]
+
+  - name: "labels() and type() of null, and of a value of any kind"
+    description: "labels() and type() of null give null, as of a node or a relationship an OPTIONAL MATCH didn't find. Of an item of a list written that holds a node or a relationship among values of other kinds, which Neo4j types as any value, they read the row's value: a node's labels, a relationship's type, null for null, and for any other kind a failure of the statement, which only reads, as Neo4j fails it (\"Invalid input for function 'labels()': Expected a Node, got: Long(1)\"). A value of a kind known as the statement compiles is refused, as Neo4j refuses it when it plans the statement. The SQL stores refused each of these (liberation-data/drivine-cypher-spec#772)."
+    steps:
+      - cypher: "OPTIONAL MATCH (n:Nowhere) RETURN [labels(n), labels(null)]"
+        rows: [[null, null]]
+      - cypher: "MATCH (p:Person {name: 'Hugo'}) OPTIONAL MATCH (p)-[r:NOWHERE]->() RETURN [type(r), type(null)]"
+        rows: [[null, null]]
+      - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH [p, 1] AS list RETURN ['Person' IN labels(list[0]), size(labels(list[0]))]"
+        rows: [[true, 2]]
+      - cypher: "MATCH (:Person {name: 'Laurence'})-[r]->(:Movie) WITH [r, 1] AS list RETURN type(list[0])"
+        rows: ["ACTED_IN"]
+      - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH [p, null] AS list RETURN labels(list[1])"
+        rows: [null]
+      - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH p, [p, 1] AS list WHERE size(labels(list[0])) > 0 RETURN p.name"
+        rows: ["Keanu"]
+      - note: "Of any other kind, the statement fails as the row reads it."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WITH [p, 1] AS list RETURN labels(list[1])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (:Person {name: 'Laurence'})-[r]->(:Movie) WITH [r, 1] AS list RETURN type(list[1])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Laurence'})-[r]->(:Movie) WITH [r, p] AS list RETURN labels(list[0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Laurence'})-[r]->(:Movie) WITH [r, p] AS list RETURN type(list[1])"
+        error: true
+      - note: "Of a kind known as the statement compiles, it is refused."
+        only: [neo4j, sql]
+        cypher: "RETURN labels(1)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN type(p)"
+        error: true
+      - note: "So is a list written that holds a node, over no rows too."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WHERE p.name = 'Nobody' RETURN labels([p, 1])"
+        error: true
+      - note: "Neo4j types the value when it plans the statement: one it may type as a node is read as the row has it, an item of a list of two kinds, an entry of a map, head() of a list, a CASE with a node among its values."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN ['Person' IN labels(CASE WHEN true THEN p ELSE 1 END), 'Person' IN labels({k: p}.k), 'Person' IN labels(head([p, 1]))]"
+        rows: [[true, true, true]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Laurence'})-[r]->(:Movie) RETURN type(CASE WHEN true THEN r ELSE p END)"
+        rows: ["ACTED_IN"]
+      - note: "An item of a list of a list and an integer is of any kind too, and fails as the row reads it."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN labels([[p], 1][0])"
+        error: true
+      - note: "One whose type rules a node out is refused, over no rows too: an entry of a map written that is a list, a CASE of a list and an integer."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WHERE false RETURN labels({k: [p, 1]}.k)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WHERE false RETURN labels(CASE WHEN true THEN [p, 1] ELSE 1 END)"
+        error: true
 
   - name: "Lists and maps that hold a null"
     description: "A list or a map is compared item by item: false where a pair is false, else null where a pair is null, else true."
@@ -10066,17 +10798,227 @@ cases:
         cypher: "UNWIND [0.0 / 0.0, 1.0 / 0.0, 1.0] AS x RETURN [x + 1, x = x, x > 0.5, x IN [x]]"
         rows: [[{$float: "NaN"}, false, false, false], [{$float: "Infinity"}, true, true, true], [2.0, true, true, true]]
 
+  - name: "NaN worked out of finite numbers"
+    description: "A negative number to a power not whole is NaN, as Java's pow gives it, and so is an infinity a product past a double's range makes, taken from itself or times 0: NaN is then a float like any other, counted, not null, kept by arithmetic, written by toString() as Java writes it, and equal to nothing. SQLite gave null for each, its own float math giving null where Java gives NaN, which count(), IS NULL and coalesce() then took for null (liberation-data/drivine-cypher-spec#811). Oracle found two such NaN equal, and kept them once in DISTINCT, in grouping and in UNION (liberation-data/drivine-cypher-spec#824). Postgres fails `^` of a negative number to a power not whole until liberation-data/drivine-cypher-spec#810, so it doesn't run those steps yet; nor does it run the infinity's, where it gives 0.0 (liberation-data/drivine-cypher-spec#809)."
+    steps:
+      - only: [neo4j, oracle, sqlite]
+        cypher: "RETURN [(-2.0) ^ 0.5, (-8.0) ^ (1.0 / 3)]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}]]
+      - note: "Counted, and not null, as the statement runs."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [(-2.0), 4.0] AS x RETURN count(x ^ 0.5)"
+        rows: [2]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [(-2.0), 4.0] AS x WITH x WHERE x ^ 0.5 IS NULL RETURN collect(x)"
+        rows: [[]]
+      - note: "Kept by arithmetic, abs() and round(), and sign() and toInteger() of it 0, as of NaN given."
+        only: [neo4j, oracle, sqlite]
+        cypher: "RETURN [(-2.0) ^ 0.5 + 1, abs((-2.0) ^ 0.5), round((-2.0) ^ 0.5), sign((-2.0) ^ 0.5), toInteger((-2.0) ^ 0.5)]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 0, 0]]
+      - note: "Each NaN kept apart by DISTINCT and by grouping, being equal to nothing. Oracle kept them once (liberation-data/drivine-cypher-spec#824)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [-2.0, -3.0, 4.0] AS x RETURN [count(DISTINCT x ^ 0.5), size(collect(DISTINCT x ^ 0.5))]"
+        rows: [[3, 3]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [-2.0, -3.0] AS x WITH x ^ 0.5 AS n RETURN count(DISTINCT n)"
+        rows: [2]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [-2.0, -3.0] AS x RETURN x ^ 0.5 AS n, count(*) AS c"
+        rows: [[{$float: "NaN"}, 1], [{$float: "NaN"}, 1]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [-2.0, -3.0] AS x RETURN DISTINCT x ^ 0.5 AS n"
+        rows: [{$float: "NaN"}, {$float: "NaN"}]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [-2.0, -3.0] AS x RETURN x ^ 0.5 AS k UNION RETURN (-2.0) ^ 0.5 AS k"
+        rows: [{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}]
+      - note: "So is NaN an infinity past a double's range makes, taken from itself (liberation-data/drivine-cypher-spec#824)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e308, 1e308] AS x RETURN count(DISTINCT x * 10 - x * 10)"
+        rows: [2]
+      - note: "An infinity past a double's range, worked out in one expression, taken from itself."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e308] AS x RETURN [x * 10 - x * 10, (x * 10 - x * 10) IS NULL, coalesce(x * 10 - x * 10, 7), toString(x * 10 - x * 10)]"
+        rows: [[{$float: "NaN"}, false, {$float: "NaN"}, "NaN"]]
+      - note: "And bound by WITH first."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e308] AS x WITH x * 10 AS i RETURN [(i - i) IS NULL, coalesce(i - i, 7), toString(i - i), (i - i) = (i - i), (i - i) <> 0]"
+        rows: [[false, {$float: "NaN"}, "NaN", false, true]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e308] AS x WITH x * 10 AS i RETURN [i - i, i + (-i), i * 0, 0 * i, i / i, -i / i, i % 2.0, 2.0 % i]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 2.0]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e308] AS x WITH x * 10 AS i UNWIND [i, -i] AS v RETURN [sum(v), avg(v), count(v), collect(v)]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, 2, [{$float: "Infinity"}, {$float: "-Infinity"}]]]
+
   - name: "A sum past a long's range, as text"
     description: "Integers whose sum is past a long's range sum to a float, which toString() writes as a float and which is equal to that float: so a host whose numbers hold neither the float nor the exact sum tells them apart."
     steps:
-      - note: "Postgres's numeric and Oracle's NUMBER summed them exactly, past a long (drivine4j#339). SQLite's sum() fails (see Aggregates of floats)."
-        only: [neo4j, postgres, oracle]
+      - note: "Postgres's numeric and Oracle's NUMBER summed them exactly, past a long (drivine4j#339), and SQLite's sum() failed (#843)."
+        only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775807, 9223372036854775807] AS x RETURN [toString(sum(x)), sum(x) = 1.8446744073709552E19]"
         rows: [["1.8446744073709552E19", true]]
       - note: "Oracle writes this float to 17 digits, not as Java's shortest text (drivine4j#456)."
-        only: [neo4j, postgres]
+        only: [neo4j, postgres, sqlite]
         cypher: "UNWIND [-9223372036854775807, -2] AS x RETURN toString(sum(x))"
         rows: ["-9.223372036854776E18"]
+
+  - name: "Integer arithmetic past a long's range"
+    description: "+, -, * and / of two integers, a negation and abs(), past a long's range, from -9223372036854775808 to 9223372036854775807, fail the statement, as Neo4j fails them (22003, numeric value out of range), where the SQL stores went on in their own numbers and gave a float, which toString() wrote as an integer's digits and IS NULL found no null (#822). Of integers written, Neo4j fails the statement as it plans it; of any other, as a row reaches the arithmetic, so a branch of CASE no row takes fails nothing. A float on either side makes a float, and the ends of the range are integers still. Neo4j fails too where a WITH works the value out for a column nothing reads (UNWIND [9223372036854775807] AS x WITH x + 1 AS y RETURN 1), where the SQL stores never work it out and give 1: not pinned."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN 9223372036854775807 + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN -9223372036854775808 - 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN x + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN x - -1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [3037000500] AS x RETURN x * x"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [4611686018427387904] AS x RETURN x * 2"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808] AS x RETURN x - 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808] AS x RETURN -x"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808] AS x RETURN x / -1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN max(x) + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808] AS x RETURN abs(x)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN [y IN [1] | x + y]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN reduce(a = x, y IN [1] | a + y)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN (x + 1) IS NULL"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN toString(x + 1)"
+        error: true
+      - note: "A stored integer."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN p.born * 4611686018427387904"
+        error: true
+      - note: "A stored integer, the other side given."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN p.born + $m"
+        parameters: {m: 9223372036854775807}
+        error: true
+      - note: "Integers given, as the statement runs."
+        only: [neo4j, sql]
+        cypher: "RETURN $m + 1"
+        parameters: {m: 9223372036854775807}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN $m + 0, $m - 1, $n + 1"
+        parameters: {m: 9223372036854775807, n: -9223372036854775808}
+        rows: [[9223372036854775807, 9223372036854775806, -9223372036854775807]]
+      - note: "At the range's ends, integers."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN [x + 0, x - 1, -x, -x - 1, x * 1, x * -1, x / 1, x / -1, (x - 1) / 2 * 2 + 1]"
+        rows: [[9223372036854775807, 9223372036854775806, -9223372036854775807, -9223372036854775808, 9223372036854775807, -9223372036854775807, 9223372036854775807, -9223372036854775807, 9223372036854775807]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [3037000499] AS x RETURN [x * x, -x * x]"
+        rows: [[9223372030926249001, -9223372030926249001]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775807] AS x RETURN [x - 1, abs(x), x % -1]"
+        rows: [[-9223372036854775808, 9223372036854775807, 0]]
+      - note: "The least long % -1 is 0."
+        only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808] AS x RETURN x % -1"
+        rows: [0]
+      - note: "A float on either side makes a float, past a long's range too."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN [x + 1.0, x * 2.0, 2 ^ 63, -1.0 * x - 1.0]"
+        rows: [[9.223372036854776e+18, 1.8446744073709552e+19, 9.223372036854776e+18, -9.223372036854776e+18]]
+      - note: "A branch of CASE no row takes works nothing out."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN CASE WHEN false THEN x + 1 ELSE 0 END"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN range(x - 1, x)"
+        rows: [[9223372036854775806, 9223372036854775807]]
+      - note: "Over no rows, nothing is worked out."
+        only: [neo4j, sql]
+        cypher: "UNWIND [] AS x RETURN x + 9223372036854775807"
+        rows: []
+
+  - name: "sum() of integers past a long's range"
+    description: "A sum of integers is an integer where it is within a long's range, and past it a float, as on Neo4j; floats summed with them, nulls and no values at all are summed as before. SQLite's sum() failed with \"integer overflow\" wherever a total of integers passed a long's range (#843). Neo4j's sum is an ordered fold: it adds longs until one would overflow, and from that row on adds doubles, so where the total passes a long's range and comes back within it, its answer follows the order of the rows, which no SQL store keeps; those sums are left to a later change (#843)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807, 1] AS x RETURN sum(x)"
+        rows: [9.223372036854776e+18]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808, -1] AS x RETURN sum(x)"
+        rows: [-9.223372036854776e+18]
+      - note: "Within a long's range, past a double's precision, an integer still, exactly."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9007199254740993, 9007199254740993] AS x RETURN sum(x)"
+        rows: [18014398509481986]
+      - note: "A total that lands on a long's ends is an integer."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775806, 1] AS x RETURN sum(x)"
+        rows: [9223372036854775807]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775807, -1] AS x RETURN sum(x)"
+        rows: [-9223372036854775808]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808, 0] AS x RETURN sum(x)"
+        rows: [-9223372036854775808]
+      - note: "No values, nulls alone, and no rows sum to 0."
+        only: [neo4j, sql]
+        cypher: "UNWIND [] AS x RETURN sum(x)"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [null, null] AS x RETURN sum(x)"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:Nothing) RETURN sum(n.v)"
+        rows: [0]
+      - note: "Nulls among them are passed by."
+        only: [neo4j, sql]
+        cypher: "UNWIND [null, 9223372036854775807, null, 1] AS x RETURN sum(x)"
+        rows: [9.223372036854776e+18]
+      - note: "DISTINCT sums each value once."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807, 9223372036854775807] AS x RETURN sum(DISTINCT x)"
+        rows: [9223372036854775807]
+      - note: "Integers summed with a float are summed as doubles."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, 2.5, 9223372036854775807] AS x RETURN sum(x)"
+        rows: [9.223372036854776e+18]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807, 1.0] AS x RETURN sum(x)"
+        rows: [9.223372036854776e+18]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807, -9223372036854775807, 0.5] AS x RETURN sum(x)"
+        rows: [0.5]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9007199254740993, 0.0] AS x RETURN sum(x)"
+        rows: [9.007199254740992e+15]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [0.0, 9007199254740993] AS x RETURN sum(x)"
+        rows: [9.007199254740992e+15]
+      - note: "Floats past a long's range are summed as doubles, as before."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1e308, -1e308, 1e308] AS x RETURN sum(x)"
+        rows: [1.0e+308]
 
   - name: "Numbers equal as Neo4j has them"
     description: "An integer and a float are equal where their values are, exactly, past 2^53 too: 1 is 1.0, and 9007199254740993 is not 9007199254740992.0, which it is greater than (#161). An index keys numbers so too (see writes.yaml, Unique over numbers)."
@@ -10247,3 +11189,67 @@ cases:
         cypher: "UNWIND $rows AS x RETURN x.a"
         parameters: {rows: [{a: 1}, null, {a: [2]}]}
         rows: [1, null, [2]]
+
+  - name: "ORDER BY a name an alias reuses"
+    description: "An ORDER BY of a bare name that a projection's alias reuses sorts by the alias, as Neo4j sorts, where another item holds the variable of that name before it: the SQL stores sorted by that item (liberation-data/drivine-cypher-spec#638). A term that is an item's expression reads that item, as before."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y, y AS f ORDER BY y"
+        rows: [["1", 2], ["2", 1]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN y AS f, x AS y ORDER BY y DESC"
+        rows: [[1, "2"], [2, "1"]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y WITH x AS y, y AS f ORDER BY y LIMIT 1 RETURN y, f"
+        rows: [["1", 2]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN DISTINCT x AS y, y AS f ORDER BY y"
+        rows: [["1", 2], ["2", 1]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y, y AS f, count(*) AS c ORDER BY y"
+        rows: [["1", 2, 1], ["2", 1, 1]]
+      - note: "A term that is an item's expression reads that item, which sees the variable before the alias."
+        only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y, toFloat(y) AS f ORDER BY toFloat(y)"
+        rows: [["2", 1.0], ["1", 2.0]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y ORDER BY toFloat(y)"
+        rows: ["1", "2"]
+
+  - name: "Ordered by a number the statement makes"
+    description: "A value the statement makes a number, or null, orders as numbers order, not as their text, nulls last ascending and first descending, as any value does: a CASE of numbers, a function that gives a float, arithmetic of numbers of known kinds. Postgres sorts one by the number alone, with no rank of its kind (#379)."
+    steps:
+      - cypher: "UNWIND [3, 10, 9, -2, 2.5] AS x RETURN x ORDER BY toFloat(x)"
+        rows: [-2, 2.5, 3, 9, 10]
+      - cypher: "UNWIND [3, 10, 9, -2, 2.5] AS x RETURN x ORDER BY toFloat(x) DESC"
+        rows: [10, 9, 3, 2.5, -2]
+      - cypher: "UNWIND [3, null, 10, -2] AS x RETURN x ORDER BY toFloat(x)"
+        rows: [-2, 3, 10, null]
+      - cypher: "UNWIND [3, null, 10, -2] AS x RETURN x ORDER BY toFloat(x) DESC"
+        rows: [null, 10, 3, -2]
+      - note: "A CASE with no ELSE is null where no WHEN holds."
+        cypher: "UNWIND [1, 2, 3, 4] AS x RETURN x ORDER BY CASE WHEN x % 2 = 0 THEN x END, x"
+        rows: [2, 4, 1, 3]
+      - cypher: "UNWIND [1, 2, 3, 4] AS x RETURN x ORDER BY CASE WHEN x % 2 = 0 THEN x END DESC, x"
+        rows: [1, 3, 4, 2]
+      - note: "Integers past 2^53 keep their order."
+        cypher: "UNWIND [9007199254740993, 9007199254740992, -9007199254740993] AS x RETURN x ORDER BY x + 0"
+        rows: [-9007199254740993, 9007199254740992, 9007199254740993]
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY CASE WHEN p.born > 1962 THEN 1 WHEN p.born <= 1962 THEN 0 END, p.name"
+        rows: ["Laurence", "Carrie", "Keanu", "Hugo"]
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY CASE WHEN p.born > 1962 THEN 1 WHEN p.born <= 1962 THEN 0 END DESC, p.name"
+        rows: ["Hugo", "Carrie", "Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY toFloat(p.born)"
+        rows: ["Laurence", "Keanu", "Carrie", "Hugo"]
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY toFloat(p.born) DESC"
+        rows: ["Hugo", "Carrie", "Keanu", "Laurence"]
+      - note: "NaN orders after every other number."
+        cypher: "UNWIND [1.0, -1.0, 2.0] AS x RETURN x ORDER BY CASE WHEN x > 1.5 THEN 0.0 / 0.0 ELSE x END"
+        rows: [-1.0, 1.0, 2.0]
+      - cypher: "UNWIND [1.0, -1.0, 2.0] AS x RETURN x ORDER BY CASE WHEN x > 1.5 THEN 0.0 / 0.0 ELSE x END DESC"
+        rows: [2.0, 1.0, -1.0]
+      - note: "Negative infinity orders before every other number, infinity after them, and NaN after that."
+        cypher: "UNWIND [1.0, 2.0, 3.0, 4.0, 5.0] AS x RETURN x ORDER BY CASE x WHEN 2.0 THEN 1.0 / 0.0 WHEN 3.0 THEN -1.0 / 0.0 WHEN 4.0 THEN 0.0 / 0.0 ELSE -x END"
+        rows: [3.0, 5.0, 1.0, 2.0, 4.0]
+      - cypher: "UNWIND [1.0, 2.0, 3.0, 4.0, 5.0] AS x RETURN x ORDER BY CASE x WHEN 2.0 THEN 1.0 / 0.0 WHEN 3.0 THEN -1.0 / 0.0 WHEN 4.0 THEN 0.0 / 0.0 ELSE -x END DESC"
+        rows: [4.0, 2.0, 1.0, 5.0, 3.0]

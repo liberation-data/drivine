@@ -57,12 +57,15 @@ const cypher = (text: string): QuerySpecification<unknown> => new QuerySpecifica
 /** A Cypher statement comparing two lists that may hold a null (#367). */
 const COMPARED = 'WITH [null] AS a, [1] AS b RETURN a = b';
 
-/** A Cypher statement that reads and writes a date whose year is BC (liberation-data/drivine#609). */
-const BC = "RETURN toString(date('-0044-03-15') + duration('P1D'))";
+/**
+ * A Cypher statement that adds to a stored date, whose year may be BC, through the era functions
+ * (liberation-data/drivine#609). A literal date's arithmetic is worked out as the statement compiles, and calls none.
+ */
+const BC = "MATCH (n:T) RETURN toString(n.day + duration('P1D'))";
 
 /** A Cypher statement that does both, a write, whose block calls the store's functions alone. */
 const BOTH =
-    "CREATE (n:T {day: date('-0044-03-15') + duration('P1D')}) WITH n, [null] AS a, [1] AS b RETURN [a = b, toString(n.day)]";
+    "MATCH (n:T) WITH n, [null] AS a, [1] AS b CREATE (m:T {day: n.day + duration('P1D')}) RETURN [a = b, toString(m.day)]";
 
 /**
  * Which function a Cypher statement compares values that may hold a null by on Oracle: the store's, where the session
@@ -213,18 +216,18 @@ describe('OracleConnection', () => {
             await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(cypher(BOTH));
             const run = it.execute.mock.calls.map(([sql]) => sql as string);
             // toString() of a property calls the list's text function where its value is a list, which the flag of
-            // temporal arithmetic gates (drivine-cypher-spec#346): asked of third. nulls_equal's probe is followed by
-            // each function its flag gates alone where it fails.
+            // temporal arithmetic gates (drivine-cypher-spec#346): asked of third. The write may refuse a row, so the
+            // store's function of failure is asked of fourth. nulls_equal's probe is followed by each function its
+            // flag gates alone where it fails.
             const nullsEqualAsked = nullsEqual === 'found' ? 1 : 3;
-            expect(run).toHaveLength(nullsEqualAsked + 3);
+            expect(run).toHaveLength(nullsEqualAsked + 4);
             expect(run[0]).toContain(`${g}_nulls_equal(JSON('[1]')`);
             expect(run[nullsEqualAsked]).toContain(`${g}_era('0000-01-01')`);
             expect(run[nullsEqualAsked + 1]).toContain(`${g}_list_text(JSON('[1]'))`);
-            const statement = run[nullsEqualAsked + 2]!;
+            expect(run[nullsEqualAsked + 2]).toContain(`${g}_fail(NULL)`);
+            const statement = run[nullsEqualAsked + 3]!;
             expect(statement.includes(`${g}_nulls_equal(`)).toBe(callsNullsEqual);
-            expect(statement.includes(`${g}_era(`) && statement.includes(`${g}_era_date(`)).toBe(callsEra);
             expect(statement.includes(`${g}_era`)).toBe(callsEra);
-            expect(statement.includes(') < 49 THEN REGEXP_REPLACE(')).toBe(!callsEra);
         }
     );
 
@@ -233,10 +236,12 @@ describe('OracleConnection', () => {
         const it = session(904, 904);
         await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(cypher(BC));
         const run = it.execute.mock.calls.map(([sql]) => sql as string);
-        expect(run).toHaveLength(2);
+        // Compiled again without the era functions, the statement may refuse a row, so the function of failure is asked of.
+        expect(run).toHaveLength(3);
         expect(run[0]).toContain(`${g}_era('0000-01-01')`);
-        expect(run[1]).not.toContain('_era');
-        expect(run[1]).not.toContain('nulls_equal');
+        expect(run[1]).toContain(`${g}_fail(NULL)`);
+        expect(run[2]).not.toContain('_era');
+        expect(run[2]).not.toContain('nulls_equal');
     });
 
     it('should ask nothing of a statement that compares no value that may hold a null', async () => {
