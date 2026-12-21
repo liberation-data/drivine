@@ -463,7 +463,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             /* Linux: choose the system and get its command to copy; the file itself is the second way. Radios, so it's a
                keyboard-ready picker that needs no script, and the other system stays in sight. */
             .pick { margin: 0; padding: 0; border: 0; min-width: 0; max-width: 720px; display: grid; gap: 12px; }
-            .pick legend { padding: 0; font-size: 14px; color: #4a6670; margin-bottom: 8px; }
+            .pick legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); padding: 0; }
             .pick-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
             .pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
             .pick label { min-height: 44px; padding: 0 18px; display: inline-flex; align-items: center; border: 1px solid #c9d8dc; border-radius: 8px; background: #fff; color: var(--ink); font-weight: 500; font-size: 15px; cursor: pointer; }
