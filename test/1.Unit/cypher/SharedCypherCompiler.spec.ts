@@ -447,7 +447,10 @@ describe('SharedCypherCompiler', () => {
             "MATCH (n:CyTemporal) WITH n.born + duration('P1DT2H') AS x RETURN [toString(min(x)), toString(max(x))]";
         const stored = new SharedCypherCompiler('oracle', { name: 'g' });
         expect(stored.compile(cypher).sql).toContain('g_era(');
-        expect(stored.callsStoredTemporalArithmetic).toBe(true);
+        expect(stored.callsStoredEra).toBe(true);
+        // A duration written in the statement moves a stored moment with the era functions alone: the compiler 0.67.2
+        // (drivine-cypher-spec#888) reads the least and greatest of it whole, and calls no stored arithmetic for it.
+        expect(stored.callsStoredTemporalArithmetic).toBe(false);
         const inline = new SharedCypherCompiler('oracle', {
             name: 'g',
             eraStored: false,

@@ -874,6 +874,95 @@ cases:
         only: [neo4j, sql]
         rows: [[4, 11, 41, 1984, 285, 4], [4, 42, 45, 1984, 316, 7]]
 
+  - name: "A field read past its range, cut short or laid over another value"
+    description: "A field a truncation or a map laid over another temporal value is given, read from the store or given as a parameter, past its range, fails as the row reaches it, as Neo4j fails it (22N03), as a field written so is refused as the statement compiles. Postgres dropped such a fraction, SQLite carried it into the next field, and Oracle gave null (#878)."
+    steps:
+      - cypher: "CREATE (:CyTemporal {id: 'r', us: 1500000, ms: 1500, neg: -1, ns: 1500000000, h: 25, m: 13, ok: 999, z: datetime('2024-03-15T10:11:12.5Z'), l: localdatetime('2024-03-15T10:11:12.5')})"
+        only: [neo4j, sql]
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN datetime.truncate('day', n.z, {microsecond: n.us})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN datetime.truncate('day', n.z, {millisecond: n.ms})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN datetime.truncate('day', n.z, {microsecond: n.neg})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN datetime.truncate('second', n.z, {nanosecond: n.ns})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN localdatetime.truncate('hour', n.l, {microsecond: n.us})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN localdatetime.truncate('day', n.l, {hour: n.h})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN localdatetime.truncate('day', n.l, {month: n.m})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN datetime.truncate('second', n.z, {microsecond: $us})"
+        only: [neo4j, sql]
+        parameters: {us: 1500000}
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN datetime({datetime: n.z, microsecond: n.us})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN datetime({datetime: n.z, nanosecond: n.ns})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN localtime({time: localtime('10:11:12'), millisecond: 5, microsecond: n.ms})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'r'}) RETURN datetime({datetime: n.z, hour: n.h})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: |
+          MATCH (n:CyTemporal {id: 'r'})
+          RETURN {cut: toString(datetime.truncate('day', n.z, {microsecond: n.ok})),
+                  given: toString(datetime.truncate('second', n.z, {microsecond: $us})),
+                  mixed: toString(datetime.truncate('day', n.z, {millisecond: n.ok, microsecond: 7})),
+                  over: toString(datetime({datetime: n.z, microsecond: n.ok}))}
+        only: [neo4j, sql]
+        parameters: {us: 42}
+        note: "In range, read or given, each field is laid over the value as before."
+        rows: [{cut: "2024-03-15T00:00:00.000999Z", given: "2024-03-15T10:11:12.000042Z", mixed: "2024-03-15T00:00:00.999007Z", over: "2024-03-15T10:11:12.000999Z"}]
+
+  - name: "A fraction past its range in a map of fields"
+    description: "A time or a moment made of a map of its fields takes a millisecond to 999, a microsecond to 999999, or to 999 beside a millisecond, and a nanosecond to 999999999, or to 999999 beside a millisecond, or to 999 beside a microsecond, as Neo4j takes them (22N03). One written past its range is refused as the statement compiles, and one read from the store or given fails as the row reaches it, where each SQL store carried it into the wrong digits (#880)."
+    steps:
+      - cypher: "CREATE (:CyTemporal {id: 'f', ms: 1500, us: 1500000, ns: 1500000000, small: 1000, ok: 999})"
+        only: [neo4j, sql]
+      - cypher: "MATCH (n:CyTemporal {id: 'f'}) RETURN localtime({hour: 1, minute: 0, second: 0, millisecond: n.ms})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'f'}) RETURN localtime({hour: 1, minute: 0, second: 0, microsecond: n.us})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'f'}) RETURN localtime({hour: 1, minute: 0, second: 0, nanosecond: n.ns})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'f'}) RETURN localtime({hour: 1, minute: 0, second: 0, millisecond: 5, microsecond: n.small})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'f'}) RETURN datetime({year: 2024, month: 3, day: 1, hour: 1, minute: 0, second: 0, microsecond: n.us})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'f'}) RETURN localtime({hour: 1, minute: 0, second: 0, millisecond: $ms})"
+        only: [neo4j, sql]
+        parameters: {ms: 1500}
+        error: true
+      - cypher: |
+          MATCH (n:CyTemporal {id: 'f'})
+          RETURN {read: toString(localtime({hour: 1, minute: 0, second: 0, millisecond: n.ok})),
+                  given: toString(localtime({hour: 1, minute: 0, second: 0, microsecond: $us})),
+                  beside: toString(localtime({hour: 1, minute: 0, second: 0, millisecond: 5, microsecond: n.ok})),
+                  nanos: toString(localtime({hour: 1, minute: 0, second: 0, nanosecond: 999999999})),
+                  moment: toString(datetime({year: 2024, month: 3, day: 1, hour: 1, minute: 0, second: 0, microsecond: n.ok}))}
+        only: [neo4j, sql]
+        parameters: {us: 42}
+        note: "In range, written, read or given, each fraction makes the value it did."
+        rows: [{read: "01:00:00.999", given: "01:00:00.000042", beside: "01:00:00.005999", nanos: "01:00:00.999999999", moment: "2024-03-01T01:00:00.000999Z"}]
+
   - name: "Dates, times and moments from another temporal value"
     description: "A map's date, time or datetime gives the value made the fields of another temporal value, and the map's other fields are laid over them."
     steps:

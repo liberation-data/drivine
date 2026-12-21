@@ -554,6 +554,54 @@ cases:
         cypher: "MATCH (:CyWrite)-[r]->() RETURN count(r)"
         rows: [0]
 
+  - name: "DELETE of a node or a relationship apart from it, picked by a clock, over many rows"
+    description: "A DELETE whose index reads a clock deletes exactly one of a node and a relationship that doesn't touch it, on every row, as on Neo4j. On Postgres the write is one function called by one statement, so each delete reads statement_timestamp() alike; on Oracle the block reads its moment once; Neo4j reads one clock for the statement (drivine-cypher-spec#761, #879). Run twice for each clock, so a change that read it apart for the relationships and the nodes would show here as some row losing both or neither."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "UNWIND range(1, 20) AS i CREATE (:CyWrite {k: 'a', i: i})-[:R]->(:CyWrite {k: 'c', i: i}), (:CyWrite {k: 'b', i: i})"
+      - note: "Twenty rows, each a node and a relationship apart from it: exactly one of each pair goes, whichever the clock picks. Were the relationships' deletes and the nodes' to read the clock apart, a row could lose both or neither."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->(), (b:CyWrite {k: 'b', i: a.i}) WITH [b, r] AS l DETACH DELETE l[datetime().microsecond % 2]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "OPTIONAL MATCH (b:CyWrite {k: 'b'}) WITH count(b) AS nodes OPTIONAL MATCH (:CyWrite)-[r]->() WITH nodes, count(r) AS rels RETURN nodes + rels"
+        rows: [20]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "UNWIND range(1, 20) AS i CREATE (:CyWrite {k: 'a', i: i})-[:R]->(:CyWrite {k: 'c', i: i}), (:CyWrite {k: 'b', i: i})"
+      - note: "Twenty rows, each a node and a relationship apart from it: exactly one of each pair goes, whichever the clock picks. Were the relationships' deletes and the nodes' to read the clock apart, a row could lose both or neither."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->(), (b:CyWrite {k: 'b', i: a.i}) WITH [b, r] AS l DETACH DELETE l[datetime().microsecond % 2]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "OPTIONAL MATCH (b:CyWrite {k: 'b'}) WITH count(b) AS nodes OPTIONAL MATCH (:CyWrite)-[r]->() WITH nodes, count(r) AS rels RETURN nodes + rels"
+        rows: [20]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "UNWIND range(1, 20) AS i CREATE (:CyWrite {k: 'a', i: i})-[:R]->(:CyWrite {k: 'c', i: i}), (:CyWrite {k: 'b', i: i})"
+      - note: "Twenty rows, each a node and a relationship apart from it: exactly one of each pair goes, whichever the clock picks. Were the relationships' deletes and the nodes' to read the clock apart, a row could lose both or neither."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->(), (b:CyWrite {k: 'b', i: a.i}) WITH [b, r] AS l DETACH DELETE l[toInteger(timestamp()) % 2]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "OPTIONAL MATCH (b:CyWrite {k: 'b'}) WITH count(b) AS nodes OPTIONAL MATCH (:CyWrite)-[r]->() WITH nodes, count(r) AS rels RETURN nodes + rels"
+        rows: [20]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "UNWIND range(1, 20) AS i CREATE (:CyWrite {k: 'a', i: i})-[:R]->(:CyWrite {k: 'c', i: i}), (:CyWrite {k: 'b', i: i})"
+      - note: "Twenty rows, each a node and a relationship apart from it: exactly one of each pair goes, whichever the clock picks. Were the relationships' deletes and the nodes' to read the clock apart, a row could lose both or neither."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->(), (b:CyWrite {k: 'b', i: a.i}) WITH [b, r] AS l DETACH DELETE l[toInteger(timestamp()) % 2]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "OPTIONAL MATCH (b:CyWrite {k: 'b'}) WITH count(b) AS nodes OPTIONAL MATCH (:CyWrite)-[r]->() WITH nodes, count(r) AS rels RETURN nodes + rels"
+        rows: [20]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+
   - name: "DELETE of an expression whose index reads the graph"
     description: "An index or a key of the value a DELETE takes that reads the graph, a COUNT { … }, EXISTS { … }, a pattern comprehension or a pattern predicate, is worked out once for the row, before anything is deleted, as Neo4j works it out (drivine-cypher-spec#852). Worked out again for the nodes once the relationships were deleted, it gave another index, and the DELETE took the wrong items: here the index is 1, so the relationship alone is deleted, where the node was deleted too."
     steps:

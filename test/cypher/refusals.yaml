@@ -986,6 +986,22 @@ cases:
       - cypher: "RETURN time({time: time('10:00+01:00'), timezone: '+0500'})"
         error: "'+0500' is no time zone."
 
+  - name: "Temporal map of fields with a fraction past its range"
+    description: "A time or a moment made of a map of its fields with a millisecond, a microsecond or a nanosecond written past its range is refused, as Neo4j fails it (22N03), where each SQL store carried it into the wrong digits (#880)."
+    steps:
+      - cypher: "RETURN localtime({hour: 1, minute: 0, second: 0, millisecond: 1500})"
+        error: "localtime() takes a millisecond from 0 to 999, not 1500."
+      - cypher: "RETURN localtime({hour: 1, minute: 0, second: 0, microsecond: 1500000})"
+        error: "localtime() takes a microsecond from 0 to 999999, not 1500000."
+      - cypher: "RETURN localtime({hour: 1, minute: 0, second: 0, nanosecond: 1500000000})"
+        error: "localtime() takes a nanosecond from 0 to 999999999, not 1500000000."
+      - cypher: "RETURN localtime({hour: 1, minute: 0, second: 0, millisecond: 5, microsecond: 1000})"
+        error: "localtime() takes a microsecond from 0 to 999 beside a millisecond, not 1000."
+      - cypher: "RETURN localtime({hour: 1, minute: 0, second: 0, microsecond: 5, nanosecond: 1000})"
+        error: "localtime() takes a nanosecond from 0 to 999 beside a microsecond, not 1000."
+      - cypher: "RETURN datetime({year: 2024, month: 3, day: 1, hour: 1, minute: 0, second: 0, microsecond: 1500000})"
+        error: "datetime() takes a microsecond from 0 to 999999, not 1500000."
+
   - name: "Truncation given fields Neo4j does not take"
     description: "A truncation's map of fields that Neo4j fails on is refused: a field of no such value, a day or a month beside a day of the week, a number that is not whole or is past its field's range, or a time zone it does not read."
     steps:
