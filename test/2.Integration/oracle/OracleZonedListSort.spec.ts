@@ -249,10 +249,23 @@ describeOnOracle('a list of zoned values on Oracle', () => {
         expect(await rows(`${collected} RETURN k ORDER BY l`)).toEqual(['0', '1']);
     });
 
-    // Held: Oracle takes over 6 seconds to parse this statement's SQL at the 0.49 compiler, which can pass the
-    // 10-second budget on a loaded runner (drivine-cypher-spec#244). Lifted with that fix.
-    it.skip('takes the min and max of a collected list worked out with temporal arithmetic', async () => {
-        const collected = `UNWIND [0, 1] AS k UNWIND range(1, 3) AS i WITH k, ${at} + duration({minutes: i}) AS t WITH k, collect(t) AS l`;
-        expect(await rows(`${collected} RETURN [min(l)[0].hour, max(l)[0].hour]`)).toEqual(['[10,9]']);
-    });
+    /**
+     * Held for drivine-cypher-spec#874: since the proleptic Gregorian guards of the compiler 0.66, the min and max of a
+     * collected list of moments take Oracle 26 to 36 seconds to parse in drivine4j, and the test 19.5 here at 0.67.1,
+     * past the 10 `rows` gives, where 0.62
+     * took about 2. The cost is paid once, on the statement's first parse: run again it takes milliseconds. Given 120
+     * seconds, as drivine4j gives it, until #874 is fixed, then the 10 again: take this out with it.
+     */
+    const HELD_FOR_874 = 120;
+
+    it(
+        'takes the min and max of a collected list worked out with temporal arithmetic',
+        async () => {
+            const collected = `UNWIND [0, 1] AS k UNWIND range(1, 3) AS i WITH k, ${at} + duration({minutes: i}) AS t WITH k, collect(t) AS l`;
+            expect(await rows(`${collected} RETURN [min(l)[0].hour, max(l)[0].hour]`, HELD_FOR_874)).toEqual([
+                '[10,9]'
+            ]);
+        },
+        (HELD_FOR_874 + 60) * 1000
+    );
 });
