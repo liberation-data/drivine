@@ -1,6 +1,10 @@
 **Docs: [drivine.org](https://drivine.org/ts/)**, for TypeScript, Python, and Kotlin & Java.
 
-Drivine is a graph database client for Node.js and TypeScript. You can use it with
+Drivine is a graph database client for **TypeScript, Python, and the JVM (Java & Kotlin)** — three
+libraries that share one storage format, so a graph written from any of them is read, stamped and
+checked alike by the others.
+
+These are the TypeScript docs: `@liberation-data/drivine` for Node.js, used with
 [NestJS](https://nestjs.com/) or [without Nest](03-quick-start.md#3-without-nest).
 
 Drivine supports **Neo4j**, **Memgraph**, **FalkorDB**, **Oracle** (SQL/PGQ), **Postgres** and **SQLite**.
