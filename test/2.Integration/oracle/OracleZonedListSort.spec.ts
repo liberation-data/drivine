@@ -213,42 +213,55 @@ describeOnOracle('a list of zoned values on Oracle', () => {
     const HELD_FOR_874 = 120;
 
     // Each statement is bounded by HELD_FOR_874; a cold runner may pay its first parse on several (drivine#974).
-    it('reads a coalesce of such a list, and a list of lists of them or of maps of them, in moments', async () => {
-        // 21 to 106 seconds each, before liberation-data/drivine4j#347.
-        expect(
-            await rows(`${repro} RETURN [k, size([x IN coalesce(l, []) WHERE x IS NOT NULL])] ORDER BY k`, HELD_FOR_874)
-        ).toEqual(['[0,10]', '[1,10]']);
-        expect(
-            (
-                await rows(`${repro} RETURN k ORDER BY size([x IN coalesce(l, []) WHERE x IS NOT NULL])`, HELD_FOR_874)
-            ).sort()
-        ).toEqual(['0', '1']);
-        for (const deep of deepRepros) {
-            const found = await rows(deep, HELD_FOR_874);
-            expect(found).toHaveLength(1);
-            expect([deep, found[0].startsWith('[[') && found[0].includes('2024-03-15T10:10:00')]).toEqual([deep, true]);
-        }
-        expect(
-            await rows(
-                `${repro} WITH collect(DISTINCT [l, l]) AS ls RETURN [size(ls), size(ls[0]), size(ls[0][0])]`,
-                HELD_FOR_874
-            )
-        ).toEqual(['[1,2,10]']);
-        expect(
-            await rows(
-                `${repro} WITH k, [x IN l | {t: x}] AS ms WHERE k = 0 UNWIND ms AS m RETURN count(m.t)`,
-                HELD_FOR_874
-            )
-        ).toEqual(['10']);
-        expect(
-            await rows(`${repro} WITH k, {l: l} AS m WHERE k = 0 UNWIND m.l AS t RETURN count(t)`, HELD_FOR_874)
-        ).toEqual(['10']);
-        expect(await rows(mayHoldRepros[0], HELD_FOR_874)).toEqual(['[0,true]', '[1,true]']);
-        for (const cypher of mayHoldRepros.slice(1)) {
-            expect([cypher, await rows(cypher, HELD_FOR_874)]).toEqual([cypher, ['10', '10']]);
-        }
-        expect(await rows(keyed, HELD_FOR_874)).toEqual(['1', '1']);
-    }, 600_000);
+    it(
+        'reads a coalesce of such a list, and a list of lists of them or of maps of them, in moments',
+        async () => {
+            // 21 to 106 seconds each, before liberation-data/drivine4j#347.
+            expect(
+                await rows(
+                    `${repro} RETURN [k, size([x IN coalesce(l, []) WHERE x IS NOT NULL])] ORDER BY k`,
+                    HELD_FOR_874
+                )
+            ).toEqual(['[0,10]', '[1,10]']);
+            expect(
+                (
+                    await rows(
+                        `${repro} RETURN k ORDER BY size([x IN coalesce(l, []) WHERE x IS NOT NULL])`,
+                        HELD_FOR_874
+                    )
+                ).sort()
+            ).toEqual(['0', '1']);
+            for (const deep of deepRepros) {
+                const found = await rows(deep, HELD_FOR_874);
+                expect(found).toHaveLength(1);
+                expect([deep, found[0].startsWith('[[') && found[0].includes('2024-03-15T10:10:00')]).toEqual([
+                    deep,
+                    true
+                ]);
+            }
+            expect(
+                await rows(
+                    `${repro} WITH collect(DISTINCT [l, l]) AS ls RETURN [size(ls), size(ls[0]), size(ls[0][0])]`,
+                    HELD_FOR_874
+                )
+            ).toEqual(['[1,2,10]']);
+            expect(
+                await rows(
+                    `${repro} WITH k, [x IN l | {t: x}] AS ms WHERE k = 0 UNWIND ms AS m RETURN count(m.t)`,
+                    HELD_FOR_874
+                )
+            ).toEqual(['10']);
+            expect(
+                await rows(`${repro} WITH k, {l: l} AS m WHERE k = 0 UNWIND m.l AS t RETURN count(t)`, HELD_FOR_874)
+            ).toEqual(['10']);
+            expect(await rows(mayHoldRepros[0], HELD_FOR_874)).toEqual(['[0,true]', '[1,true]']);
+            for (const cypher of mayHoldRepros.slice(1)) {
+                expect([cypher, await rows(cypher, HELD_FOR_874)]).toEqual([cypher, ['10', '10']]);
+            }
+            expect(await rows(keyed, HELD_FOR_874)).toEqual(['1', '1']);
+        },
+        ((8 + deepRepros.length + mayHoldRepros.length) * HELD_FOR_874 + 60) * 1000
+    );
 
     it('reads a list of temporal values a WITH takes out of an unwound map in moments', async () => {
         // No answer within 30 seconds before liberation-data/drivine4j#369; the session had to be killed.
