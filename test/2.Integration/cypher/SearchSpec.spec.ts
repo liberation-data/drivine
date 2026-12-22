@@ -25,7 +25,7 @@ import {
     StoreFailed
 } from '../../cypher/SearchSpec';
 import { closeGraphEngines, persistenceManagerFor } from '../support/GraphEngines';
-import { sqlPersistenceManager, SqlStore } from '../support/SqlStores';
+import { sqlPersistenceManager, SqlStore, sqlStores } from '../support/SqlStores';
 
 /**
  * The spec's search.yaml on each store, through `loadMatching`: each case's searches find the nodes it says, and each
@@ -117,21 +117,20 @@ interface Store {
 function stores(): Store[] {
     const graph = (name: string, type: DatabaseType, engine: string, prefix: string): Store[] =>
         process.env[`${prefix}DATABASE_TYPE`] === type ? [{ name, id: name, type, indexed: true, engine }] : [];
-    const sql = (name: SqlStore['name'], type: SqlStore['type']): SqlStore[] =>
-        process.env[`${name}_DATABASE_TYPE`] === name ? [{ name, type }] : [];
+    const sql = (name: SqlStore['name']): SqlStore[] => sqlStores().filter((it) => it.name === name);
     return [
         ...graph('neo4j', DatabaseType.NEO4J, 'default', ''),
         ...graph('memgraph', DatabaseType.MEMGRAPH, 'MEMGRAPH', 'MEMGRAPH_'),
         ...graph('falkordb', DatabaseType.FALKORDB, 'FALKORDB', 'FALKORDB_'),
-        ...sql('POSTGRES', DatabaseType.POSTGRES).flatMap((it) => [
+        ...sql('POSTGRES').flatMap((it) => [
             { name: 'postgres', id: 'postgres', type: it.type, indexed: true, sql: it },
             { name: 'postgres', id: 'postgres-unindexed', type: it.type, indexed: false, sql: it }
         ]),
-        ...sql('ORACLE', DatabaseType.ORACLE).flatMap((it) => [
+        ...sql('ORACLE').flatMap((it) => [
             { name: 'oracle', id: 'oracle', type: it.type, indexed: false, sql: it },
             { name: 'oracle-text', id: 'oracle-text', type: it.type, indexed: true, sql: it }
         ]),
-        ...sql('SQLITE', DatabaseType.SQLITE).map((it) => ({
+        ...sql('SQLITE').map((it) => ({
             name: 'sqlite',
             id: 'sqlite',
             type: it.type,

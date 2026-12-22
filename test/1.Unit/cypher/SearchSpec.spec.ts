@@ -183,6 +183,16 @@ describe('The search spec runner', () => {
             .map((store) => JSON.stringify([searchCase.name, index + 1, store, found ? found[0] : issue]));
     };
 
+    it('should name in today only stores and groups the runner runs', () => {
+        // The check below passes over a name that is no store, so a `today` on a store the runner never configures
+        // (a typo, or one a spec tag adds) would hold nothing and go unnoticed.
+        const names: string[] = readSearchSpec().cases.flatMap((it: any) =>
+            it.steps.flatMap((step: any) => (step.today ?? []).flatMap((each: any) => each.stores))
+        );
+        expect(names.length).toBeGreaterThan(0);
+        expect([...new Set(names.filter((it) => !STORES.some((store) => named([it], store))))]).toEqual([]);
+    });
+
     it('should hold each step on each store its today names, for the same issue, and no other', () => {
         // HELD, with the steps Drivine for TypeScript passes (NOT_HELD), is every step `today` names, store by store.
         const cases = new Map(spec.cases.map((it) => [it.name, it]));

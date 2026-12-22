@@ -124,6 +124,7 @@ function only(entries: Record<string, any>, keys: string[], where: string): void
     }
 }
 
+/** Reads a full-text index of the file, refusing any other kind: the runner makes full-text indexes alone. */
 export function indexOf(entries: Record<string, any>): Index {
     only(entries, ['kind', 'label', 'properties'], 'An index of search.yaml');
     if (entries.kind !== 'FULLTEXT_INDEX') {
@@ -137,6 +138,10 @@ function searchOf(entries: Record<string, any>): Search {
     return { label: entries.label, properties: [...entries.properties], query: entries.query, topK: entries.topK };
 }
 
+/**
+ * Reads a step, refusing a key, store or group the runner doesn't know, or a step that gives not just one of `ids`, `ranked`
+ * and `error`: what it expects must be one thing to compare. Exported for the unit tests.
+ */
 export function stepOf(entries: Record<string, any>): SearchStep {
     only(entries, ['search', 'ids', 'ranked', 'error', 'only', 'except', 'today', 'note'], 'A step of search.yaml');
     const step: SearchStep = { search: searchOf(entries.search) };
@@ -165,12 +170,14 @@ function caseOf(entries: Record<string, any>): SearchCase {
     return { name: entries.name, steps: entries.steps.map(stepOf) };
 }
 
+/** Reads a bar, refusing a store or group the runner doesn't know, so that no store is held to a bar it never meets. */
 export function barOf(entries: Record<string, any>): Bar {
     only(entries, ['stores', 'sameTop', 'overlap', 'target', 'measured', 'note'], 'A bar of search.yaml');
     known(entries.stores, 'A bar of search.yaml');
     return { stores: [...entries.stores], sameTop: entries.sameTop, overlap: Number(entries.overlap) };
 }
 
+/** Reads the ranking, refusing a key the runner doesn't know, or a store held to more than one bar. */
 export function rankingOf(entries: Record<string, any>): Ranking {
     only(
         entries,
@@ -225,6 +232,7 @@ export function agreement(ranking: Ranking, ranked: Map<string, string[]>): Agre
     return { sameTop, overlap, asked: asked.length };
 }
 
+/** An agreement as a failure, and the suite's log, say it. */
 export function agreementText(it: Agreement): string {
     return (
         `the same top hit as Neo4j for ${it.sameTop} of ${it.asked} queries, and a mean of ` +
