@@ -15,6 +15,7 @@ describe("Memgraph's text index statements", () => {
     it('quote a name read from the store that needs quoting, and leave a plain one as it is', () => {
         const spec = fullTextIndex('Article', 'body');
         expect(MEMGRAPH_SCHEMA.dropFullText(spec, 'old index')).toEqual(['DROP TEXT INDEX `old index`']);
+        expect(MEMGRAPH_SCHEMA.dropFullText(spec, 'old`index')).toEqual(['DROP TEXT INDEX `old``index`']);
         expect(MEMGRAPH_SCHEMA.dropFullText(spec)).toEqual(['DROP TEXT INDEX Article_body_fulltext']);
     });
 });
