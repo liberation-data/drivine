@@ -260,7 +260,7 @@ describeOnOracle('a list of zoned values on Oracle', () => {
             }
             expect(await rows(keyed, HELD_FOR_874)).toEqual(['1', '1']);
         },
-        ((8 + deepRepros.length + mayHoldRepros.length) * HELD_FOR_874 + 60) * 1000
+        ((6 + deepRepros.length + mayHoldRepros.length) * HELD_FOR_874 + 60) * 1000
     );
 
     it('reads a list of temporal values a WITH takes out of an unwound map in moments', async () => {
