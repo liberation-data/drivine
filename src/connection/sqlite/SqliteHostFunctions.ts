@@ -28,6 +28,7 @@ export const SQLITE_HOST_FUNCTIONS: Readonly<Record<string, number>> = {
     drivine_list_text: 1,
     drivine_to_float: 1,
     drivine_to_integer: 1,
+    drivine_fts_words: 1,
     drivine_host_version: 0
 };
 

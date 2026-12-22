@@ -29,8 +29,9 @@ const UNIQUE = 'uq';
  * - a uniqueness constraint is that index made `UNIQUE`. A node without the property reads it as null, which a unique
  *   index does not hold, so it is not constrained, as on the graph engines.
  *
- * A vector index and a full-text index are recorded, so that a schema that declares one is applied, and nothing is made
- * for them yet: a search measures every node it may find (see SqliteSearch).
+ * This grammar records a vector index and a full-text index and makes nothing for either. The index managers don't
+ * create by it: the shared module's schema plan does (see SchemaPlan), and makes a full-text index's FTS5 table, its
+ * vocabulary, queue, figures and triggers (liberation-data/drivine-cypher-spec#834, see SqliteSearch).
  *
  * What Drivine made is recorded in the graph's catalog table, as on Oracle and Postgres, and read back from there. An
  * index a record names that is no longer there is not listed, so it is made again when asked for.
@@ -129,7 +130,7 @@ export class SqliteSchemaGrammar implements SchemaGrammar {
         return this.forgotten(spec);
     }
 
-    /** Recorded and not made yet: a search reads every node of the label. */
+    /** Recorded only: the shared module's schema plan makes the FTS5 table (see SchemaPlan). */
     createFullText(spec: FullTextIndexSpec): string[] {
         return [this.recorded(spec, undefined)];
     }

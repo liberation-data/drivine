@@ -5,7 +5,7 @@ import { MapPostProcessor } from '@/mapper/MapPostProcessor';
 import { TransformPostProcessor } from '@/mapper/TransformPostProcessor';
 import { FilterPostProcessor } from '@/mapper/FilterPostProcessor';
 import { QueryLanguage } from '@/query/QueryLanguage';
-import type { StoredFunctionCalls } from '@/backend/GraphStatement';
+import type { FullTextCatchUp, StoredFunctionCalls } from '@/backend/GraphStatement';
 
 /** The count, if it is a whole number of at least 0: a value from a request, say, would otherwise be written as text. */
 function wholeNumber(count: number | undefined, what: string): number | undefined {
@@ -38,6 +38,11 @@ export class QuerySpecification<T> {
      * module's fragments in it call any: the connection makes sure its session may call them first (see OracleConnection).
      */
     _storedFunctions?: StoredFunctionCalls;
+    /**
+     * Where the object manager wrote a SQLite full-text search that reads its index's FTS5 table, what brings the table
+     * up to date before it runs: the connection's `query` runs it (see SqliteConnection).
+     */
+    _fullTextCatchUp?: FullTextCatchUp;
 
     static withStatement<T>(statement?: string | Statement): QuerySpecification<T> {
         return new QuerySpecification<T>(statement);
@@ -121,6 +126,7 @@ export class QuerySpecification<T> {
             .addPostProcessors(...this.postProcessors);
         copy._exactIntegers = this._exactIntegers;
         copy._storedFunctions = this._storedFunctions;
+        copy._fullTextCatchUp = this._fullTextCatchUp;
         return Object.freeze(copy);
     }
 
@@ -133,6 +139,12 @@ export class QuerySpecification<T> {
     /** Says which stored functions of an Oracle graph the statement calls: see {@link _storedFunctions}. */
     callsStoredFunctions(calls: StoredFunctionCalls): this {
         this._storedFunctions = calls;
+        return this;
+    }
+
+    /** Has a SQLite connection catch the search's FTS5 table up before it runs: see {@link _fullTextCatchUp}. */
+    catchesUpFullText(catchUp: FullTextCatchUp): this {
+        this._fullTextCatchUp = catchUp;
         return this;
     }
 }

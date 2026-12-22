@@ -69,8 +69,11 @@ const KEY = ['kind', 'v'];
 const TEMPORAL_CALL = /\b(?:date|localtime|time|localdatetime|datetime)\s*\(/i;
 /** SQLite's errors of a call it won't make, which no step's failure can be: the step names no function of the store's. */
 const RUNNER_ERRORS = ['no such function', 'wrong number of arguments'];
-/** The function a library calls itself, once on each connection, and no compiled statement does: its steps pair nothing. */
-const UNPAIRED = 'drivine_host_version';
+/**
+ * The functions a library calls itself and no compiled statement does, so their steps pair nothing: drivine_host_version,
+ * once on each connection, and drivine_fts_words, in a full-text index's catch-up before a search (spec#834).
+ */
+const UNPAIRED = new Set(['drivine_host_version', 'drivine_fts_words']);
 /** Drivine's functions, and `regexp`, which SQLite calls, as `regexp(pattern, text)`, for its operator `text REGEXP pattern`. */
 const FUNCTION = /^(?:drivine_[a-z_]+|regexp)$/;
 const REGEXP_OPERATOR = /\bREGEXP\b/i;
@@ -693,7 +696,7 @@ function pairsNothing(hostCase: HostCase): boolean {
     return (
         hostCase.pairs !== undefined &&
         Object.keys(hostCase.pairs).length === 0 &&
-        hostCase.steps.every((it) => it.function === UNPAIRED)
+        hostCase.steps.every((it) => it.function !== undefined && UNPAIRED.has(it.function))
     );
 }
 

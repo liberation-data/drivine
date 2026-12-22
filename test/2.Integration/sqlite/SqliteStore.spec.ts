@@ -952,7 +952,7 @@ describe('a SQLite store', () => {
             ).rejects.toThrow(/UNIQUE constraint failed/);
         });
 
-        it('should record a vector and a full-text index, which a search reads every node for', async () => {
+        it("should record a vector index, which a search reads every node for, and make a full-text index's FTS5 table", async () => {
             await gom.indexes.ensure(vectorIndex('Doc', 'embedding', 3));
             await gom.indexes.ensure(fullTextIndex('Doc', 'body'));
             const listed = [...(await gom.indexes.list('VECTOR')), ...(await gom.indexes.list('FULLTEXT'))];

@@ -33,6 +33,8 @@ export interface SqliteStatement {
 
 /** What node:sqlite's DatabaseSync offers that Drivine uses. */
 export interface SqliteDatabase {
+    /** Whether a transaction is open on the connection: `node:sqlite`'s, left out by a driver that can't tell. */
+    readonly isTransaction?: boolean;
     prepare(sql: string): SqliteStatement;
     exec(sql: string): void;
     close(): void;
