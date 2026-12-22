@@ -22,7 +22,9 @@ import {
     runsOn,
     Search,
     SearchCase,
-    StoreFailed
+    StoreFailed,
+    Writes,
+    written
 } from '../../cypher/SearchSpec';
 import { closeGraphEngines, persistenceManagerFor } from '../support/GraphEngines';
 import { sqlPersistenceManager, SqlStore, sqlStores } from '../support/SqlStores';
@@ -73,12 +75,20 @@ class SpecEscapedLabel {
     @FullTextIndex() body?: string;
 }
 
+/** A node of search.yaml's writes, which may have no body until a write gives it one. */
+@NodeFragment({ labels: ['Note'] })
+class SpecNote {
+    @NodeId() id: string;
+    @FullTextIndex() body?: string;
+}
+
 /** The model class each search of search.yaml loads, by its label and the properties of its full-text index. */
 const MODELS = new Map<string, new () => { id: string }>([
     [key('Doc', ['body']), SpecDoc],
     [key('Paper', ['title', 'body']), SpecPaper],
     [key('Article', ['body']), SpecArticle],
-    [key("It's \\label", ['body']), SpecEscapedLabel]
+    [key("It's \\label", ['body']), SpecEscapedLabel],
+    [key('Note', ['body']), SpecNote]
 ]);
 
 function key(label: string, properties: string[]): string {
@@ -93,8 +103,16 @@ function model(label: string, properties: string[]): new () => { id: string } {
     return found;
 }
 
-/** Every label the file writes, so a graph engine's nodes of them are cleared, and no other suite's. */
-const LABELS = [...new Set([...SPEC.indexes, SPEC.ranking.index].map((it) => it.label))];
+/**
+ * Every label the file writes, so a graph engine's nodes of them are cleared, and no other suite's: the indexes' labels,
+ * and each label the writes' graph makes (its `:Other` nodes, which a write gives the label `Note`).
+ */
+const LABELS = [
+    ...new Set([
+        ...[...SPEC.indexes, SPEC.ranking.index, ...(SPEC.writes ? [SPEC.writes.index] : [])].map((it) => it.label),
+        ...[...(SPEC.writes?.graph ?? '').matchAll(/\(:(\w+)/g)].map((it) => it[1])
+    ])
+];
 
 /**
  * A store as search.yaml names it, the connection it runs on (a graph engine's, or a SQL store's, on {@link GRAPH}), and
@@ -146,7 +164,7 @@ class Runner {
 
     constructor(
         readonly store: Store,
-        private readonly pm: PersistenceManager
+        readonly pm: PersistenceManager
     ) {
         this.gom = new StatelessGraphObjectManager(
             pm,
@@ -217,6 +235,47 @@ class Runner {
         if (this.store.indexed) {
             await this.settle();
         }
+        if (this.store.name === 'sqlite') {
+            await this.searchesTheFts5Table(indexes);
+        }
+    }
+
+    /** Runs a write step of `writes`: a plain write as SQL on SQLite, over the graph's node table; otherwise Cypher. */
+    async written(step: Writes['steps'][number]): Promise<void> {
+        const plan = written(step, this.store.name, `${GRAPH}_node`);
+        if (plan.sql) {
+            await this.pm.execute(new QuerySpecification(plan.statement));
+        } else {
+            await this.write(plan.statement);
+        }
+        await this.settle();
+    }
+
+    /** A search's hits, by id and score, best first, with no threshold. */
+    async scored(search: Search, gom: StatelessGraphObjectManager = this.gom): Promise<[string, number][]> {
+        return (
+            await gom.loadMatching(model(search.label, search.properties), search.query, { topK: search.topK })
+        ).map((it) => [it.value.id, it.score]);
+    }
+
+    /**
+     * `search`'s hits, by id and score, on a graph of this SQLite file's made afresh: the graph's nodes as they stand,
+     * each under its own id, and the index made over them after, so its FTS5 table is a rebuild's.
+     */
+    async rebuilt(writes: Writes, search: Search): Promise<[string, number][]> {
+        const fresh = `${GRAPH}_rebuilt`;
+        const gom = new StatelessGraphObjectManager(this.pm, backendFor(this.store.type, fresh), new ModelRegistry());
+        const spec = fullTextIndex(writes.index.label, writes.index.properties);
+        // Its first statement makes the graph's tables.
+        await gom.indexes.drop(spec);
+        await this.pm.execute(new QuerySpecification(`DELETE FROM ${fresh}_node`));
+        await this.pm.execute(
+            new QuerySpecification(
+                `INSERT INTO ${fresh}_node (nid, labels, props, stamp) SELECT nid, labels, props, stamp FROM ${GRAPH}_node`
+            )
+        );
+        await gom.indexes.ensure(spec);
+        return this.scored(search, gom);
     }
 
     /**
@@ -259,6 +318,21 @@ class Runner {
             return result;
         });
     }
+
+    /**
+     * Fails unless each of `indexes` is an FTS5 table SQLite's searches read, as the catalog's lookup finds it
+     * (liberation-data/drivine-cypher-spec#834): a search of the label alone, or of more, is then planned over it.
+     */
+    private async searchesTheFts5Table(indexes: Index[]): Promise<void> {
+        const backend = backendFor(this.store.type, GRAPH);
+        for (const it of indexes) {
+            const lookup = backend.fullTextIndex!(it.label, it.properties);
+            const found = lookup.found(await this.pm.query<any>(lookup.statement.spec()));
+            if (!found.fts5) {
+                throw new Error(`SQLite made no FTS5 table for the full-text index on ${key(it.label, it.properties)}`);
+            }
+        }
+    }
 }
 
 describe('The search spec', () => {
@@ -266,6 +340,11 @@ describe('The search spec', () => {
         checkHolds(SPEC);
         for (const searchCase of SPEC.cases) {
             for (const step of searchCase.steps) {
+                model(step.search.label, step.search.properties);
+            }
+        }
+        for (const step of SPEC.writes?.steps ?? []) {
+            if (step.search) {
                 model(step.search.label, step.search.properties);
             }
         }
@@ -319,6 +398,34 @@ const STORES = stores().map((it) => [it.id, it] as const);
             expect([...(await runner.heldFullTexts(labels))].sort()).toEqual(
                 SPEC.indexes.map((it) => key(it.label, it.properties)).sort()
             );
+        });
+
+        it('should keep a full-text index as its nodes are written', async () => {
+            // search.yaml's writes (liberation-data/drivine-cypher-spec#834): the index made over the nodes its graph
+            // writes, then each write and search in order, each search giving the nodes Neo4j's index gives once it has
+            // caught up. On SQLite each search's scores are also those of the same search of a graph made afresh, of the
+            // nodes as they then stand, with the index made over them, to the last bit: the FTS5 table its triggers
+            // queue writes for, and each search's plan catches up, is the table a rebuild makes.
+            const writes = SPEC.writes;
+            if (!writes) {
+                return;
+            }
+            await runner.ready([writes.index], writes.graph);
+            for (const [index, step] of writes.steps.entries()) {
+                if (!step.search) {
+                    await runner.written(step);
+                    continue;
+                }
+                const where = `search.yaml's writes, step ${index + 1}, on ${store.id}: ${JSON.stringify(step.search)}`;
+                const hits = await runner.scored(step.search);
+                expect({ where, ids: hits.map((it) => it[0]).sort() }).toEqual({ where, ids: [...step.ids!].sort() });
+                if (store.name === 'sqlite') {
+                    expect({ where, hits }).toEqual({ where, hits: await runner.rebuilt(writes, step.search) });
+                }
+            }
+            if (store.name === 'sqlite') {
+                await runner.pm.execute(new QuerySpecification(`DELETE FROM ${GRAPH}_rebuilt_node`));
+            }
         });
 
         it("should rank the corpus as closely to Neo4j's as its bar says", async () => {
