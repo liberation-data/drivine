@@ -112,7 +112,7 @@ const SKIPPED: Record<string, Record<string, [number[], Skip][]>> = {
         'A float parameter with no fraction': [[[1, 3, 4, 7], WHOLE_FLOAT_PARAMETER]],
         // A division or a remainder by a float parameter of 0.0 (z or f), which a SQL store binds as the integer 0, so it
         // fails or gives null as one by an integer zero does, where a float zero gives NaN or an infinity.
-        'NaN worked out': [[[5, 6, 37], WHOLE_FLOAT_PARAMETER]],
+        'NaN worked out': [[[5, 6, 39], WHOLE_FLOAT_PARAMETER]],
         // toString($l) of l = [1.0, NaN, Infinity, -Infinity], whose 1.0 a SQL store binds as the whole number 1.
         'NaN and the infinities as parameters': [[[16], WHOLE_FLOAT_PARAMETER]],
         // toInteger() of texts to the greatest and the least whole numbers, and to ±(2^53 + 1) with blanks around it,

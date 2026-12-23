@@ -35,12 +35,12 @@ export const TEST_CONTAINER_USER = 'drivine';
 export const TEST_CONTAINER_PASSWORD = 'drivine-test';
 
 /**
- * Neo4j 2026.10.2, the last release the Cypher spec passes on, until the spec moves to 2026.11.0, which gives other
- * rows for a float divided or taken `%` by an integer zero, `toString()` of a list of one kind and a duration's field
- * that is NaN (#941). `NEO4J_TEST_IMAGE` picks another, `neo4j:latest` among them.
+ * Neo4j 2026.11.0, whose answers the Cypher spec gives since v0.69.0: a float divided or taken `%` by an integer zero,
+ * `toString()` of a list of one kind and a duration's field that is NaN, among others (drivine-cypher-spec#899).
+ * `NEO4J_TEST_IMAGE` picks another, `neo4j:latest` among them.
  */
 const NEO4J: TestContainerSpec = {
-    image: 'neo4j:2026.10.2',
+    image: 'neo4j:2026.11.0',
     port: 7687,
     container: (image) =>
         new GenericContainer(image)
@@ -151,7 +151,7 @@ const TYPE_KEY = /^(?:(.+)_)?DATABASE_TYPE$/;
  * instance of your own. `<TYPE>_TEST_IMAGE` picks another image.
  *
  * Memgraph and FalkorDB run their `latest` images, as drivine4j's containers do, so a new engine release reaches your
- * tests as soon as it is out. Neo4j runs 2026.10.2 until the Cypher spec moves to 2026.11.0 (#941). Pin one with
+ * tests as soon as it is out. Neo4j runs 2026.11.0, the release the Cypher spec's answers are Neo4j's of. Pin one with
  * `<TYPE>_TEST_IMAGE` to hold it back, or `NEO4J_TEST_IMAGE=neo4j:latest` for the newest Neo4j. An image of a moving
  * tag, such as `latest`, is pulled each time a container starts ({@link movingTag}), and each container's log says the
  * image's digest, or its local id where it has none.
