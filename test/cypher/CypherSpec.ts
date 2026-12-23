@@ -173,6 +173,17 @@ export const HELD: Record<string, Record<string, Hold[]>> = {
         // The module's regexp on wasm refuses \R, a line break of any kind, where Neo4j answers it.
         "A regular expression's escapes and classes": [
             { issue: 'drivine-cypher-spec#352', steps: [6, 18], on: ['sqlite'] }
+        ],
+        // collect() of a MATCH with no ORDER BY, and a pattern comprehension, whose order is Neo4j's scan order: v0.69.0
+        // expects the CREATE order, which one Neo4j container gives and another doesn't. The spec orders them at its next
+        // tag (drivine-cypher-spec#942).
+        'toString of a list or a map': [
+            {
+                issue: 'drivine-cypher-spec#942',
+                steps: [13, 14, 27, 28, 59],
+                on: ['neo4j'],
+                mayPass: "Neo4j's scan order, which is the CREATE order on some containers"
+            }
         ]
     }
 };
