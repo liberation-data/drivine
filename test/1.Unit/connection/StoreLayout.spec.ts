@@ -4,7 +4,7 @@ import { DrivineError } from '@/DrivineError';
 
 describe('missingStoreFunction', () => {
     it("links the page of the store layout the module's statements mark a graph with", () => {
-        expect(STORE_LAYOUT_URL).toBe('https://drivine.org/store-layout/19/');
+        expect(STORE_LAYOUT_URL).toBe('https://drivine.org/store-layout/21/');
         expect(storeStatements('postgres', 'drivine').ddl).toContain(
             `COMMENT ON TABLE drivine_node IS '${STORE_LAYOUT}'`
         );
