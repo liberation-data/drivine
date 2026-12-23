@@ -103,13 +103,14 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
      * is run and must fail as it says, so a hold is taken out once its issue is fixed, and a step that fails some other way
      * still fails the test; the case's other steps are checked as usual.
      *
-     * "A duration multiplied or divided by a number" (drivine-cypher-spec#254, v0.67.0):
-     * the steps of a duration read from the store are refused by name, as drivine4j refuses them (#967,
-     * liberation-data/drivine4j#1004).
+     * "A duration multiplied or divided by a number" (drivine-cypher-spec#254), numbered as at v0.69.0: the steps of a
+     * duration read from the store are refused by name, as drivine4j refuses them (#967, liberation-data/drivine4j#1004).
+     * Since v0.69.0 a duration divided or scaled to a part of NaN fails as an overflow before it is worked out, as Neo4j
+     * 2026.11 fails it, so those steps pass here and are no longer held.
      */
     const HELD_WITHOUT_ERA: Record<string, Record<number, RegExp>> = {
         'A duration multiplied or divided by a number, as Neo4j works it out': {
-            ...Object.fromEntries([17, 20, 21, 22, 23, 24, 25, 27, 30, 31, 33].map((step) => [step, /ORA-20419/]))
+            ...Object.fromEntries([21, 28, 31, 34, 35, 38].map((step) => [step, /ORA-20419/]))
         }
     };
 
@@ -142,9 +143,22 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
                             );
                             const held = HELD_WITHOUT_ERA[cypherCase.name]?.[i + 1];
                             if (held) {
-                                await expect(checked).rejects.toThrow(held);
+                                const failure = await checked.then(
+                                    () => undefined,
+                                    (e: unknown) => e
+                                );
+                                if (failure === undefined) {
+                                    throw new Error(
+                                        `${cypherCase.name}, step ${
+                                            i + 1
+                                        }, is held to fail ${held}, and passed: take its hold out.`
+                                    );
+                                }
+                                expect(String((failure as Error).message ?? failure)).toMatch(held);
                             } else {
-                                await checked;
+                                await checked.catch((e: unknown) => {
+                                    throw new Error(`${cypherCase.name}, step ${i + 1}: ${(e as Error).message ?? e}`);
+                                });
                             }
                         }
                     }
