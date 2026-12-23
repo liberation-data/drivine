@@ -19,10 +19,11 @@ import {
     TransactionContextHolder
 } from '@liberation-data/drivine';
 import { SqliteConnection } from '@/connection/sqlite/SqliteConnection';
-import { SqliteDatabase } from '@/connection/sqlite/SqliteDriver';
+import { SqliteDatabase, SqliteStatement } from '@/connection/sqlite/SqliteDriver';
 import { SqliteFunctions } from '@/connection/sqlite/SqliteFunctions';
 import { PostgresResultMapper } from '@/connection/postgres/PostgresResultMapper';
 import { GraphStatement } from '@/backend/GraphStatement';
+import { ROW_ALIAS } from '@/backend/sqlite/SqliteBackend';
 
 jest.setTimeout(60_000);
 
@@ -75,10 +76,14 @@ class Recorded {
     readonly statements: string[] = [];
     private readonly restores: (() => void)[] = [];
 
-    /** @param before run, where given, as each statement that was prepared is first read */
+    /**
+     * @param before run, where given, as each statement that was prepared is first read
+     * @param around given each statement as it is prepared, to stand in for its methods, as a failure of SQLite's would
+     */
     constructor(
         readonly db: SqliteDatabase,
-        before?: (sql: string) => void
+        before?: (sql: string) => void,
+        around?: (sql: string, statement: SqliteStatement) => void
     ) {
         const prepare = db.prepare.bind(db);
         const exec = db.exec.bind(db);
@@ -93,6 +98,7 @@ class Recorded {
                     return row;
                 };
             }
+            around?.(sql, statement);
             return statement;
         });
         const ran = jest.spyOn(db, 'exec').mockImplementation((sql: string) => {
@@ -112,7 +118,15 @@ class Recorded {
     ran(text: string): boolean {
         return this.statements.some((it) => it.includes(text));
     }
+
+    times(text: string): number {
+        return this.statements.filter((it) => it.includes(text)).length;
+    }
 }
+
+/** An error as node:sqlite throws one, with SQLite's extended result code. */
+const sqliteError = (message: string, errcode: number): Error =>
+    Object.assign(new Error(message), { code: 'ERR_SQLITE_ERROR', errcode });
 
 describe('a SQLite full-text index (liberation-data/drivine-cypher-spec#834)', () => {
     let pm: PersistenceManager;
@@ -420,6 +434,221 @@ describe('a SQLite full-text index (liberation-data/drivine-cypher-spec#834)', (
         } finally {
             await connection.release();
         }
+    });
+
+    /**
+     * A recorder whose catch-up's first statement fails with `failure`, SQLite ending the transaction first where `ends`,
+     * as it does for some failures.
+     */
+    const failingCatchUp = (db: SqliteDatabase, failure: Error, ends = false): Recorded =>
+        new Recorded(db, undefined, (sql, statement) => {
+            if (sql === catchUpStatements[0]) {
+                statement.run = () => {
+                    if (ends) {
+                        db.exec('ROLLBACK');
+                    }
+                    throw failure;
+                };
+            }
+        });
+
+    /** The search run last, as the connection last prepared it. */
+    const lastSearch = (recorded: Recorded): string =>
+        recorded.statements.filter((it) => it.includes('drivine:json')).pop()!;
+
+    it('should search every node in its snapshot where a write after `behind` leaves it not the latest (SQLITE_BUSY_SNAPSHOT)', async () => {
+        await gom.save(make('queued-snapshot', 'bettong'));
+        const writer = await connect();
+        const connection = await connect();
+        let wrote = false;
+        const recorded = new Recorded(connection.db, (sql) => {
+            if (sql === behind && !wrote) {
+                wrote = true;
+                writer.db
+                    .prepare(
+                        `UPDATE drivine_node SET props = json_set(props, '$.body', props ->> '$.body') ` +
+                            `WHERE props ->> '$.id' = 'late'`
+                    )
+                    .run();
+            }
+        });
+        try {
+            expect(ids(await searchOn(connection, 'zanzibar'))).toEqual(['late']);
+            expect(wrote).toBe(true);
+            expect(recorded.ran('ROLLBACK TO drivine_fts_catch_up')).toBe(true);
+            expect(lastSearch(recorded)).not.toContain(fts5);
+            expect(connection.db.isTransaction).toBe(false);
+        } finally {
+            recorded.restore();
+            await connection.release();
+            await writer.release();
+        }
+        expect(await queued()).toBe(2);
+        expect((await gom.loadMatching(Note, 'bettong', { topK: 5 })).map((it) => it.value.id)).toEqual([
+            'queued-snapshot'
+        ]);
+        expect(await queued()).toBe(0);
+    });
+
+    it('should search every node where the catch-up meets a locked table (SQLITE_LOCKED)', async () => {
+        await gom.save(make('queued-locked', 'dunnart'));
+        const connection = await connect();
+        const recorded = failingCatchUp(connection.db, sqliteError('database table is locked', 6));
+        try {
+            expect(ids(await searchOn(connection, 'dunnart'))).toEqual(['queued-locked']);
+            expect(recorded.ran('ROLLBACK TO drivine_fts_catch_up')).toBe(true);
+            expect(lastSearch(recorded)).not.toContain(fts5);
+            expect(connection.db.isTransaction).toBe(false);
+            // The search planned again keeps the caller's `where`, threshold, limit and values.
+            const lookup = backend.fullTextIndex('Note', ['body']);
+            const index = lookup.found(await connection.query(lookup.statement.spec()));
+            const filtered = backend.matching(note, {
+                label: 'Note',
+                properties: ['body'],
+                text: 'quoll',
+                index,
+                where: `(${ROW_ALIAS}.props ->> 'id') <> $skipped`,
+                threshold: true,
+                limit: 1
+            });
+            const rows = await connection.query<any>(filtered.spec({ skipped: 'late', _threshold: 0.01 }));
+            expect(rows.map((it: any) => it.value.props.id)).toEqual(['queued-ro']);
+            expect(lastSearch(recorded)).not.toContain(fts5);
+            expect(lastSearch(recorded)).toContain('LIMIT 1');
+        } finally {
+            recorded.restore();
+            await connection.release();
+        }
+        expect(await queued()).toBe(1);
+    });
+
+    it('should search every node in a new transaction where SQLite ended its own as the catch-up failed', async () => {
+        expect(await queued()).toBe(1);
+        const connection = await connect();
+        const recorded = failingCatchUp(connection.db, sqliteError('database is locked', 5), true);
+        try {
+            expect(ids(await searchOn(connection, 'dunnart'))).toEqual(['queued-locked']);
+            expect(recorded.times('BEGIN DEFERRED')).toBe(2);
+            expect(lastSearch(recorded)).not.toContain(fts5);
+            expect(connection.db.isTransaction).toBe(false);
+        } finally {
+            recorded.restore();
+            await connection.release();
+        }
+        expect(await queued()).toBe(1);
+    });
+
+    it('should do the same on a driver that does not say whether a transaction is open', async () => {
+        const { DatabaseSync }: any = require('node:sqlite');
+        const real = new DatabaseSync(file);
+        real.exec('PRAGMA busy_timeout = 0');
+        SqliteFunctions.register(real);
+        // No isTransaction: the connection tells a savepoint SQLite ended by the failure to roll back to it.
+        const db: SqliteDatabase = {
+            prepare: (sql) => real.prepare(sql),
+            exec: (sql) => real.exec(sql),
+            close: () => real.close(),
+            function: (...args) => real.function(...args)
+        };
+        const connection = new SqliteConnection(db, new PostgresResultMapper(), 30_000, (it) => it.close());
+        const recorded = failingCatchUp(db, sqliteError('database is locked', 5), true);
+        try {
+            expect(ids(await searchOn(connection, 'dunnart'))).toEqual(['queued-locked']);
+            expect(recorded.times('BEGIN DEFERRED')).toBe(2);
+            expect(lastSearch(recorded)).not.toContain(fts5);
+            expect(real.isTransaction).toBe(false);
+        } finally {
+            recorded.restore();
+            await connection.release();
+        }
+    });
+
+    it("should fail the search where SQLite ended a caller's transaction as the catch-up failed", async () => {
+        const connection = await connect();
+        const recorded = failingCatchUp(connection.db, sqliteError('database is locked', 5), true);
+        await connection.startTransaction();
+        try {
+            await expect(searchOn(connection, 'dunnart')).rejects.toThrow(/database is locked/);
+            expect(connection.db.isTransaction).toBe(false);
+        } finally {
+            await connection.rollbackTransaction();
+            recorded.restore();
+            await connection.release();
+        }
+        expect(await queued()).toBe(1);
+    });
+
+    it("should fail the search where the catch-up fails other than for writing, and keep a caller's transaction", async () => {
+        const full = sqliteError('database or disk is full', 13);
+        const own = await connect();
+        const failing = failingCatchUp(own.db, full);
+        try {
+            await expect(searchOn(own, 'dunnart')).rejects.toThrow(/disk is full/);
+            expect(failing.times('BEGIN DEFERRED')).toBe(1);
+            expect(own.db.isTransaction).toBe(false);
+        } finally {
+            failing.restore();
+            await own.release();
+        }
+        const connection = await connect();
+        const recorded = failingCatchUp(connection.db, full);
+        await connection.startTransaction();
+        try {
+            await expect(searchOn(connection, 'dunnart')).rejects.toThrow(/disk is full/);
+            expect(recorded.ran('ROLLBACK TO drivine_fts_search')).toBe(true);
+            expect(connection.db.isTransaction).toBe(true);
+        } finally {
+            await connection.rollbackTransaction();
+            recorded.restore();
+            await connection.release();
+        }
+        expect(await queued()).toBe(1);
+    });
+
+    it('should run the whole search again where its read is turned away for a lock, catching up once', async () => {
+        expect(await queued()).toBe(1);
+        const connection = await connect();
+        let refused = false;
+        const recorded = new Recorded(connection.db, undefined, (sql, statement) => {
+            if (sql === behind && !refused) {
+                refused = true;
+                statement.get = () => {
+                    throw sqliteError('database is locked', 5);
+                };
+            }
+        });
+        try {
+            expect(ids(await searchOn(connection, 'dunnart'))).toEqual(['queued-locked']);
+            expect(recorded.times('BEGIN DEFERRED')).toBe(2);
+            expect(recorded.times(catchUpStatements[0])).toBe(1);
+            expect(lastSearch(recorded)).toContain(fts5);
+            expect(connection.db.isTransaction).toBe(false);
+        } finally {
+            recorded.restore();
+            await connection.release();
+        }
+        expect(await queued()).toBe(0);
+    });
+
+    it("should put a connection's busy timeout back after a catch-up that couldn't wait for the lock", async () => {
+        await gom.save(make('queued-timeout', 'antechinus'));
+        const holder = await connect();
+        const connection = await connect();
+        const timeout = () => Number(Object.values(connection.db.prepare('PRAGMA busy_timeout').get()!)[0]);
+        connection.db.exec('PRAGMA busy_timeout = 20000');
+        await holder.startTransaction();
+        try {
+            const started = Date.now();
+            expect(ids(await searchOn(connection, 'antechinus'))).toEqual(['queued-timeout']);
+            expect(Date.now() - started).toBeLessThan(5_000);
+            expect(timeout()).toBe(20_000);
+        } finally {
+            connection.db.exec('PRAGMA busy_timeout = 0');
+            await holder.rollbackTransaction();
+            await holder.release();
+            await connection.release();
+        }
+        expect(await queued()).toBe(1);
     });
 
     it('should drop the FTS5 table with the index, and search every node again, writes going on without its triggers', async () => {
