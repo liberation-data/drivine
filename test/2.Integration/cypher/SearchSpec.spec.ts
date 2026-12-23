@@ -194,10 +194,18 @@ class Runner {
         await this.pm.execute(new QuerySpecification({ text: cypher.trim(), language: 'CYPHER' }).bind(parameters));
     }
 
-    /** Waits for the indexes to hold what was written, where they fill after the write. */
+    /**
+     * Waits for the spec's full-text indexes to hold what was written, where they fill after the write: each by its name,
+     * as `db.awaitIndexes` waits for every index of the database, and fails on one another suite left failed.
+     */
     async settle(): Promise<void> {
         if (this.store.type === DatabaseType.NEO4J) {
-            await this.pm.execute(new QuerySpecification('CALL db.awaitIndexes(60)'));
+            const names = (await this.gom.indexes.list('FULLTEXT'))
+                .filter((it) => LABELS.includes(it.label) && it.name !== undefined)
+                .map((it) => it.name!);
+            for (const name of names) {
+                await this.pm.execute(new QuerySpecification('CALL db.awaitIndex($name, 60)').bind({ name }));
+            }
         }
     }
 
