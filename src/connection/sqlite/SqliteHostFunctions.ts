@@ -5,7 +5,8 @@ import { base64, cypherCompilerModule } from '@/cypher/SharedCypherCompiler';
  * The SQLite host functions compiled Cypher calls that the shared compiler implements itself, by SQL name and number of
  * arguments (-1, as many as its operation takes): the module's `HostFunctions.all`, which its package lists by
  * `hostFunctions()`. Each reads only its arguments. Listed here, not read from the package, so a connection registers
- * them without loading it: an application that opens a SQLite store and runs no compiled Cypher never does. A unit test
+ * them without loading it: an application that opens a SQLite store and runs no compiled Cypher never does, unless it
+ * saves or fills the copy of a `@CaseInsensitive` property, which `drivine_lower` lowers ({@link hostLower}). A unit test
  * pins this list to the package's.
  */
 export const SQLITE_HOST_FUNCTIONS: Readonly<Record<string, number>> = {
