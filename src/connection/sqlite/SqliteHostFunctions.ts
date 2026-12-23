@@ -55,6 +55,14 @@ export function registerHostFunctions(db: SqliteDatabase): void {
     }
 }
 
+/**
+ * `text` lowercased by the module's `drivine_lower`, as compiled SQL lowers it: for a copy Drivine writes itself, which a
+ * lookup compares with what `drivine_lower` gives. JavaScript's `toLowerCase()` follows a later Unicode than the module.
+ */
+export function hostLower(text: string): string {
+    return answered(cypherCompilerModule().hostCall('drivine_lower', written(text))) as string;
+}
+
 /** `text` as an argument of the kind `kind`: its kind, its length in UTF-16 units as JavaScript counts, a colon, itself. */
 function item(kind: string, text: string): string {
     return kind + text.length + ':' + text;

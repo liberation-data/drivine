@@ -173,6 +173,22 @@ describe('drivine_write', () => {
         expect(JSON.parse(node('p1').props)['__drivine.lower.email']).toEqual('àda@x');
     });
 
+    it('should lowercase the copy as drivine_lower does, so the fill finds it current', () => {
+        // U+1C89, a capital that Unicode 16 gives a lowercase and drivine_lower, the module's, leaves as it is: a copy
+        // lowered by JavaScript's toLowerCase() would match no lookup, and the fill would write it again.
+        const plan = new WritePlan();
+        plan.node(plan.shape(['Person'], 'id'), 'id', 'p1', 'p1', ['Person'], {
+            set: { email: 'Ᲊ@X' },
+            lower: ['email']
+        });
+        write(plan, 'EACH_STAMP');
+        const lowered = db.prepare(`SELECT drivine_lower('Ᲊ@X') AS l`).get()!.l;
+        expect(JSON.parse(node('p1').props)['__drivine.lower.email']).toEqual(lowered);
+        expect(
+            db.prepare(`SELECT drivine_lower_copies(?, 'Person', 'email', 100) AS "written"`).get(graph.name)!.written
+        ).toEqual(0);
+    });
+
     it("should name a $-named property's copy for the user's name, in a save and in the fill (drivine-cypher-spec#355)", () => {
         const plan = new WritePlan();
         plan.node(plan.shape(['Person'], 'id'), 'id', 'p1', 'p1', ['Person'], {

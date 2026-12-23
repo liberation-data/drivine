@@ -60,8 +60,10 @@ describe('SqliteCypherFunctions', () => {
             expect(one('drivine_uuid() <> drivine_uuid()')).toEqual(n(1));
         });
 
-        it('lowers as Unicode does', () => {
+        it("lowers as Unicode does, by the module's drivine_lower and not JavaScript's toLowerCase()", () => {
             expect(row(`SELECT drivine_lower('ÉCOLE'), drivine_lower(NULL)`)).toEqual(['école', null]);
+            // U+1C89, which Unicode 16 lowers and the module, as Java's toLowerCase(Locale.ROOT), leaves (drivine-cypher-spec#916).
+            expect(one(`drivine_lower('Ᲊ')`)).toEqual('Ᲊ');
         });
     });
 

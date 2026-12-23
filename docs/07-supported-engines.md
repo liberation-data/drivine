@@ -478,7 +478,8 @@ Notes:
   `$$k`. SQLite's own `->>` reads `true` as `1` and a number as a number.
 - Each connection registers the functions Drivine's statements call, by drivine4j's names: `drivine_write`,
   `drivine_delete`, `drivine_lower_copies`, `drivine_similarity`, `drivine_epoch` (a moment as nanoseconds since the
-  epoch), `drivine_lower` (a Unicode `lower`), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls.
+  epoch), `drivine_lower` (the shared compiler's, lowering as Neo4j's `toLower()` does), `drivine_regexp_count`, and
+  `regexp`, which SQLite's `REGEXP` calls.
 - A range index or a uniqueness constraint is a partial index, for the nodes of the label, over the property's class
   and key as store layout 2 holds it (a temporal value's kind and sort key, any other value as `->>` reads it), so a
   value is equal only to one of its kind.

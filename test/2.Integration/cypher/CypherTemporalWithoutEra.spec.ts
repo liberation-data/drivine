@@ -156,8 +156,13 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
                                 }
                                 expect(String((failure as Error).message ?? failure)).toMatch(held);
                             } else {
+                                // The step named in the failure's own message, so its stack and its kind are kept.
                                 await checked.catch((e: unknown) => {
-                                    throw new Error(`${cypherCase.name}, step ${i + 1}: ${(e as Error).message ?? e}`);
+                                    if (e instanceof Error) {
+                                        e.message = `${cypherCase.name}, step ${i + 1}: ${e.message}`;
+                                        throw e;
+                                    }
+                                    throw new Error(`${cypherCase.name}, step ${i + 1}: ${e}`);
                                 });
                             }
                         }
