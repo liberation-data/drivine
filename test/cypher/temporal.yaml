@@ -119,7 +119,7 @@ cases:
         rows: ["PT-2562047786734191H-36M-29.572612096S"]
 
   - name: "A temporal value of a map with a field that is null or of another kind"
-    description: "A duration made of a map leaves out a field that is null, and fails where every field is null; a date, a time or a moment takes a field that is null as its least, the year 0, the first month or day, and no time. A field that is no number fails, and so does a date's or a time's that is a float, NaN and the infinities among them. A duration's field that is NaN makes PT0S, and one that is an infinity fails as past its range. Each fails as Neo4j fails it, the first field written that is of another kind named, before a field that is null, NaN or an infinity counts. The SQL stores gave null for each (#534). Neo4j 2026.10.1's answers, recorded with cypher-shell; a map the statement writes is refused as it compiles (refusals.yaml). Memgraph and FalkorDB aren't pinned."
+    description: "A duration made of a map leaves out a field that is null, and fails where every field is null; a date, a time or a moment takes a field that is null as its least, the year 0, the first month or day, and no time. A field that is no number fails, and so does a date's or a time's that is a float, NaN and the infinities among them. A duration's field that is NaN or an infinity fails as past its range: Neo4j 2026.11.0 fails NaN as it fails an infinity, where 2026.10.1 made PT0S (#899). Each fails as Neo4j fails it, the first field written that is of another kind named, before a field that is null, NaN or an infinity counts. The SQL stores gave null for each (#534). Neo4j 2026.11.0's answers, recorded with cypher-shell; a map the statement writes is refused as it compiles (refusals.yaml). Memgraph and FalkorDB aren't pinned."
     steps:
       - note: "A duration's field that is null is left out, written, worked out or an item."
         only: [neo4j, sql]
@@ -163,15 +163,21 @@ cases:
       - only: [neo4j, sql]
         cypher: "UNWIND [1, '1'] AS d RETURN toString(duration({days: d}))"
         error: true
-      - note: "A field of another kind fails before one that is NaN makes PT0S."
+      - note: "A field of another kind fails before one that is NaN fails (#899)."
         only: [neo4j, sql]
         cypher: "WITH 0.0 / 0.0 AS n, true AS b RETURN duration({days: n, hours: b})"
         error: true
-      - note: "A field that is NaN makes PT0S, beside any other, an infinity among them."
+      - note: "A field that is NaN, alone or beside another: Neo4j 2026.11.0's 22015, an overflow, Value was NaN, as for an infinity; 2026.10.1 made PT0S (#899)."
         only: [neo4j, sql]
-        cypher: "WITH 0.0 / 0.0 AS n, 1.0 / 0.0 AS i RETURN [toString(duration({days: n})), toString(duration({days: n, hours: 1})), toString(duration({years: n, days: 1})), toString(duration({seconds: n})), toString(duration({nanoseconds: n})), toString(duration({days: n, hours: null})), toString(duration({days: n, hours: i})), duration({days: n}).days]"
-        rows: [["PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S", 0]]
-      - note: "A field that is an infinity, or a float past a 64-bit integer's seconds: Neo4j's 22N28, an overflow."
+        cypher: "WITH 0.0 / 0.0 AS n RETURN duration({seconds: n})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 0.0 / 0.0 AS n RETURN duration({days: 1, hours: n})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN duration({days: 0.0 / 0.0})"
+        error: true
+      - note: "A field that is an infinity, or a float past a 64-bit integer's seconds: an overflow, as NaN is (Neo4j 2026.11.0's 22015, will cause overflow; 2026.10.1's 22N28)."
         only: [neo4j, sql]
         cypher: "WITH 1.0 / 0.0 AS d RETURN duration({days: d})"
         error: true
@@ -2106,16 +2112,30 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN [toString(duration({months: 13, days: 0, seconds: 1, nanoseconds: -5}) / 3), toString(duration({months: 13, days: 29, seconds: 1, nanoseconds: 999999999}) * -2.5), toString(duration({months: 0, days: -2, seconds: 58390, nanoseconds: -5}) / 1e-3)]"
         rows: [["P4M10DT3H29M42.33333333S", "P-2Y-8M-87DT-17H-14M-37.999999996S", "P-2000DT16219H26M39.999995S"]]
-      - note: "Divided by a float zero, or scaled by NaN or an infinity, in doubles as Java divides them, as Neo4j 2026.11 gives: a month divided by zero is NaN, which makes every part after it NaN, each 0 as a long, so the duration is PT0S where its months are 0. Every SQL store failed it as a division by zero."
+      - note: "Divided by a float zero, or scaled by NaN or an infinity, in doubles as Java divides them: months of 0 divided by zero, or times an infinity, are NaN, which makes every part after them NaN, and Neo4j 2026.11.0 fails a part of NaN as the row runs (22015, \"Invalid value for duration, will cause overflow. Value was NaN\"), as a duration of a map with a field of NaN fails, and so does each SQL store, by the same failure (liberation-data/drivine-cypher-spec#899). Neo4j 2026.10.1 made each part 0 as a long, so the duration was PT0S where its months were 0, as the SQL stores did; before #254 every SQL store failed it as a division by zero."
         only: [neo4j, sql]
         cypher: "RETURN [toString(duration('P1D') / 0.0), toString(duration('P0D') / 0.0), toString(duration('P1D') / toFloat(0))]"
-        rows: [["PT0S", "PT0S", "PT0S"]]
+        error: true
       - only: [neo4j, sql]
         cypher: "RETURN toString(duration('P1D') / $z)"
         parameters: {z: 0.0}
-        rows: ["PT0S"]
+        error: true
       - only: [neo4j, sql]
         cypher: "RETURN [toString(duration('P1D') * (1.0 / 0.0)), toString(duration('P1D') * (0.0 / 0.0)), toString(duration('P1D') / (0.0 / 0.0))]"
+        error: true
+      - note: "Each alone, and of no length too, as every part of NaN fails: the SQL stores' (#899)."
+        only: [sql]
+        cypher: "RETURN toString(duration('P0D') / 0.0)"
+        error: true
+      - only: [sql]
+        cypher: "RETURN toString(duration('P1D') * (1.0 / 0.0))"
+        error: true
+      - only: [sql]
+        cypher: "RETURN toString(duration('PT0S') * (0.0 / 0.0))"
+        error: true
+      - note: "Divided by an infinity, each part is 0, not NaN: PT0S, as Neo4j 2026.11.0 gives it read from the store below; and a whole number scales each part exactly, so no part is NaN."
+        only: [sql]
+        cypher: "RETURN [toString(duration('P1D') / (1.0 / 0.0)), toString(duration('P1M') / (-1.0 / 0.0)), toString(duration('P1D') * 0)]"
         rows: [["PT0S", "PT0S", "PT0S"]]
       - note: "Months that aren't 0 divided by a float zero are an infinity, which passes a Long, as a part divided by a float as small as 1e-300 does: Neo4j fails it as the row runs (22N28), as the SQL stores do."
         only: [neo4j, sql]
@@ -2149,34 +2169,34 @@ cases:
         rows: [["PT320255973501901H56M16S", "PT1281023894007607H45M4S"]]
       - only: [neo4j, sql]
         cypher: "CREATE (:CyTemporal {id: 'z', d: duration('P1D'), m: duration('P1M'), z: 0.0, w: 2.0, one: 1, big: duration({seconds: 1152921504606846977}), top: duration({seconds: 4611686018427387903})})"
-      - note: "Read from the store and scaled by a float zero, NaN or an infinity, by the store's function, as written in the statement (Neo4j 2026.11). Oracle's function read the number as JSON that keeps no double, so 0.0 was an integer zero, which failed by zero, and NaN and the infinities were null; Postgres's read the numbers that stand for NaN and the infinities as doubles, and failed out of range."
+      - note: "Read from the store and scaled by a float zero or NaN, by the store's function, as written in the statement: a part of NaN fails, as Neo4j 2026.11.0 fails it, where 2026.10.1 gave PT0S (liberation-data/drivine-cypher-spec#899); divided by an infinity, PT0S, as before. Oracle's function read the number as JSON that keeps no double, so 0.0 was an integer zero, which failed by zero, and NaN and the infinities were null; Postgres's read the numbers that stand for NaN and the infinities as doubles, and failed out of range."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d / n.z)"
-        rows: ["PT0S"]
+        error: true
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d / 0.0)"
-        rows: ["PT0S"]
+        error: true
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d / $x)"
         parameters: {x: 0.0}
-        rows: ["PT0S"]
+        error: true
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d * $x)"
         parameters: {x: {$float: "NaN"}}
-        rows: ["PT0S"]
+        error: true
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d / $x)"
         parameters: {x: {$float: "Infinity"}}
         rows: ["PT0S"]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d * (0.0 / 0.0))"
-        rows: ["PT0S"]
+        error: true
       - note: "A month times an infinity passes a Long, and fails as the row runs, as Neo4j fails it; Oracle gave null."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.m * $x)"
         parameters: {x: {$float: "Infinity"}}
         error: true
-      - note: "And as before: by a whole float and by a half, read from the store or given; written, a day times NaN, and a month times an infinity, which fails."
+      - note: "And as before: by a whole float and by a half, read from the store or given; written, a day times NaN, which fails as Neo4j 2026.11.0 fails it (2026.10.1 gave PT0S, #899), and a month times an infinity, which fails."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN [toString(n.d * n.w), toString(n.d * $x)]"
         parameters: {x: 0.5}
@@ -2184,7 +2204,7 @@ cases:
       - only: [neo4j, sql]
         cypher: "RETURN toString(duration('P1D') * $x)"
         parameters: {x: {$float: "NaN"}}
-        rows: ["PT0S"]
+        error: true
       - only: [neo4j, sql]
         cypher: "RETURN toString(duration('P1M') * $x)"
         parameters: {x: {$float: "Infinity"}}
@@ -2197,12 +2217,22 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN [toString(n.big * n.one), toString(n.one * n.big)]"
         rows: [["PT320255973501901H56M17S", "PT320255973501901H56M17S"]]
-      - note: "Scaled by NaN and the infinities read from the store, which Neo4j and Oracle store (writes.yaml, \"NaN and the infinities worked out and written\"), by the store's function: a day times either infinity has NaN months, which make every part after them 0, as Neo4j gives; a month times one passes a Long and fails."
+      - note: "Scaled by NaN and the infinities read from the store, which Neo4j and Oracle store (writes.yaml, \"NaN and the infinities worked out and written\"), by the store's function: a day times either infinity has NaN months, which make every part after them NaN, and fail, as Neo4j 2026.11.0 fails a part of NaN, where 2026.10.1 made each 0 (#899); a month times one passes a Long and fails."
         only: [neo4j, oracle]
         cypher: "CREATE (:CyTemporal {id: 'nan', d: duration('P1D'), m: duration('P1M'), nan: 0.0 / 0.0, inf: 1.0 / 0.0, ninf: -1.0 / 0.0})"
-      - only: [neo4j, oracle]
+      - note: "Each of these but n.d / n.inf has a part of NaN, which Neo4j 2026.11.0 fails, where 2026.10.1 gave PT0S of each (liberation-data/drivine-cypher-spec#899); divided by an infinity, PT0S."
+        only: [neo4j, oracle]
         cypher: "MATCH (n:CyTemporal {id: 'nan'}) RETURN [toString(n.d * n.nan), toString(n.d / n.nan), toString(n.nan * n.d), toString(n.d * n.inf), toString(n.d / n.inf), toString(n.d * n.ninf), toString(n.ninf * n.d), toString(n.m * n.nan)]"
-        rows: [["PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S"]]
+        error: true
+      - only: [oracle]
+        cypher: "MATCH (n:CyTemporal {id: 'nan'}) RETURN [toString(n.d / n.inf), toString(n.m / n.ninf)]"
+        rows: [["PT0S", "PT0S"]]
+      - only: [oracle]
+        cypher: "MATCH (n:CyTemporal {id: 'nan'}) RETURN toString(n.d * n.nan)"
+        error: true
+      - only: [oracle]
+        cypher: "MATCH (n:CyTemporal {id: 'nan'}) RETURN toString(n.d * n.inf)"
+        error: true
       - only: [neo4j, oracle]
         cypher: "MATCH (n:CyTemporal {id: 'nan'}) RETURN toString(n.m * n.inf)"
         error: true
