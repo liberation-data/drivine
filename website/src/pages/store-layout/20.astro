@@ -1,0 +1,89 @@
+---
+/**
+ * Store layout drivine:20, one page for all three libraries. No release of Drivine for TypeScript, drivine4j or
+ * drivine-python marks a graph with it: the releases that bring it bring layout 21 too, and link `/store-layout/21/`,
+ * which links this page for what layout 20 changed, as this page links `/store-layout/17/` to `/store-layout/19/`.
+ */
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+---
+
+<StarlightPage
+    hasSidebar={false}
+    frontmatter={{
+        title: 'Store layout drivine:20',
+        description:
+            'What layout drivine:20 changes in a graph on Postgres, who may ensure it, and how to ensure a graph an earlier Drivine made.'
+    }}
+    headings={[
+        { depth: 2, slug: 'what-changed', text: 'What layout 20 changes' },
+        { depth: 2, slug: 'who-may-ensure-a-graph', text: 'Who may ensure a graph' },
+        { depth: 2, slug: 'ensure-the-graph', text: 'Ensure the graph' },
+        { depth: 2, slug: 'until-it-is-ensured', text: 'Until the graph is ensured' }
+    ]}
+>
+    <p>
+        Store layout <code>drivine:20</code> replaces one function in a graph on Postgres, and rewrites no data. It came
+        out in the same Drivine releases as <a href="/store-layout/21/">layout 21</a>, which mark a graph
+        <code>drivine:21</code>, so no release marks a graph <code>drivine:20</code>. A graph of <code>drivine:19</code> or
+        lower gains this layout's change with layout 21's, and a graph of an earlier layout what
+        <a href="/store-layout/19/">layout 19</a>, <a href="/store-layout/18/">18</a> and
+        <a href="/store-layout/17/">17</a> changed, in the same step. Oracle, SQLite, Neo4j, Memgraph and FalkorDB have
+        nothing to change.
+    </p>
+
+    <h2 id="what-changed">What layout 20 changes</h2>
+    <p>
+        <code>duration.between</code> and <code>duration.inMonths</code> give Neo4j's duration where the SQL stores gave
+        another:
+    </p>
+    <ul>
+        <li>
+            Between two datetimes, the months and days are counted on the first one's clock, with the second at its
+            offset, not between the two moments at UTC: from <code>2024-04-01T00:00+02:00</code> to
+            <code>2024-05-01T00:00+02:00</code> is <code>P1M</code>, not <code>P30D</code>
+            (<a href="https://github.com/liberation-data/drivine-cypher-spec/issues/876">drivine-cypher-spec#876</a>).
+        </li>
+        <li>
+            Between a time of day and a value with a date, there are no days, only time:
+            <code>duration.between(time('00:30+02:00'), datetime('2024-05-01T23:00-03:00'))</code> is
+            <code>PT27H30M</code>, not <code>P1DT3H30M</code>
+            (<a href="https://github.com/liberation-data/drivine-cypher-spec/issues/894">drivine-cypher-spec#894</a>).
+        </li>
+        <li>
+            To an earlier time of day at a month's end, no month too many is counted:
+            <code>duration.between(localdatetime('2024-01-31T23:00'), localdatetime('2024-03-01T01:00'))</code> is
+            <code>P29DT2H</code>, not <code>P1MT2H</code>
+            (<a href="https://github.com/liberation-data/drivine-cypher-spec/issues/897">drivine-cypher-spec#897</a>).
+        </li>
+    </ul>
+    <p>
+        On Postgres the graph's function <code>&lt;graph&gt;_temporal_arith</code> works out every
+        <code>duration.between</code>, <code>inMonths</code>, <code>inDays</code> and <code>inSeconds</code>, those of
+        values the statement writes among them, and layout 20 replaces it. It also renames the statements a session
+        prepares to find and save nodes (<code>drivine_find_…</code>, <code>drivine_made_…</code>), as each layout does. On
+        Oracle and SQLite the statement works them out itself, so the answers change with the release, and nothing in the
+        graph does.
+    </p>
+
+    <h2 id="who-may-ensure-a-graph">Who may ensure a graph</h2>
+    <p>
+        Drivine ensures a graph on the first connection a provider makes to it: it makes or replaces what the graph needs,
+        and marks it. On Postgres that takes <code>CREATE</code> on the graph's schema, and ownership of the graph's
+        tables and functions, which a user who only reads doesn't have: in practice, the user that made the graph.
+    </p>
+
+    <h2 id="ensure-the-graph">Ensure the graph</h2>
+    <p>
+        Ensure it as <a href="/store-layout/21/#ensure-the-graph">layout 21's page</a> says: upgrade every application
+        that uses the graph, and connect once as a user who may ensure it. Then
+        <code>SELECT obj_description(to_regclass('&lt;graph&gt;_node'), 'pg_class');</code> gives <code>drivine:21</code>.
+    </p>
+
+    <h2 id="until-it-is-ensured">Until the graph is ensured</h2>
+    <p>
+        On Postgres, connections are handed out as before, and Drivine warns once that it couldn't ensure the graph.
+        <code>duration.between</code> and <code>duration.inMonths</code> are worked out by the function the graph holds,
+        whatever their values, and give the durations of the release before this layout, not Neo4j's. Every other
+        statement runs as on an ensured graph.
+    </p>
+</StarlightPage>
