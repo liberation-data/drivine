@@ -18,7 +18,6 @@ import {
     waitingOutLocks
 } from '@/connection/sqlite/SqliteDriver';
 import type { FullTextCatchUp } from '@/backend/GraphStatement';
-import { DrivineError } from '@/DrivineError';
 import { compiledSpecification } from '@/cypher/CompiledSpecification';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
@@ -103,14 +102,12 @@ export class SqliteConnection implements Connection {
 
     async openCursor<T>(spec: CursorSpecification<T>): Promise<SqliteCursor<T>> {
         const finalizedSpec = spec.finalizedCopy('SQL');
-        if (finalizedSpec._fullTextCatchUp) {
-            // A cursor's statement isn't run by `searched`, so it would read the FTS5 table as stale as it is.
-            throw new DrivineError(
-                "A full-text search that reads its index's FTS5 table catches the table up before it runs, which a " +
-                    'cursor does not: run it as a query.'
-            );
-        }
-        const compiled = new SqliteSpecCompiler(finalizedSpec).compile();
+        // A cursor's statement isn't run by `searched`, which catches an FTS5 table up first: a search that would read
+        // the table is opened as the plan that reads no part of it, as a search that can't catch up is, slower but never
+        // stale.
+        const compiled = new SqliteSpecCompiler(
+            finalizedSpec._fullTextCatchUp ? replanned(finalizedSpec) : finalizedSpec
+        ).compile();
         const rows = this.db.prepare(compiled.statement).iterate(...bound(compiled.parameters));
         const json = compiled.statement.startsWith(JSON_ROWS);
         const cursor = new SqliteCursor<T>(

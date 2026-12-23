@@ -490,8 +490,8 @@ Notes:
   its own or a savepoint inside yours; it runs no catch-up where nothing is queued, so a read-only connection still
   reads the index. Where the catch-up can't write, on a connection that may only read, or where another connection
   holds the write lock or has written since the search's snapshot began, it doesn't wait: the search reads every node of
-  the label instead, slower and never stale, and the next search catches up. A cursor refuses a search that reads the
-  table. After a bulk load, run one search, or `ensure` the index, before serving: the first catches the table up with
+  the label instead, slower and never stale, and the next search catches up. A cursor, which can't catch the table up,
+  reads every node of the label in the same way. After a bulk load, run one search, or `ensure` the index, before serving: the first catches the table up with
   every node written since, at about 37 µs a node. A full-text index made by an earlier version is a record alone, and
   a search of it reads every node of the label, as one with no index made
   ([drivine-cypher-spec#834](https://github.com/liberation-data/drivine-cypher-spec/issues/834)).

@@ -420,17 +420,26 @@ describe('a SQLite full-text index (liberation-data/drivine-cypher-spec#834)', (
         expect((await gom.loadMatching(Note, 'zanzibar', { topK: 5 })).map((it) => it.value.id)).toEqual(['late']);
     });
 
-    it('should refuse a cursor over a search that reads the FTS5 table, which would read it uncaught', async () => {
+    it('should open a cursor over a search that reads the FTS5 table as the plan that reads none of it, never stale', async () => {
         const connection = await connect();
         try {
             const statement = await statementOn(connection, 'quoll');
-            await expect(
-                connection.openCursor(
-                    new CursorSpecification<any>(statement.text)
-                        .bind(statement.bindings)
-                        .catchesUpFullText(statement.catchUp!)
-                )
-            ).rejects.toThrow(/catches the table up before it runs/);
+            const cursor = await connection.openCursor(
+                new CursorSpecification<any>(statement.text)
+                    .bind(statement.bindings)
+                    .catchesUpFullText(statement.catchUp!)
+            );
+            const viaCursor: any[] = [];
+            for await (const row of cursor) {
+                viaCursor.push(row);
+            }
+            const viaQuery = await connection.query(
+                new QuerySpecification<any>(statement.text)
+                    .bind(statement.bindings)
+                    .catchesUpFullText(statement.catchUp!)
+            );
+            expect(viaCursor.length).toBeGreaterThan(0);
+            expect(viaCursor).toEqual(viaQuery);
         } finally {
             await connection.release();
         }
