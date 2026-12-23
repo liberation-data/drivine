@@ -158,11 +158,13 @@ export type SearchStore = SharedStore | 'neo4j' | 'memgraph' | 'falkordb';
 
 /**
  * What the library found of a full-text index, as the module's search request gives it: on Postgres whether its trigram
- * index is made, on Oracle the table its Oracle Text index is over, and on Neo4j and Memgraph the index's name.
+ * index is made, on Oracle the table its Oracle Text index is over, on SQLite its FTS5 table
+ * (liberation-data/drivine-cypher-spec#834), and on Neo4j and Memgraph the index's name.
  */
 export interface SearchIndex {
     trigram?: boolean;
     oracleText?: string;
+    fts5?: string;
     name?: string;
 }
 
@@ -187,10 +189,17 @@ export interface SearchRequest {
  * A full-text search as the module writes it: on a SQL store one query of the ranked candidates, `nid` and `score`, the
  * best scoring 1, which the library joins back to its node table; on a graph engine the search's head, the index's `CALL`
  * and each hit's node and score against the best. Its parameters are named `_cy_ft<n>`, which no caller binds.
+ *
+ * On SQLite, where the statement reads the index's FTS5 table, `behind` and `catchUp` bring the table up to date with
+ * the nodes first (liberation-data/drivine-cypher-spec#834): the node table's triggers only queue each node written.
+ * `behind` is a read that gives 1 where the queue holds a node, and only then are `catchUp`'s statements run, before the
+ * statement, all three in one snapshot (see SqliteConnection's `searched`). Both are absent where it reads no FTS5 table.
  */
 export interface SearchPlan {
     statement: string;
     parameters: Record<string, any>;
+    behind?: string;
+    catchUp?: string[];
 }
 
 /**
@@ -207,13 +216,23 @@ export function fullTextSearch(store: SearchStore, graph: string | undefined, re
     if (typeof statement !== 'string') {
         throw new DrivineError(`The full-text search on ${store} gave no statement.`);
     }
-    return { statement, parameters: decoded(answer.parameters) };
+    const catchUp = answer.catchUp ?? [];
+    if ((typeof answer.behind === 'string') !== catchUp.length > 0) {
+        // One without the other can't be run as the module means: a search of a table it can't catch up.
+        throw new DrivineError(`The full-text search on ${store} gave a catch-up without its check, or a check alone.`);
+    }
+    return {
+        statement,
+        parameters: decoded(answer.parameters),
+        ...(typeof answer.behind === 'string' ? { behind: answer.behind, catchUp } : {})
+    };
 }
 
 /**
  * The statement that finds what the graph's catalog records of the full-text index on `label`'s `properties`, as the
  * shared module writes it: on Postgres a row where its trigram index is made, on Oracle the table its Oracle Text index
- * is over, and no row where none is made. Undefined on a store that keeps no record of it.
+ * is over, on SQLite its FTS5 table, where it, its vocabulary and its queue are there (liberation-data/drivine-cypher-spec#834),
+ * and no row where none is made. Undefined on a store that keeps no record of it.
  */
 export function fullTextIndexLookup(
     store: SharedStore,
@@ -370,6 +389,10 @@ interface SearchAnswer {
     cypher?: string;
     parameters: Record<string, any>;
     warnings?: string[];
+    /** On SQLite, where `sql` reads the FTS5 table: the read that says whether the table is behind its nodes. */
+    behind?: string;
+    /** On SQLite, where `sql` reads the FTS5 table: the statements that catch the table up. */
+    catchUp?: string[];
 }
 
 /** The module's answer to a full-text request; its refusal, or its error, thrown. */

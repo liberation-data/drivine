@@ -207,18 +207,15 @@ cases:
   - name: "Several properties"
     description: "An index over several properties finds a word in any of them; a node that lacks one is searched by the rest."
     steps:
-      # Memgraph's three below: Memgraph 3.14.0 indexes only the first property of a text index over several when another
-      # text index was made before it, as this file's Doc index is (memgraph/memgraph#5353, liberation-data/drivine4j#762),
-      # on every architecture. A runner whose store has made a text index of several properties first may pass them.
+      # Memgraph 3.14.0 indexed only the first property of a text index over several when another text index was made
+      # before it, as this file's Doc index is (memgraph/memgraph#5353, liberation-data/drivine4j#762). 3.15.0 indexes
+      # each of them.
       - search: {label: "Paper", properties: ["title", "body"], query: "kiwi", topK: 50}
         ids: ["p1", "p2", "p4"]
-        today: [{stores: ["memgraph"], ids: ["p1", "p4"], issue: "liberation-data/drivine4j#762"}]
       - search: {label: "Paper", properties: ["title", "body"], query: "fruit", topK: 50}
         ids: ["p1", "p2"]
-        today: [{stores: ["memgraph"], ids: ["p2"], issue: "liberation-data/drivine4j#762"}]
       - search: {label: "Paper", properties: ["title", "body"], query: "pie kiwi", topK: 50}
         ids: ["p1", "p2", "p4"]
-        today: [{stores: ["memgraph"], ids: ["p1", "p4"], issue: "liberation-data/drivine4j#762"}]
 
   - name: "A name that needs escaping"
     description: "A label with a quote and a backslash in it, and so the index named after it, is searched as any other: each engine is given the name as a string (liberation-data/drivine4j#767). FalkorDB reads no escaped backtick in a label, so a backtick is left to the unit tests."
@@ -295,6 +292,102 @@ cases:
       - search: {label: "Doc", properties: ["body"], query: "   ", topK: 50}
         error: "A full-text query needs a word to look for: '   ' has none."
         today: [{stores: ["neo4j", "memgraph"], issue: "liberation-data/drivine-cypher-spec#100"}]
+
+# A full-text index kept as its nodes are written.
+writes:
+  # A full-text index after the nodes it is over are written (liberation-data/drivine-cypher-spec#834): made over the
+  # nodes of `graph`, then each step in order, each search giving the nodes Neo4j's index gives once it has caught up.
+  # Every write that can change what an index holds is here: a node made, a property set, a map laid over (+=) and set
+  # whole (=), a property removed, the label gained and lost, a node merged, a node deleted, and writes made to the
+  # store as plain SQL, as a tool other than Drivine makes them (`plain`). The section's nodes are its own label's, made
+  # after the cases have run, so no case sees them.
+  #
+  # A step is a `write`, run as Cypher; a `plain` write, run on SQLite as its `sqlite` statement, with `{nodes}` the
+  # graph's node table, and on every other store as its `cypher`; or a `search`, which gives `ids`, as a case's does.
+  # On a SQL store, a runner also checks each search's scores against the same search of a store made afresh, with the
+  # nodes as they then stand and the index made over them: alike to the last bit. On SQLite that is the FTS5 index
+  # kept by its triggers and the plan's catch-up against one built from scratch, the reindex its upkeep must equal.
+  recorded:
+    image: "neo4j:2026.10.1"
+    version: "Neo4j Kernel 2026.10.1"
+    date: "2026-12-22"
+  graph: |
+    CREATE (:Note {id: 'a', body: 'alpha beta'}), (:Note {id: 'b', body: 'gamma'}), (:Other {id: 'o', body: 'alpha delta alpha'}), (:Note {id: 'n'})
+  index: {kind: "FULLTEXT_INDEX", label: "Note", properties: ["body"]}
+  steps:
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["a"]
+    - write: "CREATE (:Note {id: 'c', body: 'alpha alpha epsilon'})"
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["a", "c"]
+    - write: "MATCH (n:Note {id: 'a'}) SET n.body = 'zeta beta'"
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["c"]
+    - search: {label: "Note", properties: ["body"], query: "zeta", topK: 50}
+      ids: ["a"]
+    - search: {label: "Note", properties: ["body"], query: "beta", topK: 50}
+      ids: ["a"]
+    - write: "MATCH (n:Other {id: 'o'}) SET n:Note"
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["c", "o"]
+    - write: "MATCH (n:Note {id: 'c'}) REMOVE n:Note"
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["o"]
+    - search: {label: "Note", properties: ["body"], query: "epsilon", topK: 50}
+      ids: []
+    - write: "MATCH (n:Note {id: 'b'}) SET n += {body: 'alpha gamma'}"
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["b", "o"]
+    - search: {label: "Note", properties: ["body"], query: "gamma", topK: 50}
+      ids: ["b"]
+    - write: "MATCH (n:Note {id: 'b'}) REMOVE n.body"
+    - search: {label: "Note", properties: ["body"], query: "gamma", topK: 50}
+      ids: []
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["o"]
+    - write: "MERGE (n:Note {id: 'm'}) ON CREATE SET n.body = 'alpha zeta zeta'"
+    - search: {label: "Note", properties: ["body"], query: "zeta", topK: 50}
+      ids: ["a", "m"]
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["m", "o"]
+    - write: "MATCH (n:Note {id: 'n'}) SET n = {id: 'n', body: 'beta beta alpha'}"
+    - search: {label: "Note", properties: ["body"], query: "beta", topK: 50}
+      ids: ["a", "n"]
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["m", "n", "o"]
+    - write: "MATCH (n:Note {id: 'o'}) DETACH DELETE n"
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["m", "n"]
+    - search: {label: "Note", properties: ["body"], query: "delta", topK: 50}
+      ids: []
+    - write: "MATCH (n:Note {id: 'm'}) SET n.body = 'omega'"
+    - search: {label: "Note", properties: ["body"], query: "zeta", topK: 50}
+      ids: ["a"]
+    - search: {label: "Note", properties: ["body"], query: "omega", topK: 50}
+      ids: ["m"]
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["n"]
+    - plain:
+        sqlite: "UPDATE {nodes} SET props = json_set(props, '$.body', 'alpha psi') WHERE props ->> '$.id' = 'a'"
+        cypher: "MATCH (n:Note {id: 'a'}) SET n.body = 'alpha psi'"
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["a", "n"]
+    - search: {label: "Note", properties: ["body"], query: "psi", topK: 50}
+      ids: ["a"]
+    - search: {label: "Note", properties: ["body"], query: "zeta", topK: 50}
+      ids: []
+    - plain:
+        sqlite: "INSERT INTO {nodes} (labels, props) VALUES ('[\"Note\"]', '{\"id\":\"p\",\"body\":\"psi psi\"}')"
+        cypher: "CREATE (:Note {id: 'p', body: 'psi psi'})"
+    - search: {label: "Note", properties: ["body"], query: "psi", topK: 50}
+      ids: ["a", "p"]
+    - plain:
+        sqlite: "DELETE FROM {nodes} WHERE props ->> '$.id' = 'n'"
+        cypher: "MATCH (n:Note {id: 'n'}) DETACH DELETE n"
+    - search: {label: "Note", properties: ["body"], query: "alpha", topK: 50}
+      ids: ["a"]
+    - search: {label: "Note", properties: ["body"], query: "beta", topK: 50}
+      ids: []
 
 # Neo4j's own ranking of a corpus, and how closely each other store's must agree with it.
 ranking:

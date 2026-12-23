@@ -16,7 +16,27 @@ export interface SearchSpec {
     /** The full-text indexes made before the graph is written, on every store but `oracle` and unindexed Postgres. */
     indexes: Index[];
     cases: SearchCase[];
+    /** A full-text index kept as its nodes are written, where the file's tag has it (liberation-data/drivine-cypher-spec#834). */
+    writes?: Writes;
     ranking: Ranking;
+}
+
+/**
+ * A step of `writes`: a `write`, Cypher; a `plain` write, SQL on SQLite (`{nodes}` the graph's node table), as a tool other
+ * than Drivine writes the store, and Cypher on every other store; or a `search`, which gives `ids`, in any order.
+ */
+export interface WriteStep {
+    write?: string;
+    plain?: { sqlite: string; cypher: string };
+    search?: Search;
+    ids?: string[];
+}
+
+/** A full-text index kept as its nodes are written: `index` made over the nodes `graph` writes, then each step in order. */
+export interface Writes {
+    graph: string;
+    index: Index;
+    steps: WriteStep[];
 }
 
 /** The stores a search runs on: `oracle` is Oracle with no full-text index made, `oracle-text` with it made. */
@@ -160,6 +180,64 @@ export function stepOf(entries: Record<string, any>): SearchStep {
     return step;
 }
 
+/**
+ * Reads a step of `writes`, refusing a key the runner doesn't know, a step that is not just one of a write, a plain write
+ * and a search, a plain write without both its statements, and ids given to anything but a search, or a search
+ * without them. Exported for the unit tests.
+ */
+export function writeStepOf(entries: Record<string, any>): WriteStep {
+    only(entries, ['write', 'plain', 'search', 'ids', 'note'], "A step of search.yaml's writes");
+    const where = JSON.stringify(entries);
+    if (['write', 'plain', 'search'].filter((it) => entries[it] !== undefined).length !== 1) {
+        throw new Error(`A step of search.yaml's writes is a write, a plain write or a search: ${where}`);
+    }
+    if ((entries.search !== undefined) !== (entries.ids !== undefined)) {
+        throw new Error(`A search of search.yaml's writes gives its ids, and only a search does: ${where}`);
+    }
+    if (entries.write !== undefined) {
+        if (typeof entries.write !== 'string') {
+            throw new Error(`A write of search.yaml's writes is a Cypher statement: ${where}`);
+        }
+        return { write: entries.write };
+    }
+    if (entries.plain !== undefined) {
+        only(entries.plain, ['sqlite', 'cypher'], "A plain write of search.yaml's writes");
+        if (typeof entries.plain.sqlite !== 'string' || typeof entries.plain.cypher !== 'string') {
+            throw new Error(`A plain write of search.yaml's writes gives its sqlite and its cypher: ${where}`);
+        }
+        return { plain: { sqlite: entries.plain.sqlite, cypher: entries.plain.cypher } };
+    }
+    if (!Array.isArray(entries.ids)) {
+        throw new Error(`A search of search.yaml's writes gives its ids as a list: ${where}`);
+    }
+    return { search: searchOf(entries.search), ids: [...entries.ids] };
+}
+
+/** Reads `writes`, refusing a key the runner doesn't know. Exported for the unit tests. */
+export function writesOf(entries: Record<string, any>): Writes {
+    only(entries, ['recorded', 'graph', 'index', 'steps'], "search.yaml's writes");
+    if (typeof entries.graph !== 'string' || !Array.isArray(entries.steps)) {
+        throw new Error("search.yaml's writes gives its graph and its steps");
+    }
+    return { graph: entries.graph, index: indexOf(entries.index), steps: entries.steps.map(writeStepOf) };
+}
+
+/**
+ * What a write step runs on `store`, and whether it is SQL: a plain write is SQLite's own, over `nodes`, the graph's node
+ * table, and Cypher on every other store.
+ */
+export function written(step: WriteStep, store: string, nodes: string): { statement: string; sql: boolean } {
+    if (step.write !== undefined) {
+        return { statement: step.write, sql: false };
+    }
+    if (step.plain === undefined) {
+        throw new Error('A search writes nothing');
+    }
+    return store === 'sqlite'
+        ? { statement: step.plain.sqlite.split('{nodes}').join(nodes), sql: true }
+        : { statement: step.plain.cypher, sql: false };
+}
+
 /** Whether `step` runs on `store`, by its name or a group it is in. */
 export function runsOn(step: SearchStep, store: string): boolean {
     return (step.only === undefined || named(step.only, store)) && !named(step.except ?? [], store);
@@ -253,11 +331,17 @@ export function readSearchSpec(): Record<string, any> {
 /** test/cypher/search.yaml, every key of it known to the runner. */
 export function loadSearchSpec(): SearchSpec {
     const content = readSearchSpec();
-    only(content, ['graph', 'indexes', 'cases', 'ranking'], 'search.yaml');
+    return searchSpecOf(content);
+}
+
+/** search.yaml's content, every key of it known to the runner: `writes` where the file's tag has it. */
+export function searchSpecOf(content: Record<string, any>): SearchSpec {
+    only(content, ['graph', 'indexes', 'cases', 'writes', 'ranking'], 'search.yaml');
     return {
         graph: content.graph,
         indexes: content.indexes.map(indexOf),
         cases: content.cases.map(caseOf),
+        ...(content.writes !== undefined ? { writes: writesOf(content.writes) } : {}),
         ranking: rankingOf(content.ranking)
     };
 }
@@ -295,15 +379,10 @@ export const HELD: Record<string, Hold[]> = {
 
 /**
  * The steps search.yaml's `today` says a store fails that Drivine for TypeScript passes, and why: they are checked as any
- * other step is. With {@link HELD}, they are every step `today` names.
+ * other step is. With {@link HELD}, they are every step `today` names. None at this tag: the spec took out the `today`
+ * of "Several properties" on Memgraph, which Drivine for TypeScript passed (liberation-data/drivine4j#762).
  */
-export const NOT_HELD: Record<string, Hold[]> = {
-    // Memgraph indexes only the first property of a text index over several when another text index was made before
-    // it, as search.yaml's Doc index is (memgraph/memgraph#5353, liberation-data/drivine4j#762), so drivine4j holds
-    // these. Drivine for TypeScript makes a full-text index over several properties on Memgraph over the whole label
-    // (SchemaGrammar's Memgraph full-text index), which indexes every property, and passes them, as drivine-python does.
-    'Several properties': [{ issue: MEMGRAPH, on: ['memgraph'], steps: [1, 2, 3] }]
-};
+export const NOT_HELD: Record<string, Hold[]> = {};
 
 /** Each hold names a case and steps the file has, and stores or groups it runs on. */
 export function checkHolds(spec: SearchSpec, held: Record<string, Hold[]> = HELD): void {

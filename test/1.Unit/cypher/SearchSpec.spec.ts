@@ -12,12 +12,16 @@ import {
     NOT_HELD,
     rankingOf,
     readSearchSpec,
+    searchSpecOf,
     runsOn,
     SearchCase,
     SearchStep,
     stepOf,
     StoreFailed,
-    STORES
+    STORES,
+    writeStepOf,
+    writesOf,
+    written
 } from '../../cypher/SearchSpec';
 
 /**
@@ -214,5 +218,83 @@ describe('The search spec runner', () => {
             )
         );
         expect(holds.sort()).toEqual(today.sort());
+    });
+
+    describe("search.yaml's writes (liberation-data/drivine-cypher-spec#834)", () => {
+        const plain = { sqlite: 'DELETE FROM {nodes} WHERE 1 = 0', cypher: 'MATCH (n:Note) DELETE n' };
+
+        it('should read the file’s writes: a graph, a full-text index, and writes, plain writes and searches in turn', () => {
+            const writes = spec.writes!;
+            expect(writes).toBeDefined();
+            expect(writes.index).toEqual({ label: 'Note', properties: ['body'] });
+            expect(writes.graph).toContain(':Note');
+            const kinds = new Set(writes.steps.map((it) => Object.keys(it).sort().join(',')));
+            expect(kinds).toEqual(new Set(['write', 'plain', 'ids,search']));
+            // The first step searches the graph as written, before any write.
+            expect(writes.steps[0].search).toBeDefined();
+            expect(writes.steps.filter((it) => it.search).every((it) => Array.isArray(it.ids))).toBe(true);
+        });
+
+        it('should read a file without writes, as a tag before them is', () => {
+            const before: Record<string, any> = { ...readSearchSpec() };
+            delete before.writes;
+            expect(searchSpecOf(before).writes).toBeUndefined();
+        });
+
+        it('should refuse a key of writes, of its steps or of a plain write that the runner doesn’t read', () => {
+            const entries = readSearchSpec().writes;
+            expect(() => writesOf({ ...entries, extra: 1 })).toThrow(
+                /writes has keys the runner doesn't read: \["extra"\]/
+            );
+            expect(() => writeStepOf({ write: 'CREATE (:Note)', at: 1 })).toThrow(
+                /A step of search.yaml's writes has keys the runner doesn't read: \["at"\]/
+            );
+            expect(() => writeStepOf({ plain: { ...plain, oracle: 'x' } })).toThrow(
+                /A plain write of search.yaml's writes has keys the runner doesn't read: \["oracle"\]/
+            );
+            expect(() => writesOf({ ...entries, index: { ...entries.index, kind: 'RANGE_INDEX' } })).toThrow(
+                /full-text indexes alone/
+            );
+        });
+
+        it('should refuse a step that is not just one of a write, a plain write and a search', () => {
+            expect(() => writeStepOf({})).toThrow(/is a write, a plain write or a search/);
+            expect(() => writeStepOf({ write: 'CREATE (:Note)', plain })).toThrow(
+                /is a write, a plain write or a search/
+            );
+            expect(() => writeStepOf({ write: 'CREATE (:Note)', search, ids: [] })).toThrow(
+                /is a write, a plain write or a search/
+            );
+        });
+
+        it('should refuse a search without its ids, ids without a search, and a plain write without both statements', () => {
+            expect(() => writeStepOf({ search })).toThrow(/gives its ids, and only a search does/);
+            expect(() => writeStepOf({ write: 'CREATE (:Note)', ids: [] })).toThrow(/only a search does/);
+            expect(() => writeStepOf({ search, ids: 'a' })).toThrow(/ids as a list/);
+            expect(() => writeStepOf({ plain: { sqlite: plain.sqlite } })).toThrow(/gives its sqlite and its cypher/);
+            expect(() => writeStepOf({ write: 3 })).toThrow(/is a Cypher statement/);
+            expect(() => writeStepOf({ search: { ...search, limit: 1 }, ids: [] })).toThrow(
+                /doesn't read: \["limit"\]/
+            );
+            expect(writeStepOf({ search, ids: ['b', 'a'], note: 'not read' })).toEqual({ search, ids: ['b', 'a'] });
+        });
+
+        it("should run a plain write as SQLite's SQL over the graph's node table there, and as Cypher elsewhere", () => {
+            const step = writeStepOf({
+                plain: { ...plain, sqlite: 'UPDATE {nodes} SET props = props; DELETE FROM {nodes}' }
+            });
+            expect(written(step, 'sqlite', 'search_node')).toEqual({
+                statement: 'UPDATE search_node SET props = props; DELETE FROM search_node',
+                sql: true
+            });
+            for (const store of STORES.filter((it) => it !== 'sqlite')) {
+                expect(written(step, store, 'search_node')).toEqual({ statement: plain.cypher, sql: false });
+            }
+            expect(written(writeStepOf({ write: 'CREATE (:Note)' }), 'sqlite', 'search_node')).toEqual({
+                statement: 'CREATE (:Note)',
+                sql: false
+            });
+            expect(() => written(writeStepOf({ search, ids: [] }), 'sqlite', 'search_node')).toThrow(/writes nothing/);
+        });
     });
 });

@@ -2,7 +2,7 @@ import { DrivineError } from '@/DrivineError';
 import { QuerySpecification } from '@/query/QuerySpecification';
 
 /** The store layout the module's statements mark a graph with, as the node table's comment names it. */
-export const STORE_LAYOUT = 'drivine:19';
+export const STORE_LAYOUT = 'drivine:21';
 
 /**
  * What a store made by an earlier version needs, and how to give it, for the store layout {@link STORE_LAYOUT}: the page

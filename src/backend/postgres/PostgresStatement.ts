@@ -1,4 +1,4 @@
-import { GraphStatement } from '@/backend/GraphStatement';
+import { FullTextCatchUp, GraphStatement } from '@/backend/GraphStatement';
 import { QuerySpecification } from '@/query/QuerySpecification';
 
 /**
@@ -9,16 +9,20 @@ import { QuerySpecification } from '@/query/QuerySpecification';
 export class PostgresStatement extends GraphStatement {
     /** The statement, its rows read as a Postgres backend's are. */
     static of(statement: GraphStatement): PostgresStatement {
-        return new PostgresStatement(statement.text, statement.bindings);
+        return new PostgresStatement(statement.text, statement.bindings, undefined, statement.catchUp);
     }
 
-    /** @param idKey what the id given as `$id` is bound as: see keyingId. Unset, it is bound as it is given. */
+    /**
+     * @param idKey what the id given as `$id` is bound as: see keyingId. Unset, it is bound as it is given.
+     * @param catchUp what a SQLite full-text search runs first, where it reads its FTS5 table (see FullTextCatchUp)
+     */
     constructor(
         text: string,
         bindings: Record<string, any> = {},
-        private readonly idKey?: (id: unknown) => string
+        private readonly idKey?: (id: unknown) => string,
+        catchUp?: FullTextCatchUp
     ) {
-        super(text, bindings);
+        super(text, bindings, undefined, catchUp);
     }
 
     spec<T>(more: Record<string, any> = {}): QuerySpecification<T> {

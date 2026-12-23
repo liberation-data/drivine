@@ -10,7 +10,7 @@ The same models, queries and DSL run on each graph store. Switch the engine with
 | Oracle 23.9 or later | `ORACLE` | yes | full | vector, Oracle Text |
 | Amazon Neptune | `NEPTUNE` | no: `PersistenceManager` only | full | no |
 | Postgres 14 or later | `POSTGRES` | yes | full | vector (pgvector), full-text |
-| SQLite 3.53.2 or later (3.45 without Cypher) | `SQLITE` | yes | one writer at a time | vector and full-text, by reading every node |
+| SQLite 3.53.2 or later (3.45 without Cypher) | `SQLITE` | yes | one writer at a time | vector, by reading every node; full-text (FTS5) |
 
 ### Neo4j
 
@@ -482,9 +482,19 @@ Notes:
 - A range index or a uniqueness constraint is a partial index, for the nodes of the label, over the property's class
   and key as store layout 2 holds it (a temporal value's kind and sort key, any other value as `->>` reads it), so a
   value is equal only to one of its kind.
-  A vector or a full-text index is recorded and not made: `loadNearest` measures every node of the label that holds an
-  embedding of the vector's size, and `loadMatching` reads every node of the label and scores by BM25, as Postgres
-  does.
+  A vector index is recorded and not made: `loadNearest` measures every node of the label that holds an embedding of
+  the vector's size. A full-text index is an FTS5 table of its label's nodes' words, with its vocabulary, and the
+  label's count of nodes and total length, which `loadMatching` scores from by BM25, as Postgres does, and as it would
+  score every node of the label, to the last bit. The node table's triggers only queue each node written, so a search
+  first catches the table up with the queued nodes, then reads it, both in one snapshot of the file, in a transaction of
+  its own or a savepoint inside yours; it runs no catch-up where nothing is queued, so a read-only connection still
+  reads the index. Where the catch-up can't write, on a connection that may only read, or where another connection
+  holds the write lock or has written since the search's snapshot began, it doesn't wait: the search reads every node of
+  the label instead, slower and never stale, and the next search catches up. A cursor, which can't catch the table up,
+  reads every node of the label in the same way. After a bulk load, run one search, or `ensure` the index, before serving: the first catches the table up with
+  every node written since, at about 37 µs a node. A full-text index made by an earlier version is a record alone, and
+  a search of it reads every node of the label, as one with no index made
+  ([drivine-cypher-spec#834](https://github.com/liberation-data/drivine-cypher-spec/issues/834)).
 - `=~` and `matches` take Java's regular expression, matched against the whole value and read as Java reads it with
   `UNICODE_CHARACTER_CLASS`: SQLite's `regexp` is the shared compiler's matcher, on every runtime, Node and the browser
   bundle alike, not JavaScript's `RegExp`. So `\w`, `\d`, `\b` and `\s` are Unicode's, as on drivine4j, a class's `&&`

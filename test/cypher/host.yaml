@@ -684,6 +684,54 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_fts_words"
+    description: "drivine_fts_words(text) is what a full-text index's FTS5 side table holds of a node's text, its indexed properties' text joined as a search joins it: each word as a full-text query's term reads words, lower-cased, written as the lower-case hex of its UTF-8, separated by single spaces, so that no FTS5 tokenizer splits or folds it (liberation-data/drivine-cypher-spec#834). The module's FullTextSearch.words gives it, and each library registers it. No compiled statement calls it: a library calls it itself, in a full-text index's catch-up before a search (SqliteSql.fullTextCatchUp), so its case pairs no store case. A SQLite store with a full-text index needs SQLite 3.43 or later, built with FTS5, of every library and tool that writes it: its FTS5 table is made with contentless_delete, and a node table's trigger deletes from it as a node of the index's label is written (liberation-data/drivine-cypher-spec#834). An older SQLite, or one without FTS5, fails at ensure, and fails each write to the node table that a trigger fires on, of a node of any label, as SQLite reads the FTS5 table when it prepares the write."
+    pairs: {}
+    steps:
+      - function: "drivine_fts_words"
+        args: ["kiwi"]
+        result: "6b697769"
+      - note: "Lower-cased as Java's toLowerCase(Locale.ROOT); a word is letters (Alphabetic), decimal digits and underscores, so snake_case is one word."
+        function: "drivine_fts_words"
+        args: ["Graph DATABASES, snake_case"]
+        result: "6772617068 646174616261736573 736e616b655f63617365"
+      - function: "drivine_fts_words"
+        args: ["École normale"]
+        result: "c3a9636f6c65 6e6f726d616c65"
+      - note: "İ lowers to i and a combining dot above, which is no letter, so the word splits there, as a term's expression splits it."
+        function: "drivine_fts_words"
+        args: ["İstanbul"]
+        result: "69 7374616e62756c"
+      - note: "ß is lowered as itself, not to ss."
+        function: "drivine_fts_words"
+        args: ["STRASSE straße"]
+        result: "73747261737365 73747261c39f65"
+      - function: "drivine_fts_words"
+        args: ["part PN-4471-B in stock"]
+        result: "70617274 706e 34343731 62 696e 73746f636b"
+      - note: "A Hindi word keeps its vowel signs; Arabic-Indic digits are digits."
+        function: "drivine_fts_words"
+        args: ["एक किताब page ٣٤"]
+        result: "e0a48fe0a495 e0a495e0a4bfe0a4a4e0a4bee0a4ac 70616765 d9a3d9a4"
+      - note: "An emoji is no word."
+        function: "drivine_fts_words"
+        args: ["kiwi 😀 tart"]
+        result: "6b697769 74617274"
+      - note: "A final sigma lowers to ς."
+        function: "drivine_fts_words"
+        args: ["ΟΔΟΣ"]
+        result: "cebfceb4cebfcf82"
+      - function: "drivine_fts_words"
+        args: [" -- "]
+        result: ""
+      - function: "drivine_fts_words"
+        args: [""]
+        result: ""
+      - note: "Null has no words, the empty text."
+        function: "drivine_fts_words"
+        args: [null]
+        result: ""
+
   - name: "regexp"
     description: "regexp(pattern, text), which SQLite calls for its operator text REGEXP pattern, the pattern first, is 1 where the pattern, a regular expression as Java writes one, matches somewhere in the text, and 0 where it matches nowhere; null where either is null. Compiled SQL's patterns are written only with what every library's regular expressions read alike, and these steps pin it: ^ is the text's start and \\z its end, not before a line break that ends it; a class is written out, with \\t, \\n, \\f, \\r, \\xNN and \\uNNNN and ranges of them; [0-9] is ASCII's digits alone; a backslash makes a character of the syntax itself; groups, (?:\u2026), alternatives, ?, * and + and {m,n} repeat as Java's do; and a leading (?i) in =~'s group, (?:(?i)\u2026), matches ASCII's letters in either case. What the hosts read otherwise, compiled SQL does not lean on: see README.md."
     pairs:
@@ -1632,4 +1680,4 @@ cases:
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 9
+        result: 10

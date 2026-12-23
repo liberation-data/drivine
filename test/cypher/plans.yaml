@@ -6956,7 +6956,7 @@ cases:
               log:
                 - ["INFO", "SchemaManager", "Applying schema for owner 'schema' on 'default': 2 items (forceRecreate=false, versionChanged=false, version=null)"]
                 - ["WARN", "IndexManager", "{engine} VECTOR_INDEX on Chunk[embedding] is of another form than this version makes (form 2 expected, found form 0): it is kept and used as it is. SchemaManager.recreateAll(null) makes it again."]
-                - ["WARN", "IndexManager", "{engine} FULLTEXT_INDEX on Doc[title, body] is of another form than this version makes (form 2 expected, found form 0): it is kept and used as it is. SchemaManager.recreateAll(null) makes it again."]
+                - ["WARN", "IndexManager", "{engine} FULLTEXT_INDEX on Doc[title, body] is of another form than this version makes (form 3 expected, found form 0): it is kept and used as it is. SchemaManager.recreateAll(null) makes it again."]
                 - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 0 created, 2 already matching, 0 recreated, 0 needing attention"]
   - case: "30j"
     name: "A vector and a full-text index whose records say no form"

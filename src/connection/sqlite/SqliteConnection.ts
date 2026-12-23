@@ -11,11 +11,13 @@ import { SqliteSpecCompiler } from '@/connection/sqlite/SqliteSpecCompiler';
 import { SqliteCursor } from '@/connection/sqlite/SqliteCursor';
 import {
     refuseCompiledCypherOn,
+    sqliteContended,
     SqliteDatabase,
     SqliteValue,
     sqliteVersionOf,
     waitingOutLocks
 } from '@/connection/sqlite/SqliteDriver';
+import type { FullTextCatchUp } from '@/backend/GraphStatement';
 import { compiledSpecification } from '@/cypher/CompiledSpecification';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
@@ -40,6 +42,8 @@ export const LONG_LOCK_MILLIS = 5_000;
  * - The graph's `ensuring` text, many statements, makes the store when it is not all there (see SqliteGraph).
  * - A Cypher statement is refused on a SQLite before 3.53.2, where compiled Cypher is wrong or refused (see
  *   refuseCompiledCypherOn); plain SQL runs all the same.
+ * - A full-text search that reads its index's FTS5 table catches the table up first, its check, catch-up and read in
+ *   one snapshot (see searched); a cursor refuses one.
  */
 export class SqliteConnection implements Connection {
     private readonly logger = new DrivineLogger(SqliteConnection.name);
@@ -84,9 +88,10 @@ export class SqliteConnection implements Connection {
         }
         const compiled = new SqliteSpecCompiler(finalizedSpec).compile();
         const hrStart = timerStart();
-        const rows = await this.waitingOutLocks(() =>
-            this.db.prepare(compiled.statement).all(...bound(compiled.parameters))
-        );
+        const catchUp = cypher ? undefined : finalizedSpec._fullTextCatchUp;
+        const rows = catchUp
+            ? await this.searched(compiled, catchUp, () => new SqliteSpecCompiler(replanned(finalizedSpec)).compile())
+            : await this.waitingOutLocks(() => this.db.prepare(compiled.statement).all(...bound(compiled.parameters)));
         new StatementLogger(this.sessionId()).log(spec, hrStart);
         // Read into arrays of this realm: the driver's are its own, which a test's deep equality tells apart.
         // A whole number past 2^53 in a JSON row, compiled Cypher's or the object manager's own, is kept as a bigint (#741).
@@ -97,7 +102,12 @@ export class SqliteConnection implements Connection {
 
     async openCursor<T>(spec: CursorSpecification<T>): Promise<SqliteCursor<T>> {
         const finalizedSpec = spec.finalizedCopy('SQL');
-        const compiled = new SqliteSpecCompiler(finalizedSpec).compile();
+        // A cursor's statement isn't run by `searched`, which catches an FTS5 table up first: a search that would read
+        // the table is opened as the plan that reads no part of it, as a search that can't catch up is, slower but never
+        // stale.
+        const compiled = new SqliteSpecCompiler(
+            finalizedSpec._fullTextCatchUp ? replanned(finalizedSpec) : finalizedSpec
+        ).compile();
         const rows = this.db.prepare(compiled.statement).iterate(...bound(compiled.parameters));
         const json = compiled.statement.startsWith(JSON_ROWS);
         const cursor = new SqliteCursor<T>(
@@ -198,6 +208,92 @@ export class SqliteConnection implements Connection {
     }
 
     /**
+     * The rows of a full-text search that reads its index's FTS5 table, the table caught up first, as the shared module's
+     * plan asks (liberation-data/drivine-cypher-spec#834): `behind`, a read, says whether the node table's triggers have
+     * queued a node the table doesn't hold yet, and only then is the catch-up run, then the search. A statement that
+     * writes takes the file's write lock even where it writes nothing, so a catch-up run before every search would make
+     * each search a writer.
+     *
+     * All three read one snapshot of the file: they run in a transaction of the search's own, begun deferred before
+     * `behind` is read, or, within a caller's transaction, under a savepoint of the search's own. Run apart, `behind` and
+     * the search could read two states: a write landing between them that changes nothing a search reads still has a
+     * trigger take its node out of the FTS5 table and move the label's figures, and the search would miss a node the
+     * write never changed. So a node written after `behind` read the file isn't found by this search, nor half read; the
+     * next one finds it.
+     *
+     * The catch-up asks for the write lock without waiting for it (see caughtUp). Where it can't write (see cannotWrite),
+     * it is undone and `without()`, the search planned with no FTS5 table, which reads no part of the index, is run in
+     * its place in the same snapshot: slower, not stalled, and never stale. A caller's transaction goes on as it was.
+     * Where SQLite itself ended the transaction as the catch-up failed, the search's own is begun again and `without()`
+     * read in it, a consistent snapshot of the node table alone; a caller's transaction SQLite ended is gone, and the
+     * failure is raised, so as not to hide that. Any other failure undoes the search's transaction or savepoint, and is
+     * raised. Inside a caller's transaction, which Drivine begins `IMMEDIATE`, only a connection that can't write or
+     * `SQLITE_LOCKED` can stop the catch-up.
+     */
+    private async searched(
+        compiled: { statement: string; parameters: Record<string, SqliteValue> | SqliteValue[] },
+        catchUp: FullTextCatchUp,
+        without: () => { statement: string; parameters: Record<string, SqliteValue> | SqliteValue[] }
+    ): Promise<Record<string, SqliteValue>[]> {
+        const run = (it: typeof compiled): Record<string, SqliteValue>[] =>
+            this.db.prepare(it.statement).all(...bound(it.parameters));
+        if (this.inTransaction || this.db.isTransaction === true) {
+            this.db.exec(`SAVEPOINT ${SEARCH_SAVEPOINT}`);
+            try {
+                const rows = this.inOneSnapshot(catchUp, run, compiled, without, false);
+                this.db.exec(`RELEASE ${SEARCH_SAVEPOINT}`);
+                return rows;
+            } catch (e) {
+                // A failure SQLite rolls the whole transaction back for, as a full disk, leaves no savepoint to undo.
+                undone(this.db, SEARCH_SAVEPOINT);
+                throw e;
+            }
+        }
+        // Only the read of the snapshot, or its commit, waits for a lock, which a write-ahead log seldom has it do; each
+        // try is a transaction of its own, rolled back before the next.
+        return waitingOutLocks(() => {
+            this.db.exec('BEGIN DEFERRED');
+            try {
+                const rows = this.inOneSnapshot(catchUp, run, compiled, without, true);
+                this.db.exec('COMMIT');
+                return rows;
+            } catch (e) {
+                rolledBack(this.db);
+                throw e;
+            }
+        }, this.busyTimeoutMillis);
+    }
+
+    /** `searched`'s check, catch-up and search, in the transaction or savepoint it opened, its `own` or not. */
+    private inOneSnapshot<C>(
+        catchUp: FullTextCatchUp,
+        run: (it: C) => Record<string, SqliteValue>[],
+        compiled: C,
+        without: () => C,
+        own: boolean
+    ): Record<string, SqliteValue>[] {
+        if (!Number(Object.values(this.db.prepare(catchUp.behind).get() ?? {})[0] ?? 0)) {
+            return run(compiled);
+        }
+        const failure = caughtUp(this.db, catchUp.statements);
+        if (failure === undefined) {
+            return run(compiled);
+        }
+        if (!cannotWrite(failure.cause) || (failure.ended && !own)) {
+            throw failure.cause;
+        }
+        if (failure.ended) {
+            // SQLite ended the search's own transaction: `without()` reads in a new one, which `searched` commits.
+            this.db.exec('BEGIN DEFERRED');
+        }
+        this.logger.debug(
+            `A full-text index's catch-up couldn't write (${(failure.cause as Error)?.message}); the search reads no ` +
+                'FTS5 table.'
+        );
+        return run(without());
+    }
+
+    /**
      * Runs `statement`, again after a pause while SQLite turns it away because another connection holds the file's
      * lock, until the busy timeout has passed (see waitingOutLocks). Inside a transaction the lock is this connection's,
      * and nothing waits.
@@ -205,6 +301,104 @@ export class SqliteConnection implements Connection {
     private async waitingOutLocks<R>(statement: () => R): Promise<R> {
         return this.lockedAt !== undefined ? statement() : waitingOutLocks(statement, this.busyTimeoutMillis);
     }
+}
+
+/** The savepoint a full-text search that reads its FTS5 table runs under in a caller's transaction (see searched). */
+const SEARCH_SAVEPOINT = 'drivine_fts_search';
+
+/** The savepoint a full-text index's catch-up runs under, so one turned away is undone (see caughtUp). */
+const CATCH_UP_SAVEPOINT = 'drivine_fts_catch_up';
+
+/** SQLite's primary result codes for a locked file, a locked table and a file the connection may not write. */
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+const SQLITE_READONLY = 8;
+
+/** A catch-up that failed: what failed it, and whether SQLite ended the transaction it ran in as it did. */
+interface CatchUpFailure {
+    cause: unknown;
+    ended: boolean;
+}
+
+/**
+ * `statements` run under a savepoint of their own, taking the write lock without waiting for it: a busy timeout of 0
+ * for the catch-up alone, as each of Drivine's connections has (it waits for a lock by trying again, see
+ * waitingOutLocks), set and put back where a caller's statement set another. Undone where a statement fails, and the
+ * failure given back; undefined where it caught the table up.
+ */
+function caughtUp(db: SqliteDatabase, statements: string[]): CatchUpFailure | undefined {
+    db.exec(`SAVEPOINT ${CATCH_UP_SAVEPOINT}`);
+    const timeout = Number(Object.values(db.prepare('PRAGMA busy_timeout').get() ?? {})[0] ?? 0);
+    try {
+        if (timeout !== 0) {
+            db.exec('PRAGMA busy_timeout = 0');
+        }
+        try {
+            statements.forEach((it) => db.prepare(it).run());
+        } finally {
+            if (timeout !== 0) {
+                db.exec(`PRAGMA busy_timeout = ${timeout}`);
+            }
+        }
+    } catch (cause) {
+        return { cause, ended: !undone(db, CATCH_UP_SAVEPOINT) };
+    }
+    db.exec(`RELEASE ${CATCH_UP_SAVEPOINT}`);
+    return undefined;
+}
+
+/**
+ * Whether a catch-up failed because it can't write: a connection that may not write the file (`SQLITE_READONLY`),
+ * another holding the file's lock or a table (`SQLITE_BUSY`, `SQLITE_LOCKED`), or a snapshot of the file that is no
+ * longer its latest (`SQLITE_BUSY_SNAPSHOT`, whose primary code is `SQLITE_BUSY`). Told by the error's extended code,
+ * whose low byte is the primary code, or by its message where it has lost its code.
+ */
+function cannotWrite(failure: any): boolean {
+    if (typeof failure?.errcode === 'number') {
+        const code = failure.errcode & 0xff;
+        return code === SQLITE_BUSY || code === SQLITE_LOCKED || code === SQLITE_READONLY;
+    }
+    return sqliteContended(failure) || /attempt to write a readonly database/.test(failure?.message ?? '');
+}
+
+/**
+ * What was done since `savepoint` began undone, and the savepoint ended, so the transaction it is in goes on. False where
+ * there is no such savepoint, as SQLite ended the transaction it was in.
+ */
+function undone(db: SqliteDatabase, savepoint: string): boolean {
+    if (db.isTransaction === false) {
+        return false;
+    }
+    try {
+        db.exec(`ROLLBACK TO ${savepoint}`);
+        db.exec(`RELEASE ${savepoint}`);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** Rolls back the transaction open on `db`, where SQLite hasn't already: the failure that ended it is the one to give. */
+function rolledBack(db: SqliteDatabase): void {
+    try {
+        db.exec('ROLLBACK');
+    } catch {
+        // No transaction is active: SQLite rolled it back itself.
+    }
+}
+
+/**
+ * The full-text search `spec` planned with no FTS5 table, with its values: the caller's and the view's, which the search
+ * planned again binds alike, and its own.
+ */
+function replanned<T>(spec: QuerySpecification<T>): QuerySpecification<T> {
+    const without = spec._fullTextCatchUp!.without();
+    return new QuerySpecification<T>()
+        .withStatement({ text: without.text, language: 'SQL' })
+        .skip(spec._skip)
+        .limit(spec._limit)
+        .bind({ ...(spec.parameters as Record<string, any>), ...without.bindings })
+        .addPostProcessors(...spec.postProcessors);
 }
 
 /** The values a statement is run with: a list in turn, names as one map. */
