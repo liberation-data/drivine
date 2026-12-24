@@ -184,10 +184,11 @@ export const HELD: Record<string, Record<string, Hold[]>> = {
                 on: ['neo4j'],
                 mayPass: "Neo4j's scan order, which is the CREATE order on some containers"
             },
-            // keys() of a node, in the order Neo4j first saw its properties, which a store's history decides.
+            // keys() of a node, in the order Neo4j first saw its properties, which a store's history decides; the spec
+            // orders them at its next tag (drivine-cypher-spec#945).
             {
                 issue: 'drivine-cypher-spec#944',
-                steps: [15],
+                steps: [15, 29, 30],
                 on: ['neo4j'],
                 mayPass: 'the order Neo4j first saw the properties in, which the spec expects on some stores'
             }
