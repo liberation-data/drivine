@@ -11,7 +11,6 @@ import { procedures } from '@/connection/sqlite/SqliteCypherProcedure';
  */
 export const SqliteCypherFunctionNames = {
     CYPHER: 'drivine_cypher',
-    UPPER: 'drivine_upper',
     SPLIT: 'drivine_split',
     REVERSE: 'drivine_reverse',
     UUID: 'drivine_uuid',

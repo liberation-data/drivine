@@ -21,10 +21,10 @@ import { registerCypherFunctions, SqliteCypherFunctionNames } from '@/connection
  * - `drivine_epoch(text)` reads a moment as nanoseconds since the epoch, so moments compare exactly.
  *
  * Compiled Cypher calls the rest, by the names {@link SqliteCypherFunctionNames} gives (`CYPHER`, `FAIL` …), and the
- * shared compiler's own, `regexp` (SQLite's `REGEXP`) and `drivine_lower` among them: see registerCypherFunctions.
- * `drivine_lower` lowers text as Neo4j's `toLower()` and a full-text index do, as Java's `toLowerCase(Locale.ROOT)`
- * lowers it (drivine-cypher-spec#916): SQLite's own `lower` lowers only ASCII. Its name is kept here for the SQL that
- * calls it.
+ * shared compiler's own, `regexp` (SQLite's `REGEXP`), `drivine_lower` and `drivine_upper` among them: see
+ * registerCypherFunctions. `drivine_lower` lowers text as Neo4j's `toLower()` and a full-text index do, as Java's
+ * `toLowerCase(Locale.ROOT)` lowers it (drivine-cypher-spec#916): SQLite's own `lower` lowers only ASCII. Its name is
+ * kept here for the SQL that calls it, and `drivine_upper`'s, Cypher's `toUpper`, beside it (drivine-cypher-spec#919).
  *
  * A function that reads only its arguments is registered as deterministic, so SQLite may index an expression over it.
  * One that gives a count or a truth value gives an integer, as drivine4j's do: a JavaScript number SQLite holds as real.
@@ -36,6 +36,7 @@ export const SqliteFunctions = {
     SIMILARITY: 'drivine_similarity',
     REGEXP_COUNT: 'drivine_regexp_count',
     LOWER: 'drivine_lower',
+    UPPER: 'drivine_upper',
     EPOCH: 'drivine_epoch',
     ...SqliteCypherFunctionNames,
 

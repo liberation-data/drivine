@@ -63,10 +63,17 @@ describe('SqliteCypherFunctions', () => {
             expect(one('drivine_uuid() <> drivine_uuid()')).toEqual(n(1));
         });
 
+        it("raises by the module's drivine_upper, Neo4j's own JVM's tables, and not JavaScript's toUpperCase()", () => {
+            // U+A7CF, which JavaScript's Unicode raises and the module's leaves as it is (drivine-cypher-spec#919, #939).
+            expect('\uA7CF'.toUpperCase()).not.toEqual('\uA7CF');
+            expect(one(`drivine_upper('\uA7CF')`)).toEqual('\uA7CF');
+        });
+
         it("lowers as Unicode does, by the module's drivine_lower and not JavaScript's toLowerCase()", () => {
             expect(row(`SELECT drivine_lower('ÉCOLE'), drivine_lower(NULL)`)).toEqual(['école', null]);
             // U+A7CE, which JavaScript's Unicode lowers and the module's, Neo4j's own JVM's tables, leaves as it is
             // (drivine-cypher-spec#916, #939).
+            expect('\uA7CE'.toLowerCase()).not.toEqual('\uA7CE');
             expect(one(`drivine_lower('\uA7CE')`)).toEqual('\uA7CE');
         });
     });
