@@ -298,6 +298,9 @@ describe('@CaseInsensitive', () => {
             // The value is bound as given, and lowered by the store as the property is (#991).
             const unfilled = render((q: any) => ({ where: q.email.eqIgnoreCase('Ada@X.com') }), account, new Set());
             expect(unfilled.bindings).toEqual({ _q0: 'Ada@X.com' });
+            const contains = render((q: any) => ({ where: q.email.containsIgnoreCase('ADA') }), account, new Set());
+            expect(contains.where).toEqual('toLower(n.email) CONTAINS toLower($_q0)');
+            expect(contains.bindings).toEqual({ _q0: 'ADA' });
         });
 
         it("should rewrite a patch's condition too", () => {

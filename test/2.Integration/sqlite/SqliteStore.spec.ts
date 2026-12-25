@@ -396,6 +396,16 @@ describe('a SQLite store', () => {
             expect((await gom.load(Ticket, 't1'))!.openedAt).toEqual('2026-11-02T10:30:00.123Z');
         });
 
+        it("should find a name ignoring case by the module's drivine_lower on both sides, not JavaScript's lowering (#991)", async () => {
+            // U+A7CE, which JavaScript's Unicode lowers and the module's drivine_lower leaves as it is.
+            expect('\uA7CE'.toLowerCase()).not.toEqual('\uA7CE');
+            await gom.save(Object.assign(new Cafe(), { id: 'c1', name: '\uA7CEx Café' }));
+            const found = async (where: (q: any) => any): Promise<string[]> =>
+                (await gom.loadAll(Cafe, (q) => ({ where: where(q) }))).map((it) => it.id);
+            expect(await found((q) => q.name.eqIgnoreCase('\uA7CEX CAFÉ'))).toEqual(['c1']);
+            expect(await found((q) => q.name.containsIgnoreCase('\uA7CEX'))).toEqual(['c1']);
+        });
+
         // The DSL's filters, seeks and orders are the module's fragments (drivine-cypher-spec#235), which compare a
         // date by the tag layout 2 holds it as (#771).
         it('should compare, seek and patch a boolean and a date as a save stores them', async () => {
