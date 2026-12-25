@@ -112,13 +112,12 @@ describe('The Cypher compiler refuses', () => {
         });
     });
 
-    it('toString() of a list whose items are all of one kind, as Neo4j refuses it', () => {
-        // drivine4j's #349: Postgres gave the list's JSON text, and Oracle null. Neo4j writes a map and a list of items of
-        // more than one kind (the spec's toString cases), and refuses a list of one. The spec's refusals hold the rest.
+    it('toString() of a list of any items, as Neo4j 2026.11 writes it', () => {
+        // drivine4j's #349: Postgres gave the list's JSON text, and Oracle null. Neo4j 2026.11 writes a list whose items
+        // are all of one kind too, as it writes a map and a list of mixed items (drivine-cypher-spec#899): the spec's
+        // "toString of a list or a map" pins what each store gives, and its refusals hold what is still refused.
         compilers.forEach(([, compiler]) => {
-            expect(() => compiler().compile('WITH [1, 2] AS l RETURN toString(l)')).toThrow(
-                'toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j.'
-            );
+            compiler().compile('WITH [1, 2] AS l RETURN toString(l)');
             compiler().compile('RETURN toString({a: 1})');
             compiler().compile("RETURN toString([1, 'a'])");
             // A value whose kind the statement leaves open is compiled, as Neo4j plans it.

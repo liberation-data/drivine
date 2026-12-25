@@ -147,9 +147,10 @@ cases:
         cypher: "MATCH (a:Person {name: 'Keanu'})-[r:KNOWS]->(b) RETURN startNode(r) = a AS sa, endNode(r) = b AS eb"
         only: [neo4j, sql]
         rows: [[true, true]]
-      - cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() RETURN [labels(startNode(r)), startNode(r).born, endNode(r).born]"
+      - note: "labels() of a node lists its labels in the order Neo4j keeps them, which follows the order the store first met each label's name, so it differs between two stores of the same graph (liberation-data/drivine-cypher-spec#944): the start node's labels are read by their number and by one of them, and its born and the end node's in order."
+        cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() RETURN [size(labels(startNode(r))), 'Person' IN labels(startNode(r)), startNode(r).born, endNode(r).born]"
         only: [neo4j, sql]
-        rows: [[["Person", "CyTest"], 1964, 1967]]
+        rows: [[2, true, 1964, 1967]]
       - cypher: "MATCH ()-[r:KNOWS]->(:Person {name: 'Keanu'}) RETURN startNode(r).name AS s, endNode(r).name AS e"
         only: [neo4j, sql]
         rows: [["Laurence", "Keanu"]]
@@ -915,7 +916,7 @@ cases:
         rows: [4]
 
   - name: "A percentile's values and its percentile, tested as the statement runs"
-    description: "A value read from the store that is no number fails the statement as a row is read, as Neo4j fails it (22N01); so does a percentile given as null, or worked out out of [0, 1], beside a number (22N37, 22N03): Neo4j reads the percentile at a group's first number, so over no number each gives null. A percentile worked out of constants alone is read as any other (drivine-cypher-spec#784). A percentile of NaN picks the first number, as Neo4j casts NaN to 0, where the SQL stores refused or failed it; and a product of the interpolation that rounds to 0 is 0, where Postgres failed it."
+    description: "A value read from the store that is no number fails the statement as a row is read, as Neo4j fails it (22N01); so does a percentile given as null, or worked out out of [0, 1], beside a number (22N37, 22N03): Neo4j reads the percentile at a group's first number, so over no number each gives null. A percentile worked out of constants alone is read as any other (drivine-cypher-spec#784). A percentile of NaN fails as a row is read, as Neo4j 2026.11.0 fails it, and over no number is null (liberation-data/drivine-cypher-spec#899); and a product of the interpolation that rounds to 0 is 0, where Postgres failed it."
     steps:
       - cypher: "MATCH (c:Code) RETURN percentileDisc(c.code, 0.5) AS d"
         only: [neo4j, sql]
@@ -946,18 +947,28 @@ cases:
         parameters: {a: 0.75}
         only: [neo4j, sql]
         rows: [null]
-      - note: "A percentile of NaN is no failure: Neo4j casts its places to int, NaN to 0, so it picks the first number, as it is."
+      - note: "A percentile of NaN fails as a row is read, as Neo4j 2026.11.0 fails it (\"Invalid input 'NaN' is not a valid argument, must be a number in the range 0.0 to 1.0\"), as it fails null and 1.5, given or worked out (liberation-data/drivine-cypher-spec#899). Neo4j 2026.10.1 cast its places to int, NaN to 0, so it picked the first number, [[1, 1]] here, as the SQL stores did."
         cypher: "UNWIND [3, 1, 2] AS x RETURN percentileDisc(x, $p) AS d, percentileCont(x, $p) AS c"
         parameters: {p: {$float: "NaN"}}
         only: [neo4j, sql]
-        rows: [[1, 1]]
-      - cypher: "UNWIND [] AS x RETURN percentileDisc(x, $p) AS d"
+        error: true
+      - note: "Over no number it is null still, as any percentile is, Neo4j reading it at the first."
+        cypher: "UNWIND [] AS x RETURN percentileDisc(x, $p) AS d"
         parameters: {p: {$float: "NaN"}}
         only: [neo4j, sql]
         rows: [null]
-      - cypher: "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, 0.0 / 0.0) AS d"
+      - note: "Worked out of constants, as Neo4j 2026.11.0 fails it; 2026.10.1 gave 1."
+        cypher: "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, 0.0 / 0.0) AS d"
         only: [neo4j, sql]
-        rows: [1]
+        error: true
+      - note: "percentileCont() of NaN worked out fails alike, and over only nulls it is null (#899)."
+        cypher: "UNWIND [1, 2, 3] AS x RETURN percentileCont(x, 0.0 / 0.0) AS c"
+        only: [sql]
+        error: true
+      - cypher: "UNWIND [null, null] AS x RETURN percentileCont(x, $p) AS c"
+        parameters: {p: {$float: "NaN"}}
+        only: [sql]
+        rows: [null]
       - note: "Interpolated past a product that rounds to 0, which Postgres's float8 fails, as Java's doubles give it; and at a double's ends."
         cypher: "UNWIND [5e-324, 1e-323] AS x RETURN percentileCont(x, 0.5) AS a, percentileCont(x, 0.3) AS b"
         only: [neo4j, sql]
@@ -8042,20 +8053,21 @@ cases:
         rows: [[true, false]]
       - cypher: "MATCH (a:Person {name: 'Keanu'}), (b:Person {name: 'Carrie'}) WITH {x: a} AS m, a, b, 'x' AS k RETURN [m[k] = a, m[k] = b, m[k].name]"
         rows: [[true, false, "Keanu"]]
-      - note: "An entry read so, divided or taken % by an integer zero, or an integer zero read so dividing or taking % a float, fails, as a number read at run time does: Neo4j works out no entry as it plans (drivine4j#686)."
+      - note: "An entry read so that is a float, divided or taken % by an integer zero, or an integer zero read so dividing or taking % a float, is as by a float zero, as a number read at run time is: an infinity or NaN, Neo4j 2026.11.0's answer, where 2026.10.1 failed it (#899, drivine4j#686)."
         only: [neo4j, sql]
         cypher: "WITH {x: 3.0} AS m, 'x' AS k RETURN m[k] / 0"
-        error: true
+        rows: [{$float: "Infinity"}]
       - only: [neo4j, sql]
         cypher: "WITH {x: 5.0} AS m, 'x' AS k RETURN m[k] % 0"
-        error: true
+        rows: [{$float: "NaN"}]
       - only: [neo4j, sql]
         cypher: "WITH {z: 0} AS m, 'z' AS k RETURN 1.0 / m[k]"
-        error: true
+        rows: [{$float: "Infinity"}]
       - only: [neo4j, sql]
         cypher: "WITH {z: 0} AS m, 'z' AS k RETURN 5.0 % m[k]"
-        error: true
-      - only: [neo4j, sql]
+        rows: [{$float: "NaN"}]
+      - note: "An integer read so taken % by an integer zero fails still."
+        only: [neo4j, sql]
         cypher: "MATCH (p:Person {name: 'Keanu'}) WITH p, 'born' AS k RETURN p[k] % 0"
         error: true
       - note: "An entry that is a float zero is a float still: taken % by it is NaN."
@@ -8219,7 +8231,7 @@ cases:
         rows: [["2.5", "3", "a", "4.0"]]
 
   - name: "toString() of a list or a map"
-    description: "toString() of a list of items of many kinds, or of a map, that the statement makes is its text, as Neo4j's Cypher 25 writes it, where the SQL stores refused it (liberation-data/drivine4j#420): each item as toString() writes it, a text without quotes, null as null, after ', ', and each entry as key: value, in the order of the keys' code points, as Neo4j orders them, not as written. A list Neo4j types as narrower than List<Any>, of items of one kind or collect() of a property, is refused, as Neo4j refuses it (see \"toString of a list or a map\")."
+    description: "toString() of a list, or of a map, is its text, as Neo4j's Cypher 25 writes it, where the SQL stores refused it (liberation-data/drivine4j#420): each item as toString() writes it, a text without quotes, null as null, after ', ', and each entry as key: value, in the order of the keys' code points, as Neo4j orders them, not as written. Neo4j 2026.10 refused a list it typed as narrower than List<Any>, of items of one kind or collect() of a property, and the SQL stores did too; Neo4j 2026.11 gives its text, as they do now (see \"toString of a list or a map\", liberation-data/drivine-cypher-spec#899)."
     steps:
       - note: "Neo4j 2026.10.1 gives these three."
         cypher: "RETURN [toString([1, 'a']), size(toString([1, 'a'])), toString({a: 1, b: 'x'}), toString([1.0, true, null])]"
@@ -8229,13 +8241,10 @@ cases:
         rows: [["[[1, x], {k: [true, 2.5]}, [], {}]", "[]", "{}", "{a: 2, b: 1}"]]
       - cypher: "RETURN toString({b: 'x', a: [{d: 1, c: 2.5}], c: null})"
         rows: ["{a: [{c: 2.5, d: 1}], b: x, c: null}"]
-      - note: "Neo4j 2026.10.1 refuses toString() of collect() of a property when it plans the statement, as it types it a list of one kind or another, never List<Any>: Type mismatch: expected … List<Any> … but was List<Boolean>, List<Float>, … (liberation-data/drivine-cypher-spec#296). A SQL store gave its text."
-        only: [neo4j]
+      - note: "Neo4j 2026.10.1 refused toString() of collect() of a property when it planned the statement, as it typed it a list of one kind or another, never List<Any> (liberation-data/drivine-cypher-spec#296), and the SQL stores refused it as it did. Neo4j 2026.11 gives its text (captured)."
+        only: [neo4j, sql]
         cypher: "MATCH (p:Person) WITH p ORDER BY p.name RETURN toString(collect(p.born))"
-        error: true
-      - only: [sql]
-        cypher: "MATCH (p:Person) WITH p ORDER BY p.name RETURN toString(collect(p.born))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
+        rows: ["[1967, 1964, 1961]"]
       - note: "Neo4j 2026.10.1 gives these: a null is of no one kind, nor is a property, so a list of them is of any items."
         cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN [toString([null, null]), toString([1, null]), toString([p.born, p.born])]"
         rows: [["[null, null]", "[1, null]", "[1964, 1964]"]]
@@ -8262,13 +8271,10 @@ cases:
         cypher: "WITH $m AS m RETURN toString(m.l)"
         parameters: {m: {l: [1, 2]}}
         rows: ["[1, 2]"]
-      - note: "Neo4j 2026.10.1 gives a map read as the statement runs as its text (captured). A SQL store doesn't know its keys when compiling, and fails by name as the statement runs (liberation-data/drivine-cypher-spec#301), where it gave its JSON text."
-        only: [neo4j]
+      - note: "Neo4j gives a map read as the statement runs as its text (captured on 2026.10.1 and 2026.11). A SQL store doesn't know its keys when compiling, and writes it entry by entry as the statement runs, in the order of their code points (liberation-data/drivine-cypher-spec#301), where it failed by name."
+        only: [neo4j, sql]
         cypher: "WITH {a: {b: 1}} AS m RETURN toString(m.a)"
         rows: ["{b: 1}"]
-      - only: [sql]
-        cypher: "WITH {a: {b: 1}} AS m RETURN toString(m.a)"
-        error: true
       - note: "Neo4j 2026.10.1 gives these, lists of items of more than one kind (liberation-data/drivine-cypher-spec#296): tail(), a slice and reverse() of one, and two lists joined by + whose items are of two kinds."
         cypher: "RETURN [toString([true, 1]), toString([[1], 1]), toString([{a: 1}, 1]), toString(tail([1, 'a', 2])), toString([1, 'a', 2][0..2]), toString(reverse([1, 'a'])), toString([1] + ['a'])]"
         rows: [["[true, 1]", "[[1], 1]", "[{a: 1}, 1]", "[a, 2]", "[1, a]", "[a, 1]", "[1, a]"]]
@@ -8283,8 +8289,8 @@ cases:
         cypher: "RETURN toString([x IN $l | x])"
         parameters: {l: [1, 2]}
         rows: ["[1, 2]"]
-      - note: "Neo4j 2026.10.1 gives these (liberation-data/drivine-cypher-spec#296). A SQL store refuses a list that holds a temporal value by name (see refusals.yaml)."
-        only: [neo4j]
+      - note: "Neo4j gives these (liberation-data/drivine-cypher-spec#296), and a SQL store too: a temporal value in a list is its text."
+        only: [neo4j, sql]
         cypher: "RETURN [toString([date('2024-01-02'), 1]), toString(coalesce([1, 'a'], [2]))]"
         rows: [["[2024-01-02, 1]", "[1, a]"]]
       - note: "coalesce() of lists, one of whose items are of two kinds, and coalesce() with a null among its arguments, Neo4j 2026.10.1 gives as lists of any items (liberation-data/drivine-cypher-spec#296). A SQL store leaves coalesce()'s kind open, and writes it as a list, item by item, as the statement runs (liberation-data/drivine-cypher-spec#297)."
@@ -8294,8 +8300,8 @@ cases:
       - note: "Neo4j 2026.10.1 gives a CASE one of whose values is a list of any items as a list of any items (liberation-data/drivine-cypher-spec#296)."
         cypher: "RETURN toString(CASE WHEN true THEN [1, 2] ELSE [1, 'a'] END)"
         rows: ["[1, 2]"]
-      - note: "Neo4j 2026.10.1 gives a map a WITH binds as it gives one written; a SQL store refuses it by name, as it knows no keys of it when compiling (see refusals.yaml)."
-        only: [neo4j]
+      - note: "Neo4j gives a map a WITH binds as it gives one written; a SQL store writes it entry by entry as the statement runs, as it knows no keys of it when compiling (#301)."
+        only: [neo4j, sql]
         cypher: "WITH {a: 1} AS m RETURN toString(m)"
         rows: ["{a: 1}"]
 
@@ -8327,13 +8333,10 @@ cases:
         only: [neo4j, sql]
         cypher: "UNWIND [[1, 'a'], 2, ['x', [2, 'y']], [1.0, null], [date('2024-02-29')]] AS x RETURN toString(x)"
         rows: ["[1, a]", "2", "[x, [2, y]]", "[1.0, null]", "[2024-02-29]"]
-      - note: "A map in a list of open kind: Neo4j writes it, as it writes toString([{a: 1}, 1]) (\"Lists, conversions and text tests\"); a SQL store fails by name, in the store's function on Postgres and Oracle, as a map's keys aren't known to its SQL (#301)."
-        only: [neo4j]
+      - note: "A map in a list of open kind: Neo4j writes it, as it writes toString([{a: 1}, 1]) (\"Lists, conversions and text tests\"), and so does a SQL store, entry by entry as it runs, in the store's function on Postgres and Oracle and SQLite's drivine_list_text (#301, #899)."
+        only: [neo4j, sql]
         cypher: "UNWIND [[1, {a: 1}], 2] AS x RETURN toString(x)"
         rows: ["[1, {a: 1}]", "2"]
-      - only: [sql]
-        cypher: "UNWIND [[1, {a: 1}], 2] AS x RETURN toString(x)"
-        error: true
 
   - name: "A walk sorted in a WITH"
     description: "A walk sorted by an expression of where it ends in a WITH, skipped and limited, keeps that order in the query that reads it."
@@ -9401,7 +9404,7 @@ cases:
         rows: [[{$float: "Infinity"}, {$float: "Infinity"}]]
 
   - name: "NaN worked out"
-    description: "0.0 / 0.0 is NaN and 1.0 / 0.0 an infinity, as Java has them, and so is a number divided or taken % by a float zero, or a text toFloat reads as one: NaN is equal to nothing, itself included (drivine4j#409, drivine4j#408, drivine4j#545), and so count(DISTINCT …), collect(DISTINCT …), WITH DISTINCT and RETURN DISTINCT, a projection's grouping keys and a statement's UNION without ALL keep each NaN apart, though they compare a list or a map holding one as any other. A number divided or taken % by an integer zero fails, except a float divided or taken % by an integer zero where both are written in the statement, which Neo4j works out as it plans, as Java does: 1.0 / 0 is Infinity and 5.0 % 0 NaN, while 1 / 0 fails."
+    description: "0.0 / 0.0 is NaN and 1.0 / 0.0 an infinity, as Java has them, and so is a number divided or taken % by a float zero, or a text toFloat reads as one: NaN is equal to nothing, itself included (drivine4j#409, drivine4j#408, drivine4j#545), and so count(DISTINCT …), collect(DISTINCT …), WITH DISTINCT and RETURN DISTINCT, a projection's grouping keys and a statement's UNION without ALL keep each NaN apart, though they compare a list or a map holding one as any other. An integer divided or taken % by an integer zero fails, while a float, NaN or an infinity divided or taken % by one is as by a float zero, as Java has it: 1.0 / 0 is Infinity and 5.0 % 0 NaN, while 1 / 0 fails. Neo4j 2026.11.0 works that out as the statement runs, where 2026.10.1 failed it and gave it only where both were written in the statement, which it works out as it plans (#899)."
     steps:
       - cypher: "RETURN [0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0]"
         rows: [[{$float: "NaN"}, {$float: "Infinity"}, {$float: "-Infinity"}]]
@@ -9436,83 +9439,94 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN 0.0 / 0"
         rows: [{$float: "NaN"}]
-      - note: "A float divided by an integer zero worked out as the statement runs fails, as on Neo4j (drivine4j#554, drivine4j#559). Memgraph and FalkorDB give the infinity, as for a float zero."
+      - note: "A float divided by an integer zero worked out as the statement runs is as by a float zero, an infinity, as Memgraph and FalkorDB give it: Neo4j 2026.11.0's answer, where 2026.10.1 failed it (#899, drivine4j#554, drivine4j#559)."
         only: [neo4j, sql]
         cypher: "WITH 3.0 AS x RETURN x / 0"
-        error: true
+        rows: [{$float: "Infinity"}]
       - only: [neo4j, sql]
         cypher: "RETURN $x / 0"
         parameters: {x: 3.0}
-        error: true
+        rows: [{$float: "Infinity"}]
       - only: [neo4j, sql]
         cypher: "RETURN 1.0 / $z"
         parameters: {z: 0}
-        error: true
+        rows: [{$float: "Infinity"}]
       - only: [neo4j, sql]
         cypher: "WITH 0 AS z RETURN 1.0 / z"
-        error: true
+        rows: [{$float: "Infinity"}]
       - only: [neo4j, sql]
         cypher: "UNWIND [3.0] AS x RETURN x / 0"
-        error: true
-      - note: "Read from a list, summed, ordered by or written to the graph too (drivine4j#559)."
+        rows: [{$float: "Infinity"}]
+      - note: "Read from a list, summed, ordered by or written to the graph too (#899, drivine4j#559)."
         only: [neo4j, sql]
         cypher: "WITH [3.0] AS l RETURN l[0] / 0"
-        error: true
+        rows: [{$float: "Infinity"}]
       - only: [neo4j, sql]
         cypher: "UNWIND [1.5, 2.5] AS x RETURN sum(x / 0)"
-        error: true
+        rows: [{$float: "Infinity"}]
       - only: [neo4j, sql]
         cypher: "UNWIND [1.5, 2.5] AS x RETURN x ORDER BY x / 0"
-        error: true
-      - only: [neo4j, sql]
+        unordered: true
+        rows: [1.5, 2.5]
+      - note: "Postgres's `jsonb` holds no infinity, so there a statement that writes one it works out fails, by a float zero as by an integer zero."
+        only: [neo4j, oracle, sqlite]
+        cypher: "CREATE (w:CyTest {a: $x / $z}) RETURN w.a"
+        parameters: {x: 3.0, z: 0}
+        rows: [{$float: "Infinity"}]
+      - only: [postgres]
         cypher: "CREATE (w:CyTest {a: $x / $z}) RETURN w.a"
         parameters: {x: 3.0, z: 0}
         error: true
-      - note: "pi() and e() are floats Neo4j doesn't work out as it plans, so divided by an integer zero they fail, as one at run time does (drivine4j#559)."
+      - only: [postgres]
+        cypher: "CREATE (w:CyTest {a: $x / 0.0}) RETURN w.a"
+        parameters: {x: 3.0}
+        error: true
+      - note: "pi() and e(), floats Neo4j doesn't work out as it plans, divided by an integer zero are an infinity too, as one at run time is (#899, drivine4j#559)."
         only: [neo4j, sql]
         cypher: "RETURN pi() / 0"
-        error: true
+        rows: [{$float: "Infinity"}]
       - only: [neo4j, sql]
         cypher: "RETURN e() / 0"
-        error: true
-      - note: "NaN and the infinities divided by an integer zero at run time fail too (drivine4j#554, drivine4j#559, drivine4j#687)."
+        rows: [{$float: "Infinity"}]
+      - note: "NaN and the infinities divided by an integer zero at run time are as by a float zero too (#899, drivine4j#554, drivine4j#559, drivine4j#687)."
         only: [neo4j, sql]
         cypher: "RETURN $x / $z"
         parameters: {x: {$float: "NaN"}, z: 0}
-        error: true
+        rows: [{$float: "NaN"}]
       - only: [neo4j, sql]
         cypher: "RETURN $x / $z"
         parameters: {x: {$float: "Infinity"}, z: 0}
-        error: true
-      - note: "Taken % by an integer zero at run time fails, a float as an integer, as on Neo4j (drivine4j#550, drivine4j#554). Memgraph and FalkorDB give NaN, as for a float zero."
+        rows: [{$float: "Infinity"}]
+      - note: "A float taken % by an integer zero at run time is NaN, as by a float zero, as Memgraph and FalkorDB give it: Neo4j 2026.11.0's answer, where 2026.10.1 failed it (#899, drivine4j#550, drivine4j#554)."
         only: [neo4j, sql]
         cypher: "RETURN 5.0 % $z"
         parameters: {z: 0}
-        error: true
+        rows: [{$float: "NaN"}]
       - only: [neo4j, sql]
         cypher: "WITH 0 AS z RETURN 5.0 % z"
-        error: true
+        rows: [{$float: "NaN"}]
       - only: [neo4j, sql]
         cypher: "UNWIND [5.0] AS x RETURN x % 0"
-        error: true
-      - only: [neo4j, sql]
+        rows: [{$float: "NaN"}]
+      - note: "An integer taken % by an integer zero at run time fails still (drivine4j#550, drivine4j#554)."
+        only: [neo4j, sql]
         cypher: "RETURN $x % $z"
         parameters: {x: 5, z: 0}
         error: true
-      - note: "NaN or an infinity taken % by an integer zero at run time fails too (drivine4j#550, drivine4j#554, drivine4j#687)."
+      - note: "NaN or an infinity taken % by an integer zero at run time is NaN (#899, drivine4j#550, drivine4j#554, drivine4j#687)."
         only: [neo4j, sql]
         cypher: "RETURN $x % $z"
         parameters: {x: {$float: "NaN"}, z: 0}
-        error: true
+        rows: [{$float: "NaN"}]
       - only: [neo4j, sql]
         cypher: "RETURN $x % $z"
         parameters: {x: {$float: "Infinity"}, z: 0}
-        error: true
+        rows: [{$float: "NaN"}]
       - only: [neo4j, sql]
         cypher: "RETURN $x % $z"
         parameters: {x: {$float: "-Infinity"}, z: 0}
-        error: true
-      - note: "In an aggregate and an ORDER BY too (drivine4j#550, drivine4j#554)."
+        rows: [{$float: "NaN"}]
+      - note: "An integer in an aggregate and an ORDER BY too (drivine4j#550, drivine4j#554)."
         only: [neo4j, sql]
         cypher: "UNWIND [1, 2] AS i RETURN sum(i % 0)"
         error: true
@@ -9533,13 +9547,13 @@ cases:
         cypher: "UNWIND [null] AS i RETURN [$x, sum(i % 0)]"
         parameters: {x: {$float: "NaN"}}
         rows: [[{$float: "NaN"}, 0]]
-      - note: "NaN worked out as the statement runs, divided or taken % by an integer zero, fails too (drivine4j#554, drivine4j#559, drivine4j#687)."
+      - note: "NaN worked out as the statement runs, divided or taken % by an integer zero, is NaN too (#899, drivine4j#554, drivine4j#559, drivine4j#687)."
         only: [neo4j, sql]
         cypher: "UNWIND [0.0 / 0.0] AS x WITH x, 0 AS z RETURN x / z"
-        error: true
+        rows: [{$float: "NaN"}]
       - only: [neo4j, sql]
         cypher: "UNWIND [0.0 / 0.0] AS x WITH x, 0 AS z RETURN x % z"
-        error: true
+        rows: [{$float: "NaN"}]
       - note: "NaN by a float zero is NaN still, and null by an integer zero null (drivine4j#687)."
         only: [neo4j, postgres]
         cypher: "RETURN [$x / $f, -$x / $f, $x % $f, $n / $z, $n % $z]"
@@ -9556,13 +9570,13 @@ cases:
       - only: [neo4j, sql]
         cypher: "RETURN [-5.0 % 0, 5.0 % -0, (5.0 + 0) % 0, 5.0 % (1 - 1)]"
         rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}]]
-      - note: "pi() and e() are floats Neo4j doesn't work out as it plans, so taken % by an integer zero they fail, as one at run time does (drivine4j#550, drivine4j#554)."
+      - note: "pi() and e(), floats Neo4j doesn't work out as it plans, taken % by an integer zero are NaN too, as one at run time is (#899, drivine4j#550, drivine4j#554)."
         only: [neo4j, sql]
         cypher: "RETURN pi() % 0"
-        error: true
+        rows: [{$float: "NaN"}]
       - only: [neo4j, sql]
         cypher: "RETURN e() % 0"
-        error: true
+        rows: [{$float: "NaN"}]
       - note: "An integer divided by an integer zero fails, written, given, bound, stored, summed, ordered by or written to the graph: SQLite gave null (drivine4j#554)."
         only: [neo4j, memgraph, falkordb, sql]
         cypher: "RETURN 1 / 0"
@@ -9749,7 +9763,7 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN [toFloat('NAN'), toFloat('Inf'), toFloat('INF'), toFloat('infinity'), toFloat('+inf'), toFloat('-inf'), toFloat('Infinityx'), toFloat('NaNd'), toFloat('Infinityd'), toFloat('- Infinity')]"
         rows: [[null, null, null, null, null, null, null, null, null, null]]
-      - note: "So such a spelling divided or taken % by an integer zero is null, as null is, where NaN fails (drivine4j#551, drivine4j#559)."
+      - note: "So such a spelling divided or taken % by an integer zero is null, as null is, where NaN is NaN (#899, drivine4j#551, drivine4j#559)."
         only: [neo4j, sql]
         cypher: "RETURN [toFloat('nan') / 0, toFloat('inf') % 0, toFloat('INFINITY') / 0]"
         rows: [[null, null, null]]
@@ -10483,293 +10497,211 @@ cases:
         error: "Two lists compared with <, <=, > or >= do not run on Oracle in the step of a reduce(): its function calls no function of the query's from SQL."
 
   - name: "toString of a list or a map"
-    description: "toString() of a list Neo4j types as narrower than List<Any> is refused, as Neo4j refuses it when it plans the statement: a list written of items of one kind, integers and floats both numbers, a list of lists or of maps, collect() of a property, a node or a list, a list of maps, nodes or relationships, a list keys(), labels(), split(), range(), nodes() or relationships() gives, a comprehension of items of one kind, a pattern comprehension, tail(), reverse() or a slice of such a list, head(), last() or an item [i] of a list of such lists, two such lists of one kind joined by + or given to coalesce(), a CASE each of whose values, its ELSE too, is such a list of one kind, a UNION's column each of whose queries gives such a list, or one a WITH binds (liberation-data/drivine-cypher-spec#296); of a map, its text (liberation-data/drivine4j#420); and of a value whose kind the statement leaves open, as a list with a property or a null among its items, it is run."
+    description: "toString() of any list is its text in Neo4j 2026.11's Cypher 25, as of a map (liberation-data/drivine4j#420): a list of items of one kind, written or given by collect(), keys(), labels(), split(), range(), nodes(), relationships(), a comprehension, a pattern comprehension, tail(), reverse(), a slice, +, coalesce(), head(), last(), an item [i], a CASE, a UNION's column or a WITH, which Neo4j 2026.10.1 refused when it planned the statement, as Cypher 5 still does, and the SQL stores refused as it did (liberation-data/drivine-cypher-spec#296, #899). Each item is written as toString() writes it; a temporal value as its text; a node as its labels, each after ':', in the order of their code points, between ( and ); a relationship as its type, [:KNOWS]; and a map, one a WITH binds, a parameter gives or n {.*} makes among them, entry by entry in the order of its keys' code points, which the SQL stores write as the statement runs (#301). A node or a relationship alone, and a map a WITH binds to a map projection or properties(), are written so too (writes.yaml's \"toString() of a node, a relationship and a map, as Neo4j 2026.11.0 writes them\"). A node or a relationship a form keeps no identity of, as a comprehension's projection or coalesce() does, a SQL store refuses by name (refusals.yaml)."
     steps:
-      - note: "Neo4j refuses both under Cypher 5. Neo4j 2026.10's default language, Cypher 25, gives toString({a: 1}) as '{a: 1}', and toString([1, 'a']) as '[1, a]' though it refuses toString([1, 2])."
+      - note: "Neo4j refuses both under Cypher 5, as Neo4j 2026.11 still does (captured): Type mismatch: expected Boolean, Float, Integer, Point, String, Duration, Date, Time, LocalTime, LocalDateTime or DateTime but was List<Integer>, and Map."
         only: [neo4j]
         cypher: "CYPHER 5 RETURN toString([1, 2])"
         error: true
       - only: [neo4j]
         cypher: "CYPHER 5 RETURN toString({a: 1})"
         error: true
-      - only: [neo4j]
+      - note: "Neo4j 2026.10.1 refused each of these when it planned them, as it typed each a list narrower than List<Any> (Type mismatch: expected …, List<Any>, Map, Node, Relationship or Path but was List<Integer>), and the SQL stores refused them as it did. Neo4j 2026.11 gives their text (captured), and so do the SQL stores: a float as Java writes a double, a temporal value as its text."
+        only: [neo4j, sql]
         cypher: "RETURN toString([1, 2])"
-        error: true
-      - only: [sql]
-        cypher: "RETURN toString([1, 2])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - note: "Neo4j 2026.10.1 refuses each of these when it plans them: Type mismatch: expected Boolean, Float, Integer, Point, String, …, List<Any>, Map, Node, Relationship or Path but was List<Integer>. A SQL store refused each of them, as it refused any list."
-        only: [neo4j]
+        rows: ["[1, 2]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString(['a', 'b'])"
-        error: true
-      - only: [neo4j]
+        rows: ["[a, b]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString([1.0E20, 0.001, -2.5, 1.0E-7])"
-        error: true
-      - only: [neo4j]
+        rows: ["[1.0E20, 0.001, -2.5, 1.0E-7]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString([date('2024-01-02')])"
-        error: true
-      - only: [neo4j]
+        rows: ["[2024-01-02]"]
+      - only: [neo4j, sql]
         cypher: "WITH [1, 2] AS l RETURN toString(l)"
-        error: true
-      - only: [neo4j]
+        rows: ["[1, 2]"]
+      - only: [neo4j, sql]
         cypher: "UNWIND [1964, 1967] AS b WITH collect(b) AS c RETURN toString(c)"
-        error: true
-      - only: [sql]
-        cypher: "RETURN toString(['a', 'b'])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString([1.0E20, 0.001, -2.5, 1.0E-7])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString([date('2024-01-02')])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "WITH [1, 2] AS l RETURN toString(l)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "UNWIND [1964, 1967] AS b WITH collect(b) AS c RETURN toString(c)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - note: "Neo4j 2026.10.1 refuses each of these when it plans them, as it types each a list narrower than List<Any>: of numbers, integers and floats alike, of lists of any items, of maps, collect() of a property, keys(), labels(), split(), range(), a comprehension, and an item unwound from a list of lists of integers (liberation-data/drivine-cypher-spec#296). A SQL store gave the text of some of them."
-        only: [neo4j]
+        rows: ["[1964, 1967]"]
+      - note: "Neo4j 2026.10.1 refused these too (liberation-data/drivine-cypher-spec#296): of numbers, integers and floats alike, of lists, of maps, collect() of a property, keys(), labels(), split(), range(), a comprehension, and an item unwound from a list of lists of integers. collect() keeps the order of its rows, which Neo4j reads a label's nodes in as it may, a fresh graph alike: a WITH … ORDER BY before it fixes it."
+        only: [neo4j, sql]
         cypher: "RETURN toString([1, 2.5])"
-        error: true
-      - only: [neo4j]
+        rows: ["[1, 2.5]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString([[1], ['a']])"
-        error: true
-      - only: [neo4j]
+        rows: ["[[1], [a]]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString([[1], [2]])"
-        error: true
-      - only: [neo4j]
+        rows: ["[[1], [2]]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString([{a: 1}, {b: 2}])"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (p:Person) WITH collect(p.name) AS c RETURN toString(c)"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (p:Person) RETURN toString(collect(DISTINCT p.born))"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString(keys(p))"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString(labels(p))"
-        error: true
-      - only: [neo4j]
+        rows: ["[{a: 1}, {b: 2}]"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WITH p ORDER BY p.name WITH collect(p.name) AS c RETURN toString(c)"
+        rows: ["[Carrie, Hugo, Keanu, Laurence]"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WITH p ORDER BY p.born RETURN toString(collect(DISTINCT p.born))"
+        rows: ["[1961, 1964, 1967]"]
+      - only: [neo4j, sql]
+        note: "keys() of a node lists its properties in the order Neo4j keeps them, which follows the order the store first met each property's name, not the order the CREATE wrote them, so it differs between two stores of the same graph (liberation-data/drivine-cypher-spec#944): the keys are ordered before collect()."
+        cypher: "MATCH (p:Person {name: 'Keanu'}) UNWIND keys(p) AS k WITH k ORDER BY k RETURN toString(collect(k))"
+        rows: ["[born, name]"]
+      - only: [neo4j, sql]
+        note: "labels() of a node lists its labels in the order Neo4j keeps them, which follows the order the store first met each label's name, so it differs between two stores of the same graph (liberation-data/drivine-cypher-spec#944): the labels are ordered before collect()."
+        cypher: "MATCH (p:Person {name: 'Keanu'}) UNWIND labels(p) AS l WITH l ORDER BY l RETURN toString(collect(l))"
+        rows: ["[CyTest, Person]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString(range(1, 3))"
-        error: true
-      - only: [neo4j]
+        rows: ["[1, 2, 3]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString(split('a,b', ','))"
-        error: true
-      - only: [neo4j]
+        rows: ["[a, b]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString([x IN [1, 2] | x])"
-        error: true
-      - only: [neo4j]
+        rows: ["[1, 2]"]
+      - only: [neo4j, sql]
         cypher: "UNWIND [[1], [2]] AS x RETURN toString(x)"
-        error: true
-      - only: [sql]
-        cypher: "RETURN toString([1, 2.5])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString([[1], ['a']])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString([[1], [2]])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString([{a: 1}, {b: 2}])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (p:Person) WITH collect(p.name) AS c RETURN toString(c)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (p:Person) RETURN toString(collect(DISTINCT p.born))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString(keys(p))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString(labels(p))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString(range(1, 3))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString(split('a,b', ','))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString([x IN [1, 2] | x])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "UNWIND [[1], [2]] AS x RETURN toString(x)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
+        rows: ["[1]", "[2]"]
+      - note: "A node is its labels, in the order of their code points, not as written ((:Person:CyTest) is (:CyTest:Person)), and a relationship its type; a SQL store reads them by the ids the list holds them by. Neo4j 2026.10.1 refused these too: nodes(), relationships(), a variable-length relationship and a pattern comprehension, tail() and a slice keep their list's kind."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'})-[r:KNOWS]->() RETURN toString([p, r])"
+        rows: ["[(:CyTest:Person), [:KNOWS]]"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([p, {a: 1}])"
+        rows: ["[(:CyTest:Person), {a: 1}]"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([p {}, p {.name}])"
+        rows: ["[{}, {name: Keanu}]"]
+      - only: [neo4j, sql]
+        cypher: "MATCH path = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN toString(nodes(path))"
+        rows: ["[(:CyTest:Person), (:CyTest:Person)]"]
+      - only: [neo4j, sql]
+        cypher: "MATCH path = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN toString(relationships(path))"
+        rows: ["[[:KNOWS]]"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS*]->() RETURN toString(r)"
+        rows: ["[[:KNOWS]]"]
+      - only: [neo4j, sql]
+        note: "A pattern comprehension gives its items in the order Neo4j walks the relationships, which differs between two stores of the same graph, so each here matches one movie, and the list is of two in a known order."
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([(p)-[:ACTED_IN]->(m) WHERE m.title = 'The Matrix' | m.title] + [(p)-[:ACTED_IN]->(m) WHERE m.title = 'Johnny Mnemonic' | m.title])"
+        rows: ["[The Matrix, Johnny Mnemonic]"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WITH p ORDER BY p.name RETURN toString(collect([p.born, 'x']))"
+        rows: ["[[1967, x], [null, x], [1964, x], [1961, x]]"]
+      - only: [neo4j, sql]
+        note: "keys() of a node of one property, Hugo, whose list has one order however the store met its properties' names (liberation-data/drivine-cypher-spec#944)."
+        cypher: "MATCH (p:Person {name: 'Hugo'}) RETURN toString([keys(p), keys(p)])"
+        rows: ["[[name], [name]]"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Hugo'}) WITH keys(p) AS k RETURN toString(k)"
+        rows: ["[name]"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([CASE WHEN p.born > 1960 THEN 'a' ELSE 'b' END, 'c'])"
+        rows: ["[a, c]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString([1.5, 2.5])"
+        rows: ["[1.5, 2.5]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString([x IN [1, 2] | x + 1])"
+        rows: ["[2, 3]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(tail([1, 2]))"
+        rows: ["[2]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString([1, 2][0..1])"
+        rows: ["[1]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString([1] + [2])"
+        rows: ["[1, 2]"]
+      - only: [neo4j, sql]
+        cypher: "CALL { RETURN [1, 2] AS l UNION RETURN [1.5] AS l } RETURN toString(l)"
+        unordered: true
+        rows: ["[1, 2]", "[1.5]"]
+      - only: [neo4j, sql]
+        cypher: "CALL { RETURN [1, 2] AS l UNION RETURN ['a'] AS l } RETURN toString(l)"
+        unordered: true
+        rows: ["[1, 2]", "[a]"]
+      - note: "A key, or a list collected, of a group whose key may hold a number: Postgres groups it first by its text, then by its value (drivine-cypher-spec#683), and the value read again is still of the kind it was."
+        only: [neo4j, sql]
+        cypher: "UNWIND [[1.5], [1.5]] AS l WITH l, count(*) AS c RETURN toString(l)"
+        rows: ["[1.5]"]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1.5, 2.5, 1.5] AS x WITH x, collect(x) AS c RETURN toString(c)"
+        unordered: true
+        rows: ["[1.5, 1.5]", "[2.5]"]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [[1], [2], [1]] AS l WITH l, collect(l[0]) AS c RETURN toString(c)"
+        unordered: true
+        rows: ["[1, 1]", "[2]"]
       - only: [neo4j, sql]
         cypher: "RETURN toString({a: 1})"
         rows: ["{a: 1}"]
       - cypher: "UNWIND [1, 'a'] AS x RETURN toString(x)"
         rows: ["1", "a"]
-      - note: "Neo4j 2026.10.1 refuses each of these too when it plans them (liberation-data/drivine-cypher-spec#296): a map, a node and a relationship are of one kind here, as it says List<Map>, List<Node>, List<Relationship>; nodes(), relationships(), a variable-length relationship and a pattern comprehension are narrower than List<Any>, as collect() is; tail() and a slice keep their list's kind (and reverse(), below), two lists of one kind joined by + are of it, and a UNION's column is narrower than List<Any> where each of its queries' is, whatever their kinds."
-        only: [neo4j]
-        cypher: "MATCH (p:Person {name: 'Keanu'})-[r:KNOWS]->() RETURN toString([p, r])"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([p, {a: 1}])"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([p {}, p {.name}])"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH path = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN toString(nodes(path))"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH path = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN toString(relationships(path))"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS*]->() RETURN toString(r)"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([(p)-[:ACTED_IN]->(m) | m.title])"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (p:Person) RETURN toString(collect([p.born, 'x']))"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([keys(p), keys(p)])"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) WITH keys(p) AS k RETURN toString(k)"
-        error: true
-      - only: [neo4j]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([CASE WHEN p.born > 1960 THEN 'a' ELSE 'b' END, 'c'])"
-        error: true
-      - only: [neo4j]
-        cypher: "RETURN toString([1.5, 2.5])"
-        error: true
-      - only: [neo4j]
-        cypher: "RETURN toString([x IN [1, 2] | x + 1])"
-        error: true
-      - only: [neo4j]
-        cypher: "RETURN toString(tail([1, 2]))"
-        error: true
-      - only: [neo4j]
-        cypher: "RETURN toString([1, 2][0..1])"
-        error: true
-      - only: [neo4j]
-        cypher: "RETURN toString([1] + [2])"
-        error: true
-      - only: [neo4j]
-        cypher: "CALL { RETURN [1, 2] AS l UNION RETURN [1.5] AS l } RETURN toString(l)"
-        error: true
-      - only: [neo4j]
-        cypher: "CALL { RETURN [1, 2] AS l UNION RETURN ['a'] AS l } RETURN toString(l)"
-        error: true
-      - only: [neo4j]
-        note: "A key, or a list collected, of a group whose key may hold a number: Postgres groups it first by its text, then by its value (drivine-cypher-spec#683), and the value read again is still of the kind it was"
-        cypher: "UNWIND [[1.5], [1.5]] AS l WITH l, count(*) AS c RETURN toString(l)"
-        error: true
-      - only: [neo4j]
-        cypher: "UNWIND [1.5, 2.5, 1.5] AS x WITH x, collect(x) AS c RETURN toString(c)"
-        error: true
-      - only: [neo4j]
-        cypher: "UNWIND [[1], [2], [1]] AS l WITH l, collect(l[0]) AS c RETURN toString(c)"
-        error: true
-      - only: [sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'})-[r:KNOWS]->() RETURN toString([p, r])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([p, {a: 1}])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([p {}, p {.name}])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH path = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN toString(nodes(path))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH path = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN toString(relationships(path))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS*]->() RETURN toString(r)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([(p)-[:ACTED_IN]->(m) | m.title])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (p:Person) RETURN toString(collect([p.born, 'x']))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([keys(p), keys(p)])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) WITH keys(p) AS k RETURN toString(k)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([CASE WHEN p.born > 1960 THEN 'a' ELSE 'b' END, 'c'])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString([1.5, 2.5])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString([x IN [1, 2] | x + 1])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString(tail([1, 2]))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString([1, 2][0..1])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString([1] + [2])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "CALL { RETURN [1, 2] AS l UNION RETURN [1.5] AS l } RETURN toString(l)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "CALL { RETURN [1, 2] AS l UNION RETURN ['a'] AS l } RETURN toString(l)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        note: "A key, or a list collected, of a group whose key may hold a number: Postgres groups it first by its text, then by its value (drivine-cypher-spec#683), and the value read again is still of the kind it was"
-        cypher: "UNWIND [[1.5], [1.5]] AS l WITH l, count(*) AS c RETURN toString(l)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "UNWIND [1.5, 2.5, 1.5] AS x WITH x, collect(x) AS c RETURN toString(c)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "UNWIND [[1], [2], [1]] AS l WITH l, collect(l[0]) AS c RETURN toString(c)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
       - cypher: "UNWIND [[1.5], [2.5], [1.5]] AS l WITH l, count(*) AS c RETURN toString(l[0]) AS t, c ORDER BY t"
         note: "An item of such a key, of the kind it was"
         rows: [["1.5", 2], ["2.5", 1]]
-      - note: "Neo4j 2026.10.1 refuses each of these when it plans them, as List<Integer> (liberation-data/drivine-cypher-spec#296): reverse() keeps its list's kind, coalesce() of lists of one kind is of it, head() or an item [i] of a list of lists of one kind is a list of it, and a CASE each of whose values, its ELSE too, is a list of one kind is of it."
-        only: [neo4j]
+      - note: "Neo4j 2026.10.1 refused these too, as List<Integer>: reverse(), coalesce() of lists of one kind, head() or an item [i] of a list of lists of one kind, and a CASE each of whose values is a list of one kind."
+        only: [neo4j, sql]
         cypher: "RETURN toString(reverse([1, 2]))"
-        error: true
-      - only: [neo4j]
+        rows: ["[2, 1]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString(coalesce([1, 2], [3]))"
-        error: true
-      - only: [neo4j]
+        rows: ["[1, 2]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString(head([[1], [2]]))"
-        error: true
-      - only: [neo4j]
+        rows: ["[1]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString([[1], [2]][0])"
-        error: true
-      - only: [neo4j]
+        rows: ["[1]"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString(CASE WHEN true THEN [1, 2] ELSE [3] END)"
-        error: true
-      - only: [sql]
-        cypher: "RETURN toString(reverse([1, 2]))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString(coalesce([1, 2], [3]))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString(head([[1], [2]]))"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString([[1], [2]][0])"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
-      - only: [sql]
-        cypher: "RETURN toString(CASE WHEN true THEN [1, 2] ELSE [3] END)"
-        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
+        rows: ["[1, 2]"]
+      - note: "Temporal values of one kind, lists of lists and a list of one map (captured on Neo4j 2026.11)."
+        only: [neo4j, sql]
+        cypher: "RETURN toString([date('2024-01-02'), date('2024-03-04')])"
+        rows: ["[2024-01-02, 2024-03-04]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString([localdatetime('2024-01-02T03:04:05')])"
+        rows: ["[2024-01-02T03:04:05]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString([[1, 2], [3]])"
+        rows: ["[[1, 2], [3]]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString([{a: 1}])"
+        rows: ["[{a: 1}]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString([1, 'a', 2.5, null, true])"
+        rows: ["[1, a, 2.5, null, true]"]
+      - note: "collect() of nodes, each its labels (captured)."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person) RETURN toString(collect(p))"
+        rows: ["[(:CyTest:Person), (:CyTest:Person), (:CyTest:Person), (:CyTest:Person)]"]
+      - note: "A SQL store refused these by name until Neo4j 2026.11 (refusals.yaml's \"toString of a list or a map whose text isn't known\", which #899 took away): a temporal value in a list or a map, collect() of every node, n {.*}, and a map a WITH binds or a parameter gives, whose keys it now reads as the statement runs (#301). Neo4j 2026.11 gives these (captured)."
+        only: [neo4j, sql]
+        cypher: "WITH [localdatetime('2024-03-15T10:00:00')] AS l RETURN toString(l)"
+        rows: ["[2024-03-15T10:00:00]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString([1, date('2024-03-15')])"
+        rows: ["[1, 2024-03-15]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString({at: date('2024-03-15')})"
+        rows: ["{at: 2024-03-15}"]
+      - note: "Each node as its labels, in the order a WITH … ORDER BY gives the nodes: by whether each is a Code, then a Movie, so that nodes it leaves in either order are of one text."
+        only: [neo4j, sql]
+        cypher: "MATCH (n) WITH n ORDER BY n:Code, n:Movie RETURN toString(collect(n))"
+        rows: ["[(:CyTest:Person), (:CyTest:Person), (:CyTest:Person), (:CyTest:Person), (:CyTest:Movie), (:CyTest:Movie), (:CyTest:Movie), (:Code:CyTest), (:Code:CyTest)]"]
+      - note: "Every property, in the order of the keys' code points; the text '7' and the number 7 alike."
+        only: [neo4j, sql]
+        cypher: "MATCH (n) RETURN toString(n {.*})"
+        unordered: true
+        rows: ["{born: 1964, name: Keanu}", "{born: 1967, name: Carrie}", "{born: 1961, name: Laurence}", "{name: Hugo}", "{released: 1999, tagline: Welcome to the Real World, title: The Matrix}", "{released: 2003, title: The Matrix Reloaded}", "{released: 1995, title: Johnny Mnemonic}", "{code: 7}", "{code: 7}"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString($m)"
+        parameters: {m: {a: 1}}
+        rows: ["{a: 1}"]
 
   - name: "A keyword as a variable"
     description: "A word Cypher keeps for its clauses and operators, as end, match or case, may name a variable, as Neo4j takes it (drivine4j#635)."

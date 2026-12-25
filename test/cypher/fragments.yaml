@@ -141,7 +141,7 @@ cases:
       oracle:
         - "(CASE WHEN JSON_VALUE(people_.props, '$.age' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) IS NOT NULL AND JSON_VALUE(JSON($_cy_low), '$' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) IS NOT NULL THEN (JSON_VALUE(people_.props, '$.age' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) >= JSON_VALUE(JSON($_cy_low), '$' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) AND JSON_VALUE(people_.props, '$.age' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) IS NOT NAN AND JSON_VALUE(JSON($_cy_low), '$' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) IS NOT NAN) END AND CASE WHEN JSON_VALUE(people_.props, '$.age' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) IS NOT NULL AND JSON_VALUE(JSON($_cy_high EXTENDED), '$' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) IS NOT NULL THEN (JSON_VALUE(people_.props, '$.age' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) < JSON_VALUE(JSON($_cy_high EXTENDED), '$' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) AND JSON_VALUE(people_.props, '$.age' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) IS NOT NAN AND JSON_VALUE(JSON($_cy_high EXTENDED), '$' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)) IS NOT NAN) END)"
       sqlite:
-        - "(CASE WHEN (CASE json_type((people_.props -> '$.\"age\"')) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) = (CASE json_type($_cy_low) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) AND (CASE json_type((people_.props -> '$.\"age\"')) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) IN ('number', 'string', 'boolean') THEN (((people_.props -> '$.\"age\"') ->> '$') >= ($_cy_low ->> '$')) END AND CASE WHEN (CASE json_type((people_.props -> '$.\"age\"')) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) = (CASE json_type($_cy_high) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) AND (CASE json_type((people_.props -> '$.\"age\"')) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) IN ('number', 'string', 'boolean') THEN (((people_.props -> '$.\"age\"') ->> '$') < ($_cy_high ->> '$')) END)"
+        - "((COALESCE(people_.props ->> '$.\"age\".\"$t\"', CASE json_type(people_.props, '$.\"age\"') WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'null' THEN NULL ELSE json_type(people_.props, '$.\"age\"') END) = 'number' AND COALESCE(people_.props ->> '$.\"age\".s', people_.props ->> '$.\"age\".v', people_.props ->> '$.\"age\"') >= COALESCE($_cy_low ->> '$.s', $_cy_low ->> '$.v', $_cy_low ->> '$') AND CASE WHEN (CASE json_type((people_.props -> '$.\"age\"')) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) = (CASE json_type($_cy_low) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) AND (CASE json_type((people_.props -> '$.\"age\"')) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) IN ('number', 'string', 'boolean') THEN (((people_.props -> '$.\"age\"') ->> '$') >= ($_cy_low ->> '$')) END) AND (COALESCE(people_.props ->> '$.\"age\".\"$t\"', CASE json_type(people_.props, '$.\"age\"') WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'null' THEN NULL ELSE json_type(people_.props, '$.\"age\"') END) = 'number' AND COALESCE(people_.props ->> '$.\"age\".s', people_.props ->> '$.\"age\".v', people_.props ->> '$.\"age\"') <= COALESCE($_cy_high ->> '$.s', $_cy_high ->> '$.v', $_cy_high ->> '$') AND CASE WHEN (CASE json_type((people_.props -> '$.\"age\"')) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) = (CASE json_type($_cy_high) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) AND (CASE json_type((people_.props -> '$.\"age\"')) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END) IN ('number', 'string', 'boolean') THEN (((people_.props -> '$.\"age\"') ->> '$') < ($_cy_high ->> '$')) END))"
   - name: "A property in a list given"
     condition: "n.name IN $l"
     parameters: {l: ["Ada", "Grace", 7]}
@@ -174,7 +174,7 @@ cases:
       oracle:
         - "COALESCE((SUBSTR(CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name') END, 1, LENGTH(CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$') END)) = CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$') END), (DBMS_LOB.COMPARE(CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name' RETURNING CLOB) END, CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$' RETURNING CLOB) END, LENGTH(CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$' RETURNING CLOB) END), 1, 1) = 0), CASE WHEN CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$.length()' RETURNING NUMBER) END = 0 AND CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name.length()' RETURNING NUMBER) END IS NOT NULL THEN TRUE WHEN CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name.length()' RETURNING NUMBER) END = 0 AND CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$.length()' RETURNING NUMBER) END IS NOT NULL THEN FALSE END)"
       sqlite:
-        - "CASE WHEN CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END IS NOT NULL AND CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END IS NOT NULL THEN substr(CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END, 1, length(CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END)) = CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END END"
+        - "(COALESCE(people_.props ->> '$.\"name\".\"$t\"', CASE json_type(people_.props, '$.\"name\"') WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'null' THEN NULL ELSE json_type(people_.props, '$.\"name\"') END) = 'text' AND COALESCE(people_.props ->> '$.\"name\".s', people_.props ->> '$.\"name\".v', people_.props ->> '$.\"name\"') >= COALESCE($_cy_p ->> '$.s', $_cy_p ->> '$.v', $_cy_p ->> '$') AND COALESCE(people_.props ->> '$.\"name\".s', people_.props ->> '$.\"name\".v', people_.props ->> '$.\"name\"') < 'B' AND CASE WHEN CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END IS NOT NULL AND CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END IS NOT NULL THEN (length(CAST(CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END AS BLOB)) = 0 OR substr(CAST(CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END AS BLOB), 1, length(CAST(CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END AS BLOB))) IS CAST(CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END AS BLOB)) END)"
   - name: "A text that ends with one"
     condition: "n.name ENDS WITH $p"
     parameters: {p: "ce"}
@@ -185,7 +185,7 @@ cases:
       oracle:
         - "COALESCE((SUBSTR(CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name') END, -LENGTH(CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$') END)) = CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$') END), (LENGTH(CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name' RETURNING CLOB) END) >= LENGTH(CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$' RETURNING CLOB) END) AND DBMS_LOB.COMPARE(CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name' RETURNING CLOB) END, CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$' RETURNING CLOB) END, LENGTH(CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$' RETURNING CLOB) END), LENGTH(CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name' RETURNING CLOB) END) - LENGTH(CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$' RETURNING CLOB) END) + 1, 1) = 0), CASE WHEN CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$.length()' RETURNING NUMBER) END = 0 AND CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name.length()' RETURNING NUMBER) END IS NOT NULL THEN TRUE WHEN CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name.length()' RETURNING NUMBER) END = 0 AND CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$.length()' RETURNING NUMBER) END IS NOT NULL THEN FALSE END)"
       sqlite:
-        - "CASE WHEN CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END IS NOT NULL AND CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END IS NOT NULL THEN (CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END = '' OR substr(CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END, -length(CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END)) = CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END) END"
+        - "CASE WHEN CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END IS NOT NULL AND CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END IS NOT NULL THEN (length(CAST(CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END AS BLOB)) = 0 OR substr(CAST(CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END AS BLOB), -length(CAST(CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END AS BLOB))) IS CAST(CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END AS BLOB)) END"
   - name: "A text that holds one"
     condition: "n.name CONTAINS $p"
     parameters: {p: "d"}
@@ -432,11 +432,11 @@ table:
     - form: "n.age < $a"
       parameters: {"a": 50}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
-      digests: {"postgres": ["0bcea71ecfc9cba8", "b5c1b77159a1d00d", "86bf5a1078cece02", "a951d3adabca0f22"], "oracle": ["c0560812fb98920c", "661f6faa3e2df04a", "544918901aa217ef", "84721087e7f25438"], "sqlite": ["b22f07d14410444f", "8042a6fad90d319f", "f3a11d61347462a1", "25e73031273f2a84"]}
+      digests: {"postgres": ["0bcea71ecfc9cba8", "b5c1b77159a1d00d", "86bf5a1078cece02", "a951d3adabca0f22"], "oracle": ["c0560812fb98920c", "661f6faa3e2df04a", "544918901aa217ef", "84721087e7f25438"], "sqlite": ["cdc8ce9d5205d573", "8042a6fad90d319f", "f3a11d61347462a1", "092198bc275a0ac6"]}
     - form: "n.name IN $l"
       parameters: {"l": ["Ada", "Grace"]}
       rows: [["p1", "p2"], ["p3", "p4"], ["p1", "p2", "p5"], ["p1", "p2"]]
-      digests: {"postgres": ["b7028a085a097ab8", "1e0ce5b6314ec76a", "72f62c473187d97d", "a468f7c291a588d1"], "oracle": ["c9dab39d64146d54", "b924a0da47f22ef3", "c26d93f7e6cd5d3a", "c2fc3e2b3088d191"], "sqlite": ["fffec6a2bff80969", "5aed69db05581667", "2d575c8a54c98d1f", "698ba16a73d12938"]}
+      digests: {"postgres": ["b7028a085a097ab8", "1e0ce5b6314ec76a", "72f62c473187d97d", "a468f7c291a588d1"], "oracle": ["cc7016d9fb1eb8ca", "b924a0da47f22ef3", "c26d93f7e6cd5d3a", "fc63c246f3c5d6b8"], "sqlite": ["e2da392395b9808f", "5aed69db05581667", "2d575c8a54c98d1f", "22775439f8f5d4a9"]}
     - form: "$t IN n.tags"
       parameters: {"t": "navy"}
       rows: [["p2"], ["p1", "p4"], ["p2", "p5"], ["p2"]]
@@ -450,11 +450,11 @@ table:
     - form: "n.name STARTS WITH $s"
       parameters: {"s": "A"}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["88e4f92137a524a9", "f8624fd88460bf92", "144fbe7a5771bcc0", "79cd51d1e2a678f6"], "oracle": ["0cff2204cfe631b0", "4c847686c2ca1466", "35258839cdb99828", "d64209a73619dc02"], "sqlite": ["2cd428879fd82e00", "b7dd71e6fdddfa45", "a647f8c68da50019", "4718e3b74f835a2c"]}
+      digests: {"postgres": ["88e4f92137a524a9", "f8624fd88460bf92", "144fbe7a5771bcc0", "79cd51d1e2a678f6"], "oracle": ["0cff2204cfe631b0", "4c847686c2ca1466", "35258839cdb99828", "d64209a73619dc02"], "sqlite": ["ef5d4b4178b3ef6d", "bab8b340e25bd177", "4c8f4146de4c997f", "691d02a74aedaf74"]}
     - form: "n.name ENDS WITH $s"
       parameters: {"s": "ce"}
       rows: [["p2"], ["p1", "p3"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["2b42a325aca27373", "80344ce8a3a64ac5", "970a79b655ec2928", "b40053ee0355a606"], "oracle": ["ffee6f8763063642", "a2d8f1d3e12a95cf", "0324896eb3ed2fcd", "16211abc5fd41ac5"], "sqlite": ["fbf016fdd8a7a67e", "0a25fdb6ae49634a", "813d275b69f061d9", "0718591b783e06a9"]}
+      digests: {"postgres": ["2b42a325aca27373", "80344ce8a3a64ac5", "970a79b655ec2928", "b40053ee0355a606"], "oracle": ["ffee6f8763063642", "a2d8f1d3e12a95cf", "0324896eb3ed2fcd", "16211abc5fd41ac5"], "sqlite": ["799855901c950544", "6d0fe1eeaeb575c2", "14be39cb8d26fa9c", "073212f874258bbd"]}
     - form: "n.name CONTAINS $s"
       parameters: {"s": "d"}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
@@ -481,7 +481,7 @@ table:
     - form: "EXISTS { (n)-[:KNOWS]->(m:Person) WHERE m.age > $a }"
       parameters: {"a": 40}
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["0fb1f7f549355776", "e9ac97245c0bc95e", "dd3d38b18bdc8fe5", "2df514844d93d94e"], "oracle": ["77a47d4070a2d6cc", "5539638527bfd336", "49dcd5bcecc25ee5", "477f01272e6c943b"], "sqlite": ["c77ebe8eed9c072e", "2d65d1c7510bf229", "55f40d6a79c552d0", "3263bae396540f01"]}
+      digests: {"postgres": ["0fb1f7f549355776", "e9ac97245c0bc95e", "dd3d38b18bdc8fe5", "2df514844d93d94e"], "oracle": ["77a47d4070a2d6cc", "5539638527bfd336", "49dcd5bcecc25ee5", "477f01272e6c943b"], "sqlite": ["8412e4433211ecac", "0b0003ca1ff6df29", "c6c9d24040f8c479", "9ba0e163c2fe0a5c"]}
     - form: "EXISTS { (n)-[:KNOWS*1..2]->(m:Person {name: $p}) }"
       parameters: {"p": "ada"}
       rows: [["p1", "p2"], ["p3", "p4", "p5"], ["p1", "p2", "p5"], ["p1", "p2"]]
@@ -505,7 +505,7 @@ table:
     - form: "n.age / 2 + 1 > $a"
       parameters: {"a": 20}
       rows: [["p2"], ["p1", "p3"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["60d7ea5ff9845bda", "928f157adbe2fe87", "0bd5587a9db0e414", "0f1db49bc7676572"], "oracle": ["be5d9a27286c40bb", "4dcd5a963d8fdff2", "42ab32699b12b5aa", "68f5a7b712e30b94"], "sqlite": ["d31cf1ff4e065a42", "88cbe55bf8c515dd", "71080aa3cc7ff7cc", "971ba85c7f2fc9fa"]}
+      digests: {"postgres": ["29b5c69412ed0c26", "e676620da27a2be8", "cd2ecedb2808aa81", "401e698bbcada5ca"], "oracle": ["be5d9a27286c40bb", "4dcd5a963d8fdff2", "42ab32699b12b5aa", "68f5a7b712e30b94"], "sqlite": ["d31cf1ff4e065a42", "88cbe55bf8c515dd", "71080aa3cc7ff7cc", "971ba85c7f2fc9fa"]}
     - form: "abs(n.age - 50) < $a"
       parameters: {"a": 20}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
@@ -513,7 +513,7 @@ table:
     - form: "toString(n.age) = $s"
       parameters: {"s": "36"}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["030c9653a4325d39", "213baa24479e4a36", "d8c533c592f85073", "6c63127d7cb3ec20"], "oracle": ["177200346b673295", "dcc29db6b16c1a78", "7e44cc0cfe84298e", "9225c65f7701060f"], "sqlite": ["c8f4137f9cad7f0a", "b4d5f86dfae6617e", "f18ebe2f3a4d0e1d", "5113479244085715"]}
+      digests: {"postgres": ["ee0502df159454c1", "d6958dde9c678555", "0cfc1dfa5bf9ba45", "a5c19f63a1727c83"], "oracle": ["177200346b673295", "dcc29db6b16c1a78", "7e44cc0cfe84298e", "9225c65f7701060f"], "sqlite": ["c8f4137f9cad7f0a", "b4d5f86dfae6617e", "f18ebe2f3a4d0e1d", "5113479244085715"]}
     - form: "size(n.tags) = $c"
       parameters: {"c": 1}
       rows: [["p2"], ["p1", "p4"], ["p2", "p5"], ["p2"]]
@@ -521,7 +521,7 @@ table:
     - form: "floor(n.age / 7) = $f"
       parameters: {"f": 5}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
-      digests: {"postgres": ["737ca8d9cf6712ee", "f4059703979dea0e", "915efaf8050ad86c", "33c16e1bac052fd0"], "oracle": ["3e3da22df96938d7", "97e671099bd26988", "f1f52e68103becdc", "ffc71472b7c5e0c1"], "sqlite": ["e5aed9b7b42c29c0", "7c2bfeebe9a42940", "698c98bc691926f1", "77b106c592950816"]}
+      digests: {"postgres": ["d08f2a9ef210fa12", "6ca6e980abb5c18b", "0448728ff7344cb4", "2336d1473051a406"], "oracle": ["3e3da22df96938d7", "97e671099bd26988", "f1f52e68103becdc", "ffc71472b7c5e0c1"], "sqlite": ["e5aed9b7b42c29c0", "7c2bfeebe9a42940", "698c98bc691926f1", "77b106c592950816"]}
     - form: "toInteger(n.age) = $i AND toFloat(n.age) = $x"
       parameters: {"i": 36, "x": 36.0}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
@@ -549,7 +549,7 @@ table:
     - form: "n.name <= $p"
       parameters: {"p": "B"}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["886194ca0b4540cf", "44bae6d29e7021cd", "2c964205b1153466", "1507dd1b5bd2111b"], "oracle": ["1a8c6e3f12202cfd", "4685e2eba71d1cdc", "42d2823ca8c69b36", "fde718975d4e2ac3"], "sqlite": ["91a8a246407dce20", "45c24e9e532fb1bd", "7c1d6010ab7c5fe6", "9ae1cce17b2470e2"]}
+      digests: {"postgres": ["886194ca0b4540cf", "44bae6d29e7021cd", "2c964205b1153466", "1507dd1b5bd2111b"], "oracle": ["1a8c6e3f12202cfd", "4685e2eba71d1cdc", "42d2823ca8c69b36", "fde718975d4e2ac3"], "sqlite": ["538777cfd80c8908", "45c24e9e532fb1bd", "7c1d6010ab7c5fe6", "64bcbfb999643f9e"]}
     - form: "n.name IN [$p, 'Grace']"
       parameters: {"p": "ada"}
       rows: [["p2", "p3"], ["p1", "p4"], ["p2", "p3", "p5"], ["p2", "p3"]]
@@ -560,7 +560,7 @@ table:
     - form: "any(x IN $l WHERE n.name STARTS WITH x)"
       parameters: {"l": ["G", "a"]}
       rows: [["p2", "p3"], ["p1"], ["p2", "p3", "p5"], ["p2", "p3"]]
-      digests: {"postgres": ["c4b02dfee313412d", "65c654076c43d28a", "204b40e299f42f3c", "fe2ce3a83a995f39"], "oracle": ["1062ac7ec980c900", "6ca736c01444597d", "e4ed492acbfb53fd", "4b7211dd0960321e"], "sqlite": ["89e7cdbce662c471", "b2bc946ced5d4985", "5c59d87232b68661", "49e7c72d106e7c66"]}
+      digests: {"postgres": ["c4b02dfee313412d", "65c654076c43d28a", "204b40e299f42f3c", "fe2ce3a83a995f39"], "oracle": ["1062ac7ec980c900", "6ca736c01444597d", "e4ed492acbfb53fd", "4b7211dd0960321e"], "sqlite": ["eaf54dbfc0f48402", "1447113ad3a6eb54", "4b7363af2d1b7254", "b19d9a4b59b759e9"]}
     - form: "EXISTS { (n)-[:KNOWS]->(m:Person) WHERE EXISTS { (m)-[:KNOWS]->(o:Person) WHERE o.name = $p } }"
       parameters: {"p": "ada"}
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
@@ -580,11 +580,11 @@ table:
     - form: "n.bio ENDS WITH $s"
       parameters: {"s": "éz"}
       rows: [["p2"], ["p1"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["d590eae870493273", "4bda3f3ad1b5c30f", "caee9e7b4b27b9bc", "6e22bc5769c12393"], "oracle": ["a11510f0411aec3b", "226a0ee636ac73d8", "5c208a3e9e856e8a", "386a27164ab3fb20"], "sqlite": ["f9b1166e3fde616f", "72e8eaa303022673", "bc4be15bde675a6b", "b2310c57c5b0a93b"]}
+      digests: {"postgres": ["d590eae870493273", "4bda3f3ad1b5c30f", "caee9e7b4b27b9bc", "6e22bc5769c12393"], "oracle": ["a11510f0411aec3b", "226a0ee636ac73d8", "5c208a3e9e856e8a", "386a27164ab3fb20"], "sqlite": ["d6f1fff52984f8d4", "1221209c51b74023", "1d36b052a0a684bc", "53c3087dcc8b10f0"]}
     - form: "floor(-n.age / 7) = $f"
       parameters: {"f": -5}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["36f45bd7e6375dac", "53c9f8837a5512c1", "333a13e6368a1e5b", "a2bfad0e313b5f2e"], "oracle": ["ae6fd821a1bd3864", "3f799e518fe32a41", "dea03a52035fa498", "a6fb893a75af5b89"], "sqlite": ["4fdb9bd90279577d", "f694e5d650269592", "bee559b49feb59ee", "e55e1eaf75072576"]}
+      digests: {"postgres": ["ce15d5973193e2f8", "8ad275dcdc5fb4e1", "3b3e4fc98cc1b20a", "e0970c18053e7057"], "oracle": ["535d13fe5f2d40bb", "7ec3f66c74f80bb1", "1de37544c750b6f5", "d9f0c0354ce5bbdb"], "sqlite": ["4fdb9bd90279577d", "f694e5d650269592", "bee559b49feb59ee", "e55e1eaf75072576"]}
     - form: "exp(-n.age) < $e"
       parameters: {"e": 1.0e-20}
       rows: [["p2"], ["p1", "p3"], ["p2", "p5"], ["p2"]]
@@ -592,11 +592,11 @@ table:
     - form: "n.seen.epochMillis / 1000.0 > $s"
       parameters: {"s": 0}
       rows: [["p2", "p3"], ["p1"], ["p2", "p3", "p5"], ["p2", "p3"]]
-      digests: {"postgres": ["33b6368edd24c79d", "b6443f79af261ae6", "80bc0ec65ab8c4d0", "75dc82fd525927b8"], "oracle": ["c2d94fb6b3a216d8", "98492b435d3604f0", "003eab03b097d6a9", "dbab0639b4bbad44"], "sqlite": ["d1cb90c7d7b41c40", "1ae9135fe1009518", "608dba58505b98d9", "59e400ec285b9853"]}
+      digests: {"postgres": ["4beae589be322191", "b9f15853ce3998ee", "ae89859feec5d005", "8b18e9a57748187d"], "oracle": ["91dd2ecdff742c26", "213c168ff8252d79", "795730909e35f750", "7c5c3e35574ef258"], "sqlite": ["d1cb90c7d7b41c40", "1ae9135fe1009518", "608dba58505b98d9", "59e400ec285b9853"]}
     - form: "n.age >= $a"
       parameters: {"a": 36}
       rows: [["p1", "p2", "p3"], [], ["p1", "p2", "p3", "p5"], ["p1", "p2", "p3"]]
-      digests: {"postgres": ["2555bb9c4d55c6df", "8f2cf48973d4760d", "5507e57c384296ba", "bcfd727b859f66b0"], "oracle": ["0a6152ab7cd1d3f8", "a99b4fd1d2246f4f", "b0c6ad7c15d47635", "409826399cb02279"], "sqlite": ["94b8861791ac6782", "13a0a938fb8618f7", "5f074aeba9259569", "44cbf3dc23ee6541"]}
+      digests: {"postgres": ["2555bb9c4d55c6df", "8f2cf48973d4760d", "5507e57c384296ba", "bcfd727b859f66b0"], "oracle": ["0a6152ab7cd1d3f8", "a99b4fd1d2246f4f", "b0c6ad7c15d47635", "409826399cb02279"], "sqlite": ["dc8be07f30000331", "13a0a938fb8618f7", "5f074aeba9259569", "8b2e407720374b2b"]}
     - form: "n.seen < $t"
       parameters: {"t": {"$temporal": "DATE_TIME", "text": "2020-01-01T00:00:00.0005Z"}}
       rows: [["p1", "p2"], ["p3"], ["p1", "p2", "p5"], ["p1", "p2"]]
@@ -608,14 +608,14 @@ table:
     - form: "EXISTS { (n)-[:KNOWS*2..2]-(m:Person) WHERE m.age >= $a }"
       parameters: {"a": 36}
       rows: [["p1", "p3"], ["p2", "p4", "p5"], ["p1", "p3", "p5"], ["p1", "p3"]]
-      digests: {"postgres": ["8f886d6eec5e961c", "ad8fc1ab2dfbbc5f", "8f376f75d1b18389", "526b8fe4cab1c766"], "oracle": ["3be04d16014a0d81", "3c24b6b3b9fcaf01", "6050cb3b0a7e1068", "8fa400d9bdfe8a5e"], "sqlite": ["509542754deb1fe3", "aa85264e57769973", "eda0f6527b3e0133", "a9ad22f6f628473a"]}
+      digests: {"postgres": ["8f886d6eec5e961c", "ad8fc1ab2dfbbc5f", "8f376f75d1b18389", "526b8fe4cab1c766"], "oracle": ["3be04d16014a0d81", "3c24b6b3b9fcaf01", "6050cb3b0a7e1068", "8fa400d9bdfe8a5e"], "sqlite": ["940cc1ff127c1c24", "aa4a14e90acdac46", "8da854131a59031c", "57f6a0475ec950a5"]}
     - form: "EXISTS { (n)-[:KNOWS]-(:Person)-[:KNOWS]-(m:Person) }"
       rows: [["p1", "p3"], ["p2", "p4", "p5"], ["p1", "p3", "p5"], ["p1", "p3"]]
       digests: {"postgres": ["3cea42cd780f235e", "01326266edc3aa51", "29bc21dbbe6b9bad", "540267737b441556"], "oracle": ["65f170cb48dad3cc", "76addfa6bd42c406", "1587b0398451d501", "af4c47493e66eec3"], "sqlite": ["001f9d8ac533d02a", "00c82ac161a0ab59", "2cdcc803e4416580", "3e921716a7d50e74"]}
     - form: "EXISTS { MATCH (n)-[:KNOWS]->(m:Person) WHERE m.age > $a }"
       parameters: {"a": 40}
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["f8eb0ecdcec4ce81", "244f6664b5c1c9dc", "f5921a691265e9e9", "90740c9c60c868d0"], "oracle": ["8698222a3cdb9305", "89ea14cfbe7fec38", "2a8c3f9124b44c13", "d794175a5bb6a263"], "sqlite": ["c41506566969a275", "00596115936ac10f", "361cbc3951d424d1", "1ab9e9350bc54c7b"]}
+      digests: {"postgres": ["f8eb0ecdcec4ce81", "244f6664b5c1c9dc", "f5921a691265e9e9", "90740c9c60c868d0"], "oracle": ["8698222a3cdb9305", "89ea14cfbe7fec38", "2a8c3f9124b44c13", "d794175a5bb6a263"], "sqlite": ["a1311ed23597418a", "61125058c464fa66", "6403d8732799a9dd", "33c32105ad2aceb3"]}
     - form: "EXISTS { (n)-[:KNOWS*1..2]->(_:Person:Admin) }"
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
       digests: {"postgres": ["0ac1b221498395b2", "56a37023d415339b", "d3fcc56643661fa1", "714b2c73bc0b9734"], "oracle": ["366b26b1dc2eacbb", "8982af882303ef2a", "4bbbb29fa95d2860", "a9b57299e87fae16"], "sqlite": ["b55d6e8fb9b4e541", "10d1983ef88eb5bd", "4f1bdb2854348782", "da4103457230a581"]}
@@ -661,7 +661,7 @@ table:
       digests: {"postgres": ["eb0b6c24d5a26e75", "d08662338268b88b"], "oracle": ["f66057af815ad48d", "b12d12f1ed0b4d46"], "sqlite": ["b6c99d41fb426e00", "f81ede9516fa8708"]}
     - value: "n.seen.epochMillis / 1000.0"
       rows: [["p1", "p2", "p3", "p4", "p5"], ["p4", "p5", "p3", "p2", "p1"]]
-      digests: {"postgres": ["72c3b30f32eb5f6d", "d31f10423fe34aef"], "oracle": ["8202ff306485f526", "a9913c098a387dfe"], "sqlite": ["b48e060940457ffb", "addb1f3d57408fcd"]}
+      digests: {"postgres": ["670fdeb87cb49f78", "930a36f78036c23c"], "oracle": ["c2802b15b20521d3", "296fcf2cceffee6b"], "sqlite": ["b48e060940457ffb", "addb1f3d57408fcd"]}
     - value: "n.bio"
       rows: [["p1", "p2", "p3", "p4", "p5"], ["p3", "p4", "p5", "p2", "p1"]]
       digests: {"postgres": ["7312d6e6a26a5256", "6f30a717d7713ae9"], "oracle": ["67782e2ec931bf3a", "1eded9758022face"], "sqlite": ["4b0a2d8f891e8b60", "d55857a0441bc7a9"]}

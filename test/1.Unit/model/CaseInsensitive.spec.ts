@@ -278,7 +278,7 @@ describe('@CaseInsensitive', () => {
                 new Set(['email'])
             );
             expect(rendered.where).toEqual(
-                '(n.`__drivine.lower.email` = toLower($_q0) OR toLower(n.name) = $_q1) AND NOT (toLower(n.email) = $_q2)'
+                '(n.`__drivine.lower.email` = toLower($_q0) OR toLower(n.name) = toLower($_q1)) AND NOT (toLower(n.email) = toLower($_q2))'
             );
         });
 
@@ -288,13 +288,19 @@ describe('@CaseInsensitive', () => {
                 view
             );
             expect(rendered.where).toContain('n.`__drivine.lower.email` = toLower($_q0)');
-            expect(rendered.where).toContain('WHERE toLower(_x0.email) = $_q1');
+            expect(rendered.where).toContain('WHERE toLower(_x0.email) = toLower($_q1)');
         });
 
         it('should leave the query as it is until the copies are filled in', () => {
             const fn = (q: any): any => ({ where: q.email.eqIgnoreCase('A') });
             expect(loweredQuery(fn, account, new Set())).toBe(fn);
-            expect(render(fn, account, new Set()).where).toEqual('toLower(n.email) = $_q0');
+            expect(render(fn, account, new Set()).where).toEqual('toLower(n.email) = toLower($_q0)');
+            // The value is bound as given, and lowered by the store as the property is (#991).
+            const unfilled = render((q: any) => ({ where: q.email.eqIgnoreCase('Ada@X.com') }), account, new Set());
+            expect(unfilled.bindings).toEqual({ _q0: 'Ada@X.com' });
+            const contains = render((q: any) => ({ where: q.email.containsIgnoreCase('ADA') }), account, new Set());
+            expect(contains.where).toEqual('toLower(n.email) CONTAINS toLower($_q0)');
+            expect(contains.bindings).toEqual({ _q0: 'ADA' });
         });
 
         it("should rewrite a patch's condition too", () => {

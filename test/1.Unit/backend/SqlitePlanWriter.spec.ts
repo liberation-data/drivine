@@ -173,6 +173,25 @@ describe('drivine_write', () => {
         expect(JSON.parse(node('p1').props)['__drivine.lower.email']).toEqual('àda@x');
     });
 
+    it('should lowercase the copy as drivine_lower does, so the fill finds it current', () => {
+        // U+A7CE, a capital that JavaScript's Unicode gives a lowercase and drivine_lower, the module's, by Neo4j's own
+        // JVM's tables, leaves as it is: a copy lowered by JavaScript's toLowerCase() would match no lookup, and the fill
+        // would write it again (drivine-cypher-spec#916, #939).
+        const email = '\uA7CE@X';
+        expect(email.toLowerCase()).not.toEqual(db.prepare(`SELECT drivine_lower(?) AS l`).get(email)!.l);
+        const plan = new WritePlan();
+        plan.node(plan.shape(['Person'], 'id'), 'id', 'p1', 'p1', ['Person'], {
+            set: { email },
+            lower: ['email']
+        });
+        write(plan, 'EACH_STAMP');
+        const lowered = db.prepare(`SELECT drivine_lower(?) AS l`).get(email)!.l;
+        expect(JSON.parse(node('p1').props)['__drivine.lower.email']).toEqual(lowered);
+        expect(
+            db.prepare(`SELECT drivine_lower_copies(?, 'Person', 'email', 100) AS "written"`).get(graph.name)!.written
+        ).toEqual(0);
+    });
+
     it("should name a $-named property's copy for the user's name, in a save and in the fill (drivine-cypher-spec#355)", () => {
         const plan = new WritePlan();
         plan.node(plan.shape(['Person'], 'id'), 'id', 'p1', 'p1', ['Person'], {

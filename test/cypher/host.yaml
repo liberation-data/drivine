@@ -380,7 +380,7 @@ cases:
         result: null
 
   - name: "drivine_list_text"
-    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, and a list as this writes one. Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Oracle calls a function of the store's whose body is the compiler's own SQL, and Postgres too where the host's probe finds JIT won't compile it on every call (listTextStored, #566), else writing that SQL out where it is read; each writes alike. A list that holds a map, whose keys the other stores' SQL doesn't know, or a list nested three deep, fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
+    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, a list as this writes one, and a map as {key: value}, each entry after ', ', its key as the user wrote it, in the order of the keys' code points, as Neo4j orders them (since host version 12, #899). Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Oracle calls a function of the store's whose body is the compiler's own SQL, and Postgres too where the host's probe finds JIT won't compile it on every call (listTextStored, #566), else writing that SQL out where it is read; each writes alike. A list or a map nested three deep fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
     pairs:
       queries.yaml: ["toString() of a list of open kind"]
     steps:
@@ -419,10 +419,21 @@ cases:
         function: "drivine_list_text"
         args: ['[1,"a",["x",[2,"y"]],[1.0,null]]']
         result: '[1, a, [x, [2, y]], [1.0, null]]'
-      - note: "A map's keys the other stores' SQL doesn't know (drivine-cypher-spec#301): it fails by name."
+      - note: "A map within, entry by entry, its keys in the order of their code points, as Neo4j orders them, whatever order the JSON holds them in (drivine-cypher-spec#301, #899). Since host version 12; before, it failed by name."
         function: "drivine_list_text"
-        args: ['[1,{"a":1}]']
-        error: "toString() of a list or a map that holds a map read as the statement runs or a list nested deeper is not compiled to SQL yet: it holds a map"
+        args: ['[1,{"b":"x","a":1,"B":null,"é":true,"😀":2.5}]']
+        result: '[1, {B: null, a: 1, b: x, é: true, 😀: 2.5}]'
+      - note: "A key as the user wrote it: the store holds one that begins with $ with one $ more (see ValueLayout.escape). A temporal value's tag in a map is its text; a list in it is written as one."
+        function: "drivine_list_text"
+        args: ['[{"$$x":1,"d":{"$t":"date","s":"10000020240229","v":"2024-02-29"},"l":[1,"a"]},{}]']
+        result: '[{$x: 1, d: 2024-02-29, l: [1, a]}, {}]'
+      - note: "A map in a map in a list is written, as three deep is; a fourth fails by name."
+        function: "drivine_list_text"
+        args: ['[{"a":{"b":1}}]']
+        result: '[{a: {b: 1}}]'
+      - function: "drivine_list_text"
+        args: ['[{"a":{"b":{"c":1}}}]']
+        error: "toString() of a list or a map that holds a list or a map nested deeper is not compiled to SQL yet: it holds a map 3 deep"
       - note: "Three lists deep is written; a fourth fails by name, as the compiler's SQL writes three."
         function: "drivine_list_text"
         args: ['[[[1]]]']
@@ -550,7 +561,7 @@ cases:
         result: null
 
   - name: "drivine_percentile"
-    description: "drivine_percentile(list, percentile, name) is Neo4j's percentileDisc() or percentileCont(), by its name, of a JSON list of a group's values at a percentile, a JSON number, as JSON text. The values that are not null are ordered as Java's Double.compare orders their doubles, -0.0 before 0.0 and NaN, as SQLite's JSON writes it, last, those equal (2 and 2.0) in the order they came. percentileDisc is the last value where the percentile is 1 or there is one value, else the value at p * n cut to a whole number, less 1 where it was whole already and not 0, worked out in doubles: ceil(p * n) - 1, but 0 for 0. percentileCont is the last value likewise, else the value at i = p * (n - 1) where i is whole, and else the values either side of it as doubles, lo * (ceil(i) - i) + hi * (i - floor(i)), as Neo4j writes it. A value picked is given as it is, an integer still one (liberation-data/drivine-cypher-spec#742), and one interpolated is a float. Null where the list holds no value but null, or is null, whatever the percentile. A value that is no number fails, as does a percentile that is null, or out of 0 to 1, beside a value, as Neo4j fails them as a row is read. A percentile of NaN is no failure: Neo4j casts its places to int, as Java casts NaN, to 0, so it picks the first value, as it is. Compiled SQL calls it for percentileDisc() and percentileCont() on SQLite, which has no percentile of its own (liberation-data/drivine-cypher-spec#741); Postgres and Oracle work it out alike in SQL, in their own IEEE doubles."
+    description: "drivine_percentile(list, percentile, name) is Neo4j's percentileDisc() or percentileCont(), by its name, of a JSON list of a group's values at a percentile, a JSON number, as JSON text. The values that are not null are ordered as Java's Double.compare orders their doubles, -0.0 before 0.0 and NaN, as SQLite's JSON writes it, last, those equal (2 and 2.0) in the order they came. percentileDisc is the last value where the percentile is 1 or there is one value, else the value at p * n cut to a whole number, less 1 where it was whole already and not 0, worked out in doubles: ceil(p * n) - 1, but 0 for 0. percentileCont is the last value likewise, else the value at i = p * (n - 1) where i is whole, and else the values either side of it as doubles, lo * (ceil(i) - i) + hi * (i - floor(i)), as Neo4j writes it. A value picked is given as it is, an integer still one (liberation-data/drivine-cypher-spec#742), and one interpolated is a float. Null where the list holds no value but null, or is null, whatever the percentile. A value that is no number fails, as does a percentile that is null, NaN or out of 0 to 1, beside a value, as Neo4j fails them as a row is read: NaN as Neo4j 2026.11.0 fails it, where 2026.10.1 cast its places to int, NaN to 0, and picked the first value (host version 12, liberation-data/drivine-cypher-spec#899). Compiled SQL calls it for percentileDisc() and percentileCont() on SQLite, which has no percentile of its own (liberation-data/drivine-cypher-spec#741); Postgres and Oracle work it out alike in SQL, in their own IEEE doubles."
     pairs:
       queries.yaml: ["Percentiles", "Percentiles as Neo4j orders, picks and interpolates them", "A percentile's values and its percentile, tested as the statement runs"]
     steps:
@@ -632,13 +643,19 @@ cases:
       - function: "drivine_percentile"
         args: ['[1,2]', '1.5', 'percentileCont']
         error: "percentileCont() takes a percentile from 0.0 to 1.0, as in Neo4j: 1.5"
-      - note: "A percentile of NaN picks the first value, as it is, as Neo4j's casts to int take NaN as 0."
+      - note: "A percentile of NaN beside a value fails, as Neo4j 2026.11.0 fails it as a row is read (\"Invalid input 'NaN' is not a valid argument, must be a number in the range 0.0 to 1.0\"), where 2026.10.1 cast its places to int, NaN to 0, and picked the first value (liberation-data/drivine-cypher-spec#899); with no value it is null, as any percentile is."
         function: "drivine_percentile"
         args: ['[3,1,2]', '{"$numberDouble":"NaN"}', 'percentileDisc']
-        result: '1'
+        error: "percentileDisc() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j"
       - function: "drivine_percentile"
         args: ['[3,1,2]', '{"$numberDouble":"NaN"}', 'percentileCont']
-        result: '1'
+        error: "percentileCont() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j"
+      - function: "drivine_percentile"
+        args: ['[]', '{"$numberDouble":"NaN"}', 'percentileDisc']
+        result: null
+      - function: "drivine_percentile"
+        args: ['[null]', '{"$numberDouble":"NaN"}', 'percentileCont']
+        result: null
 
   - name: "drivine_round"
     description: "drivine_round(number, precision, mode) rounds a SQL number to as many decimal places by the rounding mode, in decimal, as Neo4j's round(value, precision, mode) does; an infinity, which SQLite stores, is itself. Null where the number or the precision is."
@@ -685,7 +702,7 @@ cases:
         result: null
 
   - name: "drivine_fts_words"
-    description: "drivine_fts_words(text) is what a full-text index's FTS5 side table holds of a node's text, its indexed properties' text joined as a search joins it: each word as a full-text query's term reads words, lower-cased, written as the lower-case hex of its UTF-8, separated by single spaces, so that no FTS5 tokenizer splits or folds it (liberation-data/drivine-cypher-spec#834). The module's FullTextSearch.words gives it, and each library registers it. No compiled statement calls it: a library calls it itself, in a full-text index's catch-up before a search (SqliteSql.fullTextCatchUp), so its case pairs no store case. A SQLite store with a full-text index needs SQLite 3.43 or later, built with FTS5, of every library and tool that writes it: its FTS5 table is made with contentless_delete, and a node table's trigger deletes from it as a node of the index's label is written (liberation-data/drivine-cypher-spec#834). An older SQLite, or one without FTS5, fails at ensure, and fails each write to the node table that a trigger fires on, of a node of any label, as SQLite reads the FTS5 table when it prepares the write."
+    description: "drivine_fts_words(text) is what a full-text index's FTS5 side table holds of a node's text, its indexed properties' text joined as a search joins it: each word as a full-text query's term reads words, lower-cased, written as the lower-case hex of its UTF-8, separated by single spaces, so that no FTS5 tokenizer splits or folds it (liberation-data/drivine-cypher-spec#834). The module's FullTextSearch.words gives it, and each library registers it. No compiled statement calls it: a library calls it itself, in a full-text index's catch-up before a search (SqliteSql.fullTextCatchUp), so its case pairs no store case. A SQLite store with a full-text index needs SQLite 3.43 or later, built with FTS5, of every library and tool that writes it: its FTS5 table is made with contentless_delete, and a node table's trigger deletes from it as a node of the index's label is written (liberation-data/drivine-cypher-spec#834). An older SQLite, or one without FTS5, fails at ensure, and fails each write to the node table that a trigger fires on, of a node of any label, as SQLite reads the FTS5 table when it prepares the write. That floor is for writing the store: what the module's SQL reads takes SQLite 3.44 or later, as an aggregate ordered within its call, json_group_array(… ORDER BY …), a search among ids' and compiled Cypher's alike, fails on 3.43; each library ships SQLite 3.53 or later, and drivine4j refuses compiled Cypher below 3.53.2."
     pairs: {}
     steps:
       - function: "drivine_fts_words"
@@ -1563,7 +1580,7 @@ cases:
         result: null
 
   - name: "drivine_temporal_arithmetic"
-    description: "drivine_temporal_arithmetic(operator, x, y) is Cypher's x + y, x - y, x * y or x / y where either is the tag of a temporal value read from the store, of a kind the statement doesn't know, or is a duration the statement scales by a number (#262), or two durations it adds or takes one from the other (#275): the tag the arithmetic makes, as JSON text, as Postgres and Oracle work it out by the function they keep (drivine4j#418). A moment moved by a duration's months, then its days and time, a date taking the time in whole days; two durations added or taken away; a duration times or divided by a number as Neo4j works it out, times a whole number each part exactly, by a float or divided by any number in doubles (#254), NaN and the infinities among them, as Java scales doubles, and by an integer zero failing as Neo4j fails a number divided by zero. A moment of a nanosecond past the microsecond, or one but a date moved by a duration of one, fails by name, as the inline SQL fails it (drivine4j#421). x and y are JSON texts, or SQL numbers; null where either is SQL's or JSON's null. A pair Cypher has no arithmetic of fails, naming it, as does a date or a moment with a date moved past the year 9999 or before -9999, as the inline SQL fails (#263)."
+    description: "drivine_temporal_arithmetic(operator, x, y) is Cypher's x + y, x - y, x * y or x / y where either is the tag of a temporal value read from the store, of a kind the statement doesn't know, or is a duration the statement scales by a number (#262), or two durations it adds or takes one from the other (#275): the tag the arithmetic makes, as JSON text, as Postgres and Oracle work it out by the function they keep (drivine4j#418). A moment moved by a duration's months, then its days and time, a date taking the time in whole days; two durations added or taken away; a duration times or divided by a number as Neo4j works it out, times a whole number each part exactly, by a float or divided by any number in doubles (#254), NaN and the infinities among them, as Java scales doubles, a part past a Long or of NaN failing, NaN as Neo4j 2026.11.0 fails it, where 2026.10.1 made it 0 (host version 12, liberation-data/drivine-cypher-spec#899), and by an integer zero failing as Neo4j fails a number divided by zero. A moment of a nanosecond past the microsecond, or one but a date moved by a duration of one, fails by name, as the inline SQL fails it (drivine4j#421). x and y are JSON texts, or SQL numbers; null where either is SQL's or JSON's null. A pair Cypher has no arithmetic of fails, naming it, as does a date or a moment with a date moved past the year 9999 or before -9999, as the inline SQL fails (#263)."
     pairs:
       temporal.yaml: ["Adding durations", "Arithmetic on temporal values read from the store", "A duration divided, and its seconds written", "A nanosecond past the microsecond"]
     steps:
@@ -1643,15 +1660,25 @@ cases:
         function: "drivine_temporal_arithmetic"
         args: ['/', '{"$t":"duration","v":"P1D"}', '0']
         error: "/ by zero"
-      - note: "By a float zero, or scaled by NaN or an infinity, in doubles as Java divides them, as Neo4j 2026.11 gives: months of 0 are NaN, which makes each part after them NaN, 0 as a long; months that aren't are an infinity, past a Long (#254)."
+      - note: "By a float zero, or scaled by NaN or an infinity, in doubles as Java divides them: months of 0 are NaN, which makes each part after them NaN, and fails as Neo4j 2026.11.0 fails it, where 2026.10.1 made each 0 as a long, PT0S (liberation-data/drivine-cypher-spec#899); months that aren't are an infinity, past a Long (#254)."
         function: "drivine_temporal_arithmetic"
         args: ['/', '{"$t":"duration","v":"P1D"}', '0.0']
-        result: '{"$t":"duration","v":"PT0S"}'
+        error: "passes a 64-bit integer is no duration, as Neo4j holds one (#498): a duration scaled to a part of NaN"
       - function: "drivine_temporal_arithmetic"
         args: ['*', '{"$t":"duration","v":"P1D"}', '{"$numberDouble":"NaN"}']
-        result: '{"$t":"duration","v":"PT0S"}'
+        error: "a duration scaled to a part of NaN"
       - function: "drivine_temporal_arithmetic"
         args: ['*', '{"$t":"duration","v":"P1D"}', '9e999']
+        error: "a duration scaled to a part of NaN"
+      - function: "drivine_temporal_arithmetic"
+        args: ['/', '{"$t":"duration","v":"P1D"}', '{"$numberDouble":"NaN"}']
+        error: "a duration scaled to a part of NaN"
+      - function: "drivine_temporal_arithmetic"
+        args: ['*', '{"$t":"duration","v":"PT0S"}', '{"$numberDouble":"NaN"}']
+        error: "a duration scaled to a part of NaN"
+      - note: "Divided by an infinity, each part is 0, no NaN: PT0S, as Neo4j 2026.11.0 gives."
+        function: "drivine_temporal_arithmetic"
+        args: ['/', '{"$t":"duration","v":"P1D"}', '9e999']
         result: '{"$t":"duration","v":"PT0S"}'
       - function: "drivine_temporal_arithmetic"
         args: ['/', '{"$t":"duration","v":"P1Y2M3DT4H5M6.7S"}', '0.0']
@@ -1674,10 +1701,199 @@ cases:
         args: ['+', '{"$t":"date","v":"2024-01-01","s":"10000020240101"}', '{"$t":"duration","v":"PT0.000000001S"}']
         result: '{"$t":"date","v":"2024-01-01","s":"10000020240101"}'
 
+  - name: "drivine_lower"
+    description: "drivine_lower(text) is a text lowered as Java's toLowerCase(Locale.ROOT) lowers it, which is what Neo4j's toLower() gives (each step's result was measured on Neo4j 2026.10.1), and how drivine_fts_words lowers a node's words. Null of null. Compiled toLower() calls it, a full-text search without an FTS5 index lowers each node's text by it, and a uniqueness constraint's sample lowers keys by it. The module's HostFunctions.lower gives it, and each library registers that, not its own language's lowering, so a search scores alike with the index and without it on every host (liberation-data/drivine-cypher-spec#916)."
+    pairs:
+      queries.yaml: ["Texts in code point order", "The empty text made"]
+      writes.yaml: ["Typical app round trip"]
+    steps:
+      - function: "drivine_lower"
+        args: ["ABC"]
+        result: "abc"
+      - function: "drivine_lower"
+        args: ["École"]
+        result: "école"
+      - note: "İ lowers to i and a combining dot above, as Java's Locale.ROOT does, not to the dotless or plain i of a Turkish rule."
+        function: "drivine_lower"
+        args: ["İstanbul"]
+        result: "i̇stanbul"
+      - note: "I lowers to i, not to Turkish's dotless ı."
+        function: "drivine_lower"
+        args: ["I"]
+        result: "i"
+      - function: "drivine_lower"
+        args: ["İ"]
+        result: "i̇"
+      - note: "A capital sigma at a word's end lowers to the final ς."
+        function: "drivine_lower"
+        args: ["ΟΔΟΣ"]
+        result: "οδος"
+      - note: "Σ alone is no word's end: σ."
+        function: "drivine_lower"
+        args: ["ΣΑΣ Σ"]
+        result: "σας σ"
+      - function: "drivine_lower"
+        args: ["ΑΣ."]
+        result: "ας."
+      - note: "Inside a word, σ."
+        function: "drivine_lower"
+        args: ["ΑΣΑ"]
+        result: "ασα"
+      - note: "A combining accent after a final sigma doesn't keep it from the word's end."
+        function: "drivine_lower"
+        args: ["AΣ́"]
+        result: "aς́"
+      - note: "A title-case digraph lowers to its lower-case one."
+        function: "drivine_lower"
+        args: ["ǅemal"]
+        result: "ǆemal"
+      - function: "drivine_lower"
+        args: ["ǄEMAL"]
+        result: "ǆemal"
+      - function: "drivine_lower"
+        args: ["ǲ"]
+        result: "ǳ"
+      - function: "drivine_lower"
+        args: ["STRASSE"]
+        result: "strasse"
+      - note: "The capital sharp s lowers to ß."
+        function: "drivine_lower"
+        args: ["ẞS"]
+        result: "ßs"
+      - function: "drivine_lower"
+        args: ["ß"]
+        result: "ß"
+      - note: "Georgian Mtavruli lowers to Mkhedruli."
+        function: "drivine_lower"
+        args: ["ᲐᲑᲒ"]
+        result: "აბგ"
+      - note: "A Cherokee capital lowers to its small letter."
+        function: "drivine_lower"
+        args: ["Ꭰ"]
+        result: "ꭰ"
+      - function: "drivine_lower"
+        args: ["ᏸ"]
+        result: "ᏸ"
+      - note: "The Kelvin, Ohm and Ångström signs lower to k, ω and å."
+        function: "drivine_lower"
+        args: ["KΩÅ"]
+        result: "kωå"
+      - note: "A letter past U+FFFF, Deseret."
+        function: "drivine_lower"
+        args: ["𐐀"]
+        result: "𐐨"
+      - function: "drivine_lower"
+        args: ["𞤀"]
+        result: "𞤢"
+      - note: "A capital with the iota subscript lowers to the small one with it."
+        function: "drivine_lower"
+        args: ["ᾈῼ"]
+        result: "ᾀῳ"
+      - function: "drivine_lower"
+        args: ["ΐͅ"]
+        result: "ΐͅ"
+      - note: "Roman numerals and circled letters have cases."
+        function: "drivine_lower"
+        args: ["ⅫⒶ"]
+        result: "ⅻⓐ"
+      - note: "Letters of later Unicode versions."
+        function: "drivine_lower"
+        args: ["ⰯꟀ"]
+        result: "ⱟꟁ"
+      - function: "drivine_lower"
+        args: ["Ａ"]
+        result: "ａ"
+      - note: "An emoji and a superscript have no case."
+        function: "drivine_lower"
+        args: ["😀x²"]
+        result: "😀x²"
+      - function: "drivine_lower"
+        args: [""]
+        result: ""
+      - function: "drivine_lower"
+        args: [null]
+        result: null
+
+  - name: "drivine_upper"
+    description: "drivine_upper(text) is a text uppered as Java's toUpperCase(Locale.ROOT) uppers it, which is what Neo4j's toUpper() gives (measured on Neo4j 2026.10.1: ß, the ligatures, ŉ, ǰ, ΐ, ᾳ, ᾀ and ẖ among them), each code point alone, to one or more, as Unicode's unconditional special casing has it. Null of null. Compiled toUpper() calls it. The module's HostFunctions.upper gives it, and each library registers that, not its own language's uppering (liberation-data/drivine-cypher-spec#919)."
+    pairs:
+      queries.yaml: ["Texts in code point order"]
+    steps:
+      - function: "drivine_upper"
+        args: ["abc"]
+        result: "ABC"
+      - note: "Uppered as each letter's capital."
+        function: "drivine_upper"
+        args: ["École"]
+        result: "ÉCOLE"
+      - note: "ß uppers to SS, as Unicode's special casing has it."
+        function: "drivine_upper"
+        args: ["ß"]
+        result: "SS"
+      - function: "drivine_upper"
+        args: ["straße"]
+        result: "STRASSE"
+      - note: "A ligature uppers to its letters."
+        function: "drivine_upper"
+        args: ["ﬀﬁﬃﬅ"]
+        result: "FFFIFFIST"
+      - function: "drivine_upper"
+        args: ["ﬓ"]
+        result: "ՄՆ"
+      - note: "ŉ uppers to a modifier apostrophe and N; ǰ to J and a combining caron."
+        function: "drivine_upper"
+        args: ["ŉǰ"]
+        result: "ʼNJ̌"
+      - note: "ΐ uppers to three code points: Ι, a diaeresis and an acute."
+        function: "drivine_upper"
+        args: ["ΐ"]
+        result: "Ϊ́"
+      - note: "A small letter with the iota subscript uppers to its capital and a capital iota."
+        function: "drivine_upper"
+        args: ["ᾳᾀ"]
+        result: "ΑΙἈΙ"
+      - function: "drivine_upper"
+        args: ["ẖ"]
+        result: "H̱"
+      - note: "i uppers to I, not to Turkish's dotted İ; the dotless ı to I."
+        function: "drivine_upper"
+        args: ["iı"]
+        result: "II"
+      - note: "Both sigmas upper to Σ."
+        function: "drivine_upper"
+        args: ["σς"]
+        result: "ΣΣ"
+      - note: "A digraph uppers to its capital one; ẞ, the capital sharp s, is its own capital."
+        function: "drivine_upper"
+        args: ["ǆǅẞ"]
+        result: "ǄǄẞ"
+      - note: "Mkhedruli uppers to Mtavruli; a Cherokee small letter to its capital."
+        function: "drivine_upper"
+        args: ["აბგꭰ"]
+        result: "ᲐᲑᲒᎠ"
+      - note: "A letter past U+FFFF, Deseret."
+        function: "drivine_upper"
+        args: ["𐐨"]
+        result: "𐐀"
+      - note: "Roman numerals and circled letters have cases."
+        function: "drivine_upper"
+        args: ["ⅻⓐ"]
+        result: "ⅫⒶ"
+      - note: "An emoji and a superscript have no case."
+        function: "drivine_upper"
+        args: ["😀x²"]
+        result: "😀X²"
+      - function: "drivine_upper"
+        args: [""]
+        result: ""
+      - function: "drivine_upper"
+        args: [null]
+        result: null
+
   - name: "drivine_host_version"
     description: "drivine_host_version() is the version of the drivine_ functions' contract, the forms of their arguments and results this file pins, as the compiler's SqliteFunctions.HOST_VERSION is. A library checks it once on each connection it registers the functions on, and fails where it is not the compiler's, or the function is missing: then the functions are not those the compiled SQL calls. No compiled statement calls it, so its case pairs no store case."
     pairs: {}
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 10
+        result: 13

@@ -544,7 +544,9 @@ const ids = await pm.query<string>(
 A date inside a `@JsonPacked` property is compared as the property's JSON text, as before, and Neo4j, Memgraph and
 FalkorDB compare dates in the query DSL as before.
 
-`eqIgnoreCase` and `containsIgnoreCase` lowercase the property, which no index reads. On a `@CaseInsensitive` field
+`eqIgnoreCase` and `containsIgnoreCase` lowercase the property and the value in the statement, `toLower(n.email) =
+toLower($p)`, so the store lowers both alike (on SQLite by the Cypher compiler's `drivine_lower`, as Neo4j's `toLower()`
+does). An index can't read a property wrapped in a function. On a `@CaseInsensitive` field
 whose index ignores case, they compare with a lowercased copy instead, which the index serves: see
 [Lookups That Ignore Case](#lookups-that-ignore-case).
 
@@ -585,8 +587,8 @@ await gom.loadAll(Account, (q) => ({ where: q.email.eqIgnoreCase('Ada@Example.co
   reads, so a node it saved is missed by a lookup until an ensure has run.
 - **The lookup.** Once the copy is recorded, `eqIgnoreCase` and `containsIgnoreCase` on the field compare with the copy:
   in a load, a count, a `deleteAll`, a grouped read and a patch's condition, on the root's own fields. Until then, and
-  for an empty value or a related node's field, they lowercase the property, as for any field: the same answer, without
-  the index. A manager knows at once what it recorded, and reads what another recorded at least once a minute.
+  for an empty value or a related node's field, they lowercase the property and the value, as for any field: the same
+  answer, without the index. A manager knows at once what it recorded, and reads what another recorded at least once a minute.
 - **A long text.** On Oracle the copy is written whole, as a CLOB, however long the text, but an index over it holds no
   copy past 4,000 bytes. So a lookup by a value that lowercases past that compares the copy as a CLOB on every node of
   the label instead of reading the index; a shorter one, however many characters, reads the index. Neo4j refuses to
