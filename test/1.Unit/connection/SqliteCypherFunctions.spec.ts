@@ -42,10 +42,13 @@ describe('SqliteCypherFunctions', () => {
     it('reads a real number given as text as SQLite writes one, to 15 digits', () => {
         expect(
             row(
-                `SELECT drivine_upper(2.0), drivine_upper(1.0 / 3), drivine_upper(1e20), drivine_upper(1e-7), ` +
-                    `drivine_upper(855.4482850851075), drivine_upper(12)`
+                // Through drivine_reverse twice, as Drivine's own functions read their arguments: drivine_upper is the
+                // module's since the compiler 0.70.0 (drivine-cypher-spec#919).
+                `SELECT ${['2.0', '1.0 / 3', '1e20', '1e-7', '855.4482850851075', '12']
+                    .map((it) => `drivine_reverse(drivine_reverse(${it}))`)
+                    .join(', ')}`
             )
-        ).toEqual(['2.0', '0.333333333333333', '1.0E+20', '1.0E-07', '855.448285085108', '12']);
+        ).toEqual(['2.0', '0.333333333333333', '1.0e+20', '1.0e-07', '855.448285085108', '12']);
     });
 
     describe('the text functions', () => {
@@ -62,8 +65,9 @@ describe('SqliteCypherFunctions', () => {
 
         it("lowers as Unicode does, by the module's drivine_lower and not JavaScript's toLowerCase()", () => {
             expect(row(`SELECT drivine_lower('ÉCOLE'), drivine_lower(NULL)`)).toEqual(['école', null]);
-            // U+1C89, which Unicode 16 lowers and the module, as Java's toLowerCase(Locale.ROOT), leaves (drivine-cypher-spec#916).
-            expect(one(`drivine_lower('Ᲊ')`)).toEqual('Ᲊ');
+            // U+A7CE, which JavaScript's Unicode lowers and the module's, Neo4j's own JVM's tables, leaves as it is
+            // (drivine-cypher-spec#916, #939).
+            expect(one(`drivine_lower('\uA7CE')`)).toEqual('\uA7CE');
         });
     });
 

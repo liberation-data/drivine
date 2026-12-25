@@ -31,6 +31,7 @@ export const SQLITE_HOST_FUNCTIONS: Readonly<Record<string, number>> = {
     drivine_to_integer: 1,
     drivine_fts_words: 1,
     drivine_lower: 1,
+    drivine_upper: 1,
     drivine_host_version: 0
 };
 

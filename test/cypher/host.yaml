@@ -702,7 +702,7 @@ cases:
         result: null
 
   - name: "drivine_fts_words"
-    description: "drivine_fts_words(text) is what a full-text index's FTS5 side table holds of a node's text, its indexed properties' text joined as a search joins it: each word as a full-text query's term reads words, lower-cased, written as the lower-case hex of its UTF-8, separated by single spaces, so that no FTS5 tokenizer splits or folds it (liberation-data/drivine-cypher-spec#834). The module's FullTextSearch.words gives it, and each library registers it. No compiled statement calls it: a library calls it itself, in a full-text index's catch-up before a search (SqliteSql.fullTextCatchUp), so its case pairs no store case. A SQLite store with a full-text index needs SQLite 3.43 or later, built with FTS5, of every library and tool that writes it: its FTS5 table is made with contentless_delete, and a node table's trigger deletes from it as a node of the index's label is written (liberation-data/drivine-cypher-spec#834). An older SQLite, or one without FTS5, fails at ensure, and fails each write to the node table that a trigger fires on, of a node of any label, as SQLite reads the FTS5 table when it prepares the write."
+    description: "drivine_fts_words(text) is what a full-text index's FTS5 side table holds of a node's text, its indexed properties' text joined as a search joins it: each word as a full-text query's term reads words, lower-cased, written as the lower-case hex of its UTF-8, separated by single spaces, so that no FTS5 tokenizer splits or folds it (liberation-data/drivine-cypher-spec#834). The module's FullTextSearch.words gives it, and each library registers it. No compiled statement calls it: a library calls it itself, in a full-text index's catch-up before a search (SqliteSql.fullTextCatchUp), so its case pairs no store case. A SQLite store with a full-text index needs SQLite 3.43 or later, built with FTS5, of every library and tool that writes it: its FTS5 table is made with contentless_delete, and a node table's trigger deletes from it as a node of the index's label is written (liberation-data/drivine-cypher-spec#834). An older SQLite, or one without FTS5, fails at ensure, and fails each write to the node table that a trigger fires on, of a node of any label, as SQLite reads the FTS5 table when it prepares the write. That floor is for writing the store: what the module's SQL reads takes SQLite 3.44 or later, as an aggregate ordered within its call, json_group_array(… ORDER BY …), a search among ids' and compiled Cypher's alike, fails on 3.43; each library ships SQLite 3.53 or later, and drivine4j refuses compiled Cypher below 3.53.2."
     pairs: {}
     steps:
       - function: "drivine_fts_words"
@@ -1814,10 +1814,86 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_upper"
+    description: "drivine_upper(text) is a text uppered as Java's toUpperCase(Locale.ROOT) uppers it, which is what Neo4j's toUpper() gives (measured on Neo4j 2026.10.1: ß, the ligatures, ŉ, ǰ, ΐ, ᾳ, ᾀ and ẖ among them), each code point alone, to one or more, as Unicode's unconditional special casing has it. Null of null. Compiled toUpper() calls it. The module's HostFunctions.upper gives it, and each library registers that, not its own language's uppering (liberation-data/drivine-cypher-spec#919)."
+    pairs:
+      queries.yaml: ["Texts in code point order"]
+    steps:
+      - function: "drivine_upper"
+        args: ["abc"]
+        result: "ABC"
+      - note: "Uppered as each letter's capital."
+        function: "drivine_upper"
+        args: ["École"]
+        result: "ÉCOLE"
+      - note: "ß uppers to SS, as Unicode's special casing has it."
+        function: "drivine_upper"
+        args: ["ß"]
+        result: "SS"
+      - function: "drivine_upper"
+        args: ["straße"]
+        result: "STRASSE"
+      - note: "A ligature uppers to its letters."
+        function: "drivine_upper"
+        args: ["ﬀﬁﬃﬅ"]
+        result: "FFFIFFIST"
+      - function: "drivine_upper"
+        args: ["ﬓ"]
+        result: "ՄՆ"
+      - note: "ŉ uppers to a modifier apostrophe and N; ǰ to J and a combining caron."
+        function: "drivine_upper"
+        args: ["ŉǰ"]
+        result: "ʼNJ̌"
+      - note: "ΐ uppers to three code points: Ι, a diaeresis and an acute."
+        function: "drivine_upper"
+        args: ["ΐ"]
+        result: "Ϊ́"
+      - note: "A small letter with the iota subscript uppers to its capital and a capital iota."
+        function: "drivine_upper"
+        args: ["ᾳᾀ"]
+        result: "ΑΙἈΙ"
+      - function: "drivine_upper"
+        args: ["ẖ"]
+        result: "H̱"
+      - note: "i uppers to I, not to Turkish's dotted İ; the dotless ı to I."
+        function: "drivine_upper"
+        args: ["iı"]
+        result: "II"
+      - note: "Both sigmas upper to Σ."
+        function: "drivine_upper"
+        args: ["σς"]
+        result: "ΣΣ"
+      - note: "A digraph uppers to its capital one; ẞ, the capital sharp s, is its own capital."
+        function: "drivine_upper"
+        args: ["ǆǅẞ"]
+        result: "ǄǄẞ"
+      - note: "Mkhedruli uppers to Mtavruli; a Cherokee small letter to its capital."
+        function: "drivine_upper"
+        args: ["აბგꭰ"]
+        result: "ᲐᲑᲒᎠ"
+      - note: "A letter past U+FFFF, Deseret."
+        function: "drivine_upper"
+        args: ["𐐨"]
+        result: "𐐀"
+      - note: "Roman numerals and circled letters have cases."
+        function: "drivine_upper"
+        args: ["ⅻⓐ"]
+        result: "ⅫⒶ"
+      - note: "An emoji and a superscript have no case."
+        function: "drivine_upper"
+        args: ["😀x²"]
+        result: "😀X²"
+      - function: "drivine_upper"
+        args: [""]
+        result: ""
+      - function: "drivine_upper"
+        args: [null]
+        result: null
+
   - name: "drivine_host_version"
     description: "drivine_host_version() is the version of the drivine_ functions' contract, the forms of their arguments and results this file pins, as the compiler's SqliteFunctions.HOST_VERSION is. A library checks it once on each connection it registers the functions on, and fails where it is not the compiler's, or the function is missing: then the functions are not those the compiled SQL calls. No compiled statement calls it, so its case pairs no store case."
     pairs: {}
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 12
+        result: 13
