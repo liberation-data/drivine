@@ -380,11 +380,13 @@ export class QueryRenderer {
                 const tested = `${expression} IN ${this.bind(test.value.map(packed))}`;
                 return test.operator === 'NOT_IN' ? `NOT ${tested}` : tested;
             }
+            // The value is bound as given and lowered by the store, as the property is, so both are lowered alike: by
+            // the engine's toLower(), or on SQLite the module's drivine_lower (#991, liberation-data/drivine4j#1021).
             case 'CONTAINS_IGNORE_CASE':
             case 'EQ_IGNORE_CASE':
-                return `toLower(${expression}) ${test.operator === 'EQ_IGNORE_CASE' ? '=' : 'CONTAINS'} ${this.bind(
-                    String(test.value).toLowerCase()
-                )}`;
+                return `toLower(${expression}) ${
+                    test.operator === 'EQ_IGNORE_CASE' ? '=' : 'CONTAINS'
+                } toLower(${this.bind(String(test.value))})`;
             case 'HAS_ITEM':
                 return `${this.bind(packed(test.value))} IN ${expression}`;
             case 'IS_NULL':
