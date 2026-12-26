@@ -33,6 +33,11 @@ export interface RenderedQuery {
      * needn't test them again, and testing them on their own would have the store read the label instead (Oracle).
      */
     labelsTested?: string[];
+    /**
+     * Whether its terms call the graph's functions of casing, which `toLower()` and `toUpper()` call on Oracle
+     * (drivine-cypher-spec#919): rendered with `casingStored` false, where the session may not call them, they don't.
+     */
+    callsStoredCasing?: boolean;
 }
 
 /** A part of a query's Cypher, with the values it binds by their names in it (`_q0`, …). */

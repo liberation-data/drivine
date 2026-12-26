@@ -104,9 +104,11 @@ export interface GraphBackend {
     /**
      * A query over a class's references, written for the store: its predicate, order and paging, and its values.
      * `indexed` is the store's range indexes and uniqueness constraints, for a store that reads a filter through them
-     * (see SchemaGrammar's labelledIndexes); it decides how the query reads, never what it finds.
+     * (see SchemaGrammar's labelledIndexes); it decides how the query reads, never what it finds. With `casingStored`
+     * false, on Oracle, `toLower()` and `toUpper()` write the casing out rather than call the graph's functions of casing,
+     * for a session that may not call them (drivine-cypher-spec#919); elsewhere it means nothing.
      */
-    renderQuery<T>(fn: QueryFn<T>, target: TargetModel, indexed?: SchemaItem[]): RenderedQuery;
+    renderQuery<T>(fn: QueryFn<T>, target: TargetModel, indexed?: SchemaItem[], casingStored?: boolean): RenderedQuery;
 
     /**
      * A predicate the caller wrote, as the store reads it. A SQL store reads each property of the root written as
@@ -115,8 +117,15 @@ export interface GraphBackend {
      */
     written(predicate: string, bindings?: Record<string, any>): string;
 
-    /** A condition over a class's references, written for the store, with its values. */
-    renderWhere<T>(fn: WhereFn<T>, target: TargetModel): { where: string; bindings: Record<string, any> };
+    /**
+     * A condition over a class's references, written for the store, with its values, and whether it calls the graph's
+     * functions of casing: see {@link renderQuery}'s `casingStored`.
+     */
+    renderWhere<T>(
+        fn: WhereFn<T>,
+        target: TargetModel,
+        casingStored?: boolean
+    ): { where: string; bindings: Record<string, any>; callsStoredCasing?: boolean };
 
     /** Writes `$set` (and `$vectors`) to the node with id `$id` if it meets `where`. Returns `{found, applied, changed}`. */
     patchOne(model: FragmentModel, where?: string): GraphStatement;
@@ -127,11 +136,15 @@ export interface GraphBackend {
     /** Saves fragments of several classes in one statement; returns the stamps before and after per class. */
     fragmentBatch(groups: FragmentGroup[], options: SaveOptions<any>): GraphStatement;
 
-    /** A grouped read. The query may hold references and conditions, which the backend writes. */
+    /**
+     * A grouped read. The query may hold references and conditions, which the backend writes: with `casingStored` false,
+     * on Oracle, with the casing written out (see {@link renderQuery}).
+     */
     groups(
         model: FragmentModel,
         query: GroupQuery<any, any>,
-        pathTargets: Map<string, IdentifiedFragment>
+        pathTargets: Map<string, IdentifiedFragment>,
+        casingStored?: boolean
     ): GraphStatement;
 
     /** The nodes joined to a node by a relationship type in a direction, each once. */

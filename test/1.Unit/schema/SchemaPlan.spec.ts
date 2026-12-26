@@ -379,3 +379,72 @@ describe('SchemaPlan', () => {
         expect(ran).toContainEqual({ native: 'CONSTRAINT_DROP', label: 'Person', properties: ['email'] });
     });
 });
+
+/**
+ * On Oracle the plan is asked with `casingStored` as the schema session's probe finds it, on its `start` and each `resume`:
+ * the module's sample of a refill's keys lowers each by `<graph>_lower_short` where it may call the graph's functions of
+ * casing, and writes the lowering out where it may not (drivine-cypher-spec#919), as store.yaml's two samples pin it.
+ */
+describe("The schema plan on Oracle, and the session's casing", () => {
+    /** The plan of an ignore-case constraint over keys held twice, run with `casingStored` as given: its requests and its SQL. */
+    async function refused(casingStored?: boolean): Promise<{ asked: any[]; ran: string[]; probed: number }> {
+        const module = cypherCompilerModule();
+        const asked: any[] = [];
+        let probed = 0;
+        useCypherCompiler({
+            ...module,
+            compile: (request: string) => {
+                const parsed = JSON.parse(request);
+                if (parsed.schemaPlan && (parsed.schemaPlan.start || parsed.schemaPlan.resume)) {
+                    asked.push(parsed.schemaPlan);
+                }
+                return module.compile(request);
+            }
+        });
+        const ran: string[] = [];
+        const executor = {
+            run: async (statement: string | NativeOperation): Promise<any[]> => {
+                const text = String(statement);
+                ran.push(text);
+                return /CREATE UNIQUE INDEX/i.test(text)
+                    ? Promise.reject(Object.assign(new Error('ORA-01452: duplicate keys found'), { errorNum: 1452 }))
+                    : Promise.resolve([]);
+            }
+        };
+        const copies = { fillIn: async (): Promise<void> => Promise.resolve() };
+        const warn = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        try {
+            await new ConstraintManager(
+                planningOn(
+                    'oracle',
+                    executor,
+                    copies,
+                    'drivine',
+                    casingStored === undefined
+                        ? undefined
+                        : async () => {
+                              probed++;
+                              return Promise.resolve(casingStored);
+                          }
+                )
+            )
+                .ensure(uniquenessConstraint('Person', 'email', { ignoreCase: true }), 10)
+                .catch(() => undefined);
+        } finally {
+            warn.mockRestore();
+            useCypherCompiler(module);
+        }
+        return { asked, ran, probed };
+    }
+
+    it('is asked once a plan, and sends what it finds with the start and each resume', async () => {
+        for (const casing of [true, false]) {
+            const { asked, probed }: { asked: any[]; probed: number } = await refused(casing);
+            expect(probed).toEqual(1);
+            expect(asked.length).toBeGreaterThan(1);
+            expect(asked.every((it) => it.casingStored === casing)).toBe(true);
+        }
+        // Left out where the host doesn't ask, as on the other stores.
+        expect((await refused()).asked.every((it) => !('casingStored' in it))).toBe(true);
+    });
+});

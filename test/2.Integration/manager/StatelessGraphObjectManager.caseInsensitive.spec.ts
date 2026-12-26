@@ -32,6 +32,7 @@ import {
 } from '@liberation-data/drivine';
 import { allStores, clearLabels, closeGraphEngines, GraphEngine, persistenceManagerFor } from '../support/GraphEngines';
 import { isSqlStore, SqlSeed, SqlStore } from '../support/SqlStores';
+import { LOWERING } from '@/schema/LowerCopyCatalog';
 
 // Each test makes and fills in indexes, which wait on the schema locks other suites hold as they run in parallel.
 jest.setTimeout(60_000);
@@ -400,7 +401,10 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
         expect((await gom.indexes.ensure(index)).status).toEqual('CREATED');
         expect((await stored(pm, engine, LATE, 'l1'))['__drivine.lower.email']).toEqual('ann@x.com');
         expect((await stored(pm, engine, LATE, 'l3'))['__drivine.lower.email']).toEqual('anna@x.com');
-        expect(await recordOf(pm, engine, LATE)).toEqual(
+        // A SQL store's record holds the lowering the copies were filled in by (liberation-data/drivine-cypher-spec#960).
+        expect(
+            (await recordOf(pm, engine, LATE)).map((it) => (sql ? { ...it, details: JSON.parse(it.details) } : it))
+        ).toEqual(
             sql
                 ? [
                       {
@@ -409,7 +413,7 @@ describe.each(allStores())('@CaseInsensitive on $type', (engine) => {
                           properties: '["email"]',
                           name: null,
                           objectName: null,
-                          details: '{}'
+                          details: { lowering: LOWERING }
                       }
                   ]
                 : [`["${LATE}","email"]`]

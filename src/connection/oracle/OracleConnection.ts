@@ -13,11 +13,19 @@ import { CompiledRows } from '@/cypher/CompiledCypher';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
 import { missingStoreFunction } from '@/connection/StoreLayout';
-import { listed, OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
+import { casingFunctions, listed, OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
 import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedProperties';
 import { DrivineError } from '@/DrivineError';
 import { StoredFunctionCalls } from '@/backend/GraphStatement';
 import { readLayoutAfter, readLayoutOf } from '@/cypher/ValueLayout';
+
+/** Of each flag of the graph's stored functions but failure's, whether a statement may be compiled with it. */
+interface StoredCallable {
+    nullsEqual: boolean;
+    era: boolean;
+    temporalArithmetic: boolean;
+    casing: boolean;
+}
 
 /** What every statement is run with: rows as objects, CLOBs read as text. */
 const EXECUTE_OPTIONS: oracledb.ExecuteOptions = {
@@ -55,6 +63,16 @@ export class OracleConnection implements Connection {
     }
 
     /**
+     * Whether this session may call the graph `graph`'s functions of casing (see OracleStoredFunctions' `casing`), the
+     * connection's own graph unless named: asked before a filter of the query DSL is rendered again with the casing
+     * written out, and by the schema plan, whose sample of a refill's keys lowers them by `<graph>_lower_short` where it
+     * may (drivine-cypher-spec#919).
+     */
+    async casingStored(graph: string = this.graph): Promise<boolean> {
+        return OracleStoredFunctions.casing(this.connection, this.database, graph);
+    }
+
+    /**
      * Runs the statement. A Cypher statement is compiled to SQL over the graph's tables, so a statement written for a
      * graph engine runs here and gives the same rows; one that writes is a PL/SQL block.
      */
@@ -69,7 +87,16 @@ export class OracleConnection implements Connection {
         if (!cypher && given._storedFunctions) {
             await this.callable(given._storedFunctions, spec);
         }
-        return this.run(spec, compiled?.spec ?? given, compiled);
+        // The fill of the lowercased copies and a block that writes them lower each copy by the graph's <graph>_lower, and
+        // are written a second time with the lowering written out: run so where the session may not call it
+        // (drivine-cypher-spec#919).
+        const written =
+            !cypher &&
+            given._casingInline &&
+            !(await OracleStoredFunctions.casing(this.connection, this.database, given._casingInline.graph))
+                ? given.casingWrittenOut()
+                : given;
+        return this.run(spec, compiled?.spec ?? written, compiled);
     }
 
     async openCursor<T>(spec: CursorSpecification<T>): Promise<OracleCursor<T>> {
@@ -123,24 +150,13 @@ export class OracleConnection implements Connection {
         const indexedProperties = await OracleIndexedProperties.of(this.connection, this.database, this.graph);
         const compiler = new SharedCypherCompiler('oracle', { name: this.graph, indexedProperties, failStored: true });
         const compiled = compiledSpecification(given, compiler, parameters);
-        // Each is asked of apart: a store an earlier version made may have the one and not the others. nulls_equal's
-        // flag gates the text's float, toFloat()'s, too (drivine-cypher-spec#624).
-        const nullsEqual =
-            !compiler.callsStoredNullsEqual ||
-            (await OracleStoredFunctions.nullsEqual(this.connection, this.database, this.graph));
-        const era =
-            !compiler.callsStoredEra || (await OracleStoredFunctions.era(this.connection, this.database, this.graph));
-        // The function of temporal arithmetic and the list's text, toString()'s, which the one flag gates: a store made
-        // before the list's text function (drivine-cypher-spec#346) lacks it until the graph is ensured again.
-        const temporalArithmetic =
-            !compiler.callsStoredTemporalArithmetic ||
-            (await OracleStoredFunctions.temporalArithmetic(this.connection, this.database, this.graph));
+        const { nullsEqual, era, temporalArithmetic, casing }: StoredCallable = await this.storedCallable(compiler);
         // Asked once at most, and only of a statement that calls it.
         let failCallable: boolean | undefined;
         const mayFail = async (): Promise<boolean> =>
             (failCallable ??= await OracleStoredFunctions.fail(this.connection, this.database, this.graph));
         const fail = !compiler.callsStoredFail || (await mayFail());
-        if (nullsEqual && era && temporalArithmetic && fail) {
+        if (nullsEqual && era && temporalArithmetic && fail && casing) {
             return compiled;
         }
         const again = (failStored: boolean): [SharedCypherCompiler, CompiledSpecification<T>] => {
@@ -150,6 +166,7 @@ export class OracleConnection implements Connection {
                 nullsEqualStored: nullsEqual,
                 eraStored: era,
                 temporalArithmeticStored: temporalArithmetic,
+                casingStored: casing,
                 failStored
             });
             return [recompiler, compiledSpecification(given, recompiler, parameters)];
@@ -161,6 +178,32 @@ export class OracleConnection implements Connection {
             return recompiled;
         }
         return again(false)[1];
+    }
+
+    /**
+     * Of each flag of the graph's stored functions but failure's, whether the statement `compiler` compiled last may be
+     * compiled with it: true where it calls none of the flag's functions, or the session may call them. Each is asked of
+     * apart, and only of a statement that calls one: a store an earlier version made may have the one and not the others.
+     */
+    private async storedCallable(compiler: SharedCypherCompiler): Promise<StoredCallable> {
+        // nulls_equal's flag gates the text's float, toFloat()'s, too (drivine-cypher-spec#624).
+        const nullsEqual =
+            !compiler.callsStoredNullsEqual ||
+            (await OracleStoredFunctions.nullsEqual(this.connection, this.database, this.graph));
+        const era =
+            !compiler.callsStoredEra || (await OracleStoredFunctions.era(this.connection, this.database, this.graph));
+        // The function of temporal arithmetic and the list's text, toString()'s, which the one flag gates: a store made
+        // before the list's text function (drivine-cypher-spec#346) lacks it until the graph is ensured again.
+        const temporalArithmetic =
+            !compiler.callsStoredTemporalArithmetic ||
+            (await OracleStoredFunctions.temporalArithmetic(this.connection, this.database, this.graph));
+        // The functions of casing, which toLower() and toUpper() call: compiled again without them, they write the casing
+        // out, the same text, which Oracle may take past PGA_AGGREGATE_LIMIT to parse where a statement groups and orders
+        // by one (drivine-cypher-spec#919).
+        const casing =
+            !compiler.callsStoredCasing ||
+            (await OracleStoredFunctions.casing(this.connection, this.database, this.graph));
+        return { nullsEqual, era, temporalArithmetic, casing };
     }
 
     /**
@@ -181,6 +224,11 @@ export class OracleConnection implements Connection {
             ...(calls.temporalArithmetic &&
             !(await OracleStoredFunctions.temporalArithmetic(this.connection, this.database, calls.graph))
                 ? OracleStoredFunctions.temporalArithmeticMissing(this.database, calls.graph)
+                : []),
+            // The object manager renders a filter of the query DSL again with the casing written out where the session
+            // may not call these (drivine-cypher-spec#919): a statement that still calls them is one it couldn't.
+            ...(calls.casing && !(await OracleStoredFunctions.casing(this.connection, this.database, calls.graph))
+                ? casingFunctions(calls.graph)
                 : [])
         ];
         if (missing.length) {

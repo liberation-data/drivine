@@ -196,3 +196,46 @@ describe('Whether a session may call the graph function', () => {
         expect(asked.execute).toHaveBeenCalledTimes(6);
     });
 });
+
+describe("Whether a session may call the graph's functions of casing (drivine-cypher-spec#919)", () => {
+    let graphs = 0;
+    const graph = (): string => `casing_${++graphs}_${Date.now()}`;
+
+    it("asks by the module's probe of casingStored, which calls each of the four, and remembers a yes", async () => {
+        const g = graph();
+        const probed = probe(g, 'casingStored');
+        for (const name of [`${g}_lower`, `${g}_lower_short`, `${g}_upper`, `${g}_upper_short`]) {
+            expect(probed).toContain(`${name}(`);
+        }
+        const found = session('found');
+        expect(await OracleStoredFunctions.casing(found, 'db|me', g)).toBe(true);
+        expect(await OracleStoredFunctions.casing(found, 'db|me', g)).toBe(true);
+        expect(found.execute).toHaveBeenCalledTimes(1);
+        expect(found.execute).toHaveBeenCalledWith(probed);
+    });
+
+    it.each([904, 942, 1031, 6575])('takes ORA-%i as having none', async (code) => {
+        expect(await OracleStoredFunctions.casing(session(code), 'db|me', graph())).toBe(false);
+    });
+
+    it('warns once of a store without them, by their names', async () => {
+        const g = graph();
+        const warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        try {
+            const asked = session(904, 904);
+            expect(await OracleStoredFunctions.casing(asked, 'db|me', g)).toBe(false);
+            expect(await OracleStoredFunctions.casing(session(904), 'db|you', g)).toBe(false);
+            expect(await OracleStoredFunctions.casing(asked, 'db|me', g)).toBe(false);
+            expect(asked.execute).toHaveBeenCalledTimes(1);
+            const warnings = warned.mock.calls.map(([text]) => String(text)).filter((it) => it.includes(`${g}_lower`));
+            // Once for each session's user, as every function's warning is.
+            expect(warnings).toHaveLength(2);
+            expect(warnings[0]).toContain(
+                `has no function ${g}_lower, ${g}_lower_short, ${g}_upper or ${g}_upper_short, which the graph is made with`
+            );
+            expect(warnings[0]).toContain('toLower() and toUpper() write the casing out');
+        } finally {
+            warned.mockRestore();
+        }
+    });
+});

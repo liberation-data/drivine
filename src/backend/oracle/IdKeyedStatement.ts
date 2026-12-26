@@ -88,7 +88,13 @@ export function idMatch(nodes: string, property: string, labels: string[]): stri
  */
 export class IdKeyedStatement extends GraphStatement {
     static of(statement: GraphStatement): IdKeyedStatement {
-        return new IdKeyedStatement(statement.text, statement.bindings, statement.calls);
+        return new IdKeyedStatement(
+            statement.text,
+            statement.bindings,
+            statement.calls,
+            statement.catchUp,
+            statement.casingInline
+        );
     }
 
     spec<T>(more: Record<string, any> = {}): QuerySpecification<T> {

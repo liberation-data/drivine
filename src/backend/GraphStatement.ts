@@ -10,6 +10,25 @@ export interface StoredFunctionCalls {
     nullsEqual: boolean;
     era: boolean;
     temporalArithmetic: boolean;
+    /**
+     * Whether it calls the graph's functions of casing, `<graph>_lower`, `<graph>_lower_short`, `<graph>_upper` and
+     * `<graph>_upper_short`, which compiled `toLower()` and `toUpper()` call (drivine-cypher-spec#919). The object manager
+     * renders a query DSL filter again to write the casing out where the session may not call them (see the manager's
+     * `casingChecked`), so this is said only of a statement it couldn't render again.
+     */
+    casing?: boolean;
+}
+
+/**
+ * One of Drivine's own statements on Oracle as written a second time, for a session that may not call the graph `graph`'s
+ * functions of casing, which the first form calls: the lowering of each copy written out rather than a call of
+ * `<graph>_lower` (drivine-cypher-spec#919). The fill of the lowercased copies and a block that writes them are written so;
+ * the connection runs the form its session may, as it finds when the statement runs (see OracleConnection). `text` is
+ * built only where it is run. drivine4j's `CasingStatement`.
+ */
+export interface CasingInline {
+    graph: string;
+    text: () => string;
 }
 
 /**
@@ -37,7 +56,9 @@ export class GraphStatement {
         /** The stored functions it calls, on Oracle, where it calls any. */
         readonly calls?: StoredFunctionCalls,
         /** What a SQLite full-text search runs first to catch its FTS5 table up, where it reads one. */
-        readonly catchUp?: FullTextCatchUp
+        readonly catchUp?: FullTextCatchUp,
+        /** On Oracle, the statement as written for a session that may not call the graph's functions of casing. */
+        readonly casingInline?: CasingInline
     ) {}
 
     spec<T>(more: Record<string, any> = {}): QuerySpecification<T> {
@@ -45,6 +66,9 @@ export class GraphStatement {
         const spec = new QuerySpecification<T>(this.text).bind({ ...this.bindings, ...more }).exactIntegers();
         if (this.catchUp) {
             spec.catchesUpFullText(this.catchUp);
+        }
+        if (this.casingInline) {
+            spec.writesCasingOutAs(this.casingInline);
         }
         return this.calls ? spec.callsStoredFunctions(this.calls) : spec;
     }

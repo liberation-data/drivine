@@ -12,11 +12,12 @@ import { OracleConnection } from '@/connection/oracle/OracleConnection';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { OracleResultMapper } from '@/connection/oracle/OracleResultMapper';
 import { QuerySpecification } from '@/query/QuerySpecification';
+import { storeStatements } from '@/backend/StoreStatements';
 
 /**
  * A session whose check of the graph's nulls_equal gives `check`, of its era functions `era`, of its temporal
- * arithmetic `arithmetic`, of its list's text `listText`, of its text's float `textFloat` and of its function of failure
- * `fail`, and whose every other statement gives no rows.
+ * arithmetic `arithmetic`, of its list's text `listText`, of its text's float `textFloat`, of its function of failure
+ * `fail` and of its functions of casing `casing` (drivine-cypher-spec#919), and whose every other statement gives no rows.
  */
 function session(
     check: 'found' | number,
@@ -24,7 +25,8 @@ function session(
     arithmetic: 'found' | number = 'found',
     listText: 'found' | number = 'found',
     textFloat: 'found' | number = 'found',
-    fail: 'found' | number = 'found'
+    fail: 'found' | number = 'found',
+    casing: 'found' | number = 'found'
 ): { execute: jest.Mock } {
     const outcome = async (it: 'found' | number): Promise<unknown> =>
         it === 'found'
@@ -39,7 +41,11 @@ function session(
         ["_era('0000-01-01')", era],
         ["_temporal_arith('+', JSON(", arithmetic],
         ["_list_text(JSON('[1]'))", listText],
-        ['_fail(NULL)', fail]
+        ['_fail(NULL)', fail],
+        ["_lower(TO_CLOB('A'))", casing],
+        ["_lower_short('A')", casing],
+        ["_upper(TO_CLOB('a'))", casing],
+        ["_upper_short('a')", casing]
     ];
     return {
         execute: jest.fn(async (sql: string) => {
@@ -413,6 +419,109 @@ describe('OracleConnection', () => {
             );
             expect(it.execute).toHaveBeenCalledTimes(1);
         });
+
+        it("should be refused, naming them, where it calls the graph's functions of casing and the session may not", async () => {
+            // The object manager renders a filter of the query DSL again with the casing written out where the session
+            // may not call them (drivine-cypher-spec#919): a statement that still calls them is refused, not run.
+            const g = graph();
+            const backend = new OracleBackend(new OracleGraph(g));
+            const target: TargetModel = { kind: 'NODE_FRAGMENT', model: new ModelRegistry().fragment(Metered) };
+            const where = backend.renderWhere((q: any) => q.name.eqIgnoreCase('Ann'), target);
+            expect(where.callsStoredCasing).toBe(true);
+            const spec = backend.countFragments(target.model as any, where.where).spec(where.bindings);
+            const it = session('found', 'found', 'found', 'found', 'found', 'found', 904);
+            await expect(
+                new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(spec)
+            ).rejects.toThrow(`calls ${g}_lower, ${g}_lower_short, ${g}_upper and ${g}_upper_short, functions`);
+            // Rendered with the casing written out, it calls none, and runs.
+            const inline = backend.renderWhere((q: any) => q.name.eqIgnoreCase('Ann'), target, false);
+            const ran = session('found', 'found', 'found', 'found', 'found', 'found', 904);
+            await new OracleConnection(ran as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(
+                backend.countFragments(target.model as any, inline.where).spec(inline.bindings)
+            );
+            expect(ran.execute).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe("the graph's functions of casing, which toLower() and toUpper() call (drivine-cypher-spec#919)", () => {
+        // Grouped and ordered by toUpper(), written out, Oracle took the statement past its PGA to parse.
+        const CASED = 'MATCH (p:Person) RETURN toUpper(p.name) AS k, toLower(p.name) AS l, count(*) AS c ORDER BY k';
+        const casingProbe = (g: string): string => storeStatements('oracle', g).storedFunctions!.probes.casingStored;
+
+        it('should ask of them alone, and call them where the session may', async () => {
+            const g = graph();
+            const it = session('found');
+            await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(
+                cypher(CASED)
+            );
+            const run = it.execute.mock.calls.map(([sql]) => sql as string);
+            expect(run).toEqual([casingProbe(g), new SharedCypherCompiler('oracle', { name: g }).compile(CASED).sql]);
+            for (const name of [`${g}_upper_short(`, `${g}_lower_short(`]) {
+                expect(run[1]).toContain(name);
+            }
+        });
+
+        it('should compile again with the casing written out where the session may not call them, as the module writes it', async () => {
+            const g = graph();
+            const it = session('found', 'found', 'found', 'found', 'found', 'found', 904);
+            await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(
+                cypher(CASED)
+            );
+            const run = it.execute.mock.calls.map(([sql]) => sql as string);
+            const written = new SharedCypherCompiler('oracle', { name: g, casingStored: false }).compile(CASED).sql;
+            expect(run[0]).toEqual(casingProbe(g));
+            expect(run[run.length - 1]).toEqual(written);
+            expect(written).not.toContain(`${g}_lower`);
+            expect(written).not.toContain(`${g}_upper`);
+            expect(written).toContain('UPPER(');
+        });
+
+        it('should ask nothing of a statement that calls neither', async () => {
+            const it = session('found', 'found', 'found', 'found', 'found', 'found', 904);
+            await new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', graph(), 'db|me').query(
+                cypher('MATCH (p:Person) RETURN p.name AS n')
+            );
+            expect(it.execute).toHaveBeenCalledTimes(1);
+        });
+
+        it('should run the form of its own statement that writes the lowering out where the session may not call them', async () => {
+            const g = graph();
+            const forms = (): QuerySpecification<unknown> =>
+                new QuerySpecification('SELECT 1 AS "stored" FROM dual').writesCasingOutAs({
+                    graph: g,
+                    text: () => 'SELECT 2 AS "inline" FROM dual'
+                });
+            const callable = session('found');
+            await new OracleConnection(callable as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(
+                forms()
+            );
+            expect(callable.execute.mock.calls.map(([sql]) => sql)).toEqual([
+                casingProbe(g),
+                'SELECT 1 AS "stored" FROM dual'
+            ]);
+            const other = graph();
+            const lacking = session('found', 'found', 'found', 'found', 'found', 'found', 904);
+            const connection = new OracleConnection(
+                lacking as any,
+                new OracleResultMapper(),
+                'oracle.1',
+                other,
+                'db|me'
+            );
+            await connection.query(
+                new QuerySpecification('SELECT 1 AS "stored" FROM dual').writesCasingOutAs({
+                    graph: other,
+                    text: () => 'SELECT 2 AS "inline" FROM dual'
+                })
+            );
+            expect(lacking.execute.mock.calls.map(([sql]) => sql)).toEqual([
+                casingProbe(other),
+                'SELECT 2 AS "inline" FROM dual'
+            ]);
+            // Asked once, as each function is: the session's answer is remembered.
+            expect(await connection.casingStored()).toBe(false);
+            expect(lacking.execute).toHaveBeenCalledTimes(2);
+        });
     });
 });
 
@@ -421,4 +530,5 @@ class Metered {
     @NodeId() id: string;
     meta?: Record<string, any>;
     size?: number;
+    name?: string;
 }

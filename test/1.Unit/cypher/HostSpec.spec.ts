@@ -16,6 +16,7 @@ import { writeLayout } from '@/cypher/ValueLayout';
 import { DrivineError } from '@/DrivineError';
 import { loadSpec, runsOn, valuesFor } from '../../cypher/CypherSpec';
 import { compiledAs } from '../../CompiledAs';
+import { LOWERING } from '@/schema/LowerCopyCatalog';
 
 /**
  * The spec's `host.yaml` (test/cypher): what Drivine's own code does with the values compiled SQL hands it, with no
@@ -36,6 +37,11 @@ interface HostCase {
     /** The store cases, by spec file, whose compiled statements rely on the steps. */
     pairs?: Record<string, string[]>;
     steps: Record<string, any>[];
+    /**
+     * `drivine_lower`'s alone: the version of its lowering, the module's `LowerCopies.LOWERING`, which a SQL store's record
+     * of the lowercased copies holds (liberation-data/drivine-cypher-spec#960).
+     */
+    version?: string;
 }
 
 interface Read {
@@ -129,6 +135,13 @@ describe("The Cypher spec's host.yaml", () => {
 
     it('holds nothing for a case the file has no longer', () => {
         expect(Object.keys(HELD).filter((name) => !spec.some((it) => it.name === name))).toEqual([]);
+    });
+
+    it("pins in drivine_lower's case the lowering a SQL store's record of the copies holds, and in no other case a version", () => {
+        // The module's LowerCopies.LOWERING: each SQL store's record of the lowercased copies holds it, and a record of
+        // another, or none, is filled in again (liberation-data/drivine-cypher-spec#960, #953).
+        expect(spec.find((it) => it.name === 'drivine_lower')?.version).toEqual(LOWERING);
+        expect(spec.filter((it) => it.version !== undefined).map((it) => it.name)).toEqual(['drivine_lower']);
     });
 });
 

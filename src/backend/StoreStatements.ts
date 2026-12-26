@@ -172,6 +172,30 @@ export function markerItems(statements: StoreStatements, stored: string | null |
     return items === '' ? [] : items.split('\n');
 }
 
+/** Each lowering the module wrote, by graph, value, flag and variable: it writes them alike each time it is asked. */
+const lowerings = new Map<string, string>();
+
+/**
+ * On Oracle, the CLOB `value`, SQL, lowered as compiled `toLower()` lowers it, as the module writes it (its
+ * `storeStatements` `lowering` request, drivine-cypher-spec#919): with `casingStored`, a call of the graph's
+ * `<graph>_lower`; without, the module's casing written out, the same text, for a session that may not call the graph's
+ * functions of casing. With `into`, a CLOB variable, the PL/SQL statement that sets it to that, `value` then a CLOB
+ * variable too: `v := <graph>_lower(t);`, or `SELECT … INTO v FROM DUAL;`. The fill of the lowercased copies writes and
+ * compares each copy by the first, and the write block sets each copy by the second (drivine4j's `OracleDdl.lowered` and
+ * `loweredInto`), so no library writes the casing itself.
+ */
+export function oracleLowering(graph: string, value: string, casingStored: boolean, into?: string): string {
+    const key = [graph, value, casingStored, into ?? ''].join('\u0000');
+    let lowering = lowerings.get(key);
+    if (lowering === undefined) {
+        lowering = answer<{ lowering: string }>('oracle', graph, {
+            lowering: { value, casingStored, ...(into !== undefined ? { into } : {}) }
+        }).lowering;
+        lowerings.set(key, lowering);
+    }
+    return lowering;
+}
+
 function parameters(store: ModuleStore, graph: string | undefined, asking: Record<string, any>): Record<string, any> {
     return answer<{ parameters: Record<string, any> }>(store, graph, asking).parameters;
 }

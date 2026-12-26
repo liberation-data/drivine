@@ -29,6 +29,12 @@ export interface SharedGraph {
     /** Whether the graph's stored functions of temporal arithmetic and a list's text may be called (Oracle). */
     temporalArithmeticStored?: boolean;
     /**
+     * Whether `toLower()` and `toUpper()` call the graph's functions of casing, `<graph>_lower`, `<graph>_lower_short`,
+     * `<graph>_upper` and `<graph>_upper_short` (Oracle, drivine-cypher-spec#919). Left out, they do. False, the casing is
+     * written out where it is read, the same text: for a session that may not call them.
+     */
+    casingStored?: boolean;
+    /**
      * Whether a refusal as a row reaches it calls the graph's `<graph>_fail`, which fails with the compiler's message
      * (Postgres and Oracle, drivine-cypher-spec#400). Left out, it doesn't: the statement fails by reading the message as
      * a number, and the store's error names its first characters only.
@@ -115,6 +121,11 @@ export class SharedCypherCompiler implements CypherCompiler {
      * (drivine-cypher-spec#400): see {@link callsFail}.
      */
     callsStoredFail = false;
+    /**
+     * Whether the last statement compiled calls the graph's functions of casing, which `toLower()` and `toUpper()` call
+     * (Oracle, drivine-cypher-spec#919): see {@link callsCasing}.
+     */
+    callsStoredCasing = false;
 
     private readonly logger = new DrivineLogger(SharedCypherCompiler.name);
 
@@ -142,6 +153,7 @@ export class SharedCypherCompiler implements CypherCompiler {
         this.callsStoredEra = answer.storedFunctions?.era ?? false;
         this.callsStoredTemporalArithmetic = answer.storedFunctions?.temporalArithmetic ?? false;
         this.callsStoredFail = callsFail(answer, this.store, this.graph.name);
+        this.callsStoredCasing = callsCasing(answer, this.graph.name);
         return {
             sql: answer.sql,
             parameters: counts(decoded(answer.parameters), parameters),
@@ -325,7 +337,7 @@ export interface SqlFragment {
     parameters: Record<string, any>;
     nonFinite: boolean;
     hints: string[];
-    storedFunctions: { nullsEqual: boolean; era: boolean; temporalArithmetic: boolean };
+    storedFunctions: { nullsEqual: boolean; era: boolean; temporalArithmetic: boolean; casing: boolean };
     /**
      * The labels every row a condition keeps carries, by variable, as the module says (drivine-cypher-spec#373): on
      * Oracle, those of each equality it reads through a label's index that is one of the condition's own conjuncts. A
@@ -369,7 +381,8 @@ export function fragment(
         storedFunctions: {
             nullsEqual: answer.storedFunctions?.nullsEqual ?? false,
             era: answer.storedFunctions?.era ?? false,
-            temporalArithmetic: answer.storedFunctions?.temporalArithmetic ?? false
+            temporalArithmetic: answer.storedFunctions?.temporalArithmetic ?? false,
+            casing: answer.storedFunctions?.casing ?? false
         },
         impliedLabels: answer.impliedLabels ?? {}
     };
@@ -380,7 +393,7 @@ interface FragmentAnswer {
     parameters: Record<string, any>;
     nonFinite?: boolean;
     hints?: string[];
-    storedFunctions?: { nullsEqual?: boolean; era?: boolean; temporalArithmetic?: boolean };
+    storedFunctions?: { nullsEqual?: boolean; era?: boolean; temporalArithmetic?: boolean; casing?: boolean };
     impliedLabels?: Record<string, string[]>;
 }
 
@@ -442,6 +455,7 @@ function graphJson(store: SharedStore, graph: SharedGraph): Record<string, any> 
         nullsEqualStored: graph.nullsEqualStored ?? true,
         eraStored: graph.eraStored ?? true,
         temporalArithmeticStored: graph.temporalArithmeticStored ?? true,
+        casingStored: graph.casingStored ?? true,
         ...(graph.failStored ? { failStored: true } : {}),
         indexedProperties: (graph.indexedProperties ?? []).map(([label, property]) => [label, property])
     };
@@ -460,13 +474,31 @@ function callsFail(answer: Answer, store: SharedStore, graph: string): boolean {
     );
 }
 
+/**
+ * Whether `answer` calls one of the graph `graph`'s functions of casing, read from its SQL and the statements run before
+ * it as {@link callsFail} reads its own, as drivine4j's `CypherCompile.callsCasing` reads it.
+ */
+function callsCasing(answer: Answer, graph: string): boolean {
+    const calls = ['_lower(', '_lower_short(', '_upper(', '_upper_short('].map((it) => `${graph}${it}`);
+    return (
+        (answer.storedFunctions?.casing ?? false) &&
+        [answer.sql, ...(answer.setup ?? [])].some((text) => calls.some((it) => text.includes(it)))
+    );
+}
+
 interface Answer {
     sql: string;
     parameters: Record<string, any>;
     setup?: string[];
     warnings?: string[];
     nonFinite?: boolean;
-    storedFunctions?: { nullsEqual?: boolean; era?: boolean; temporalArithmetic?: boolean; fail?: boolean };
+    storedFunctions?: {
+        nullsEqual?: boolean;
+        era?: boolean;
+        temporalArithmetic?: boolean;
+        fail?: boolean;
+        casing?: boolean;
+    };
 }
 
 /** The compiler's answer, read: a whole number past 2^53 as a `bigint`, as Drivine binds a count of the Neo4j driver's Integer. */

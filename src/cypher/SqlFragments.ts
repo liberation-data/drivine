@@ -33,6 +33,12 @@ export class SqlFragments {
     callsStoredEra = false;
     /** Whether a fragment written so far calls the graph's stored function of temporal arithmetic (Oracle). */
     callsStoredTemporalArithmetic = false;
+    /**
+     * Whether a fragment written so far calls the graph's functions of casing, which `toLower()` and `toUpper()` call
+     * (Oracle, drivine-cypher-spec#919): the object manager renders the filter again with the graph's `casingStored` false
+     * where the session may not call them, which writes the casing out.
+     */
+    callsStoredCasing = false;
 
     private count = 0;
 
@@ -133,6 +139,7 @@ export class SqlFragments {
         this.callsStoredNullsEqual ||= compiled.storedFunctions.nullsEqual;
         this.callsStoredEra ||= compiled.storedFunctions.era;
         this.callsStoredTemporalArithmetic ||= compiled.storedFunctions.temporalArithmetic;
+        this.callsStoredCasing ||= compiled.storedFunctions.casing;
         return compiled;
     }
 }

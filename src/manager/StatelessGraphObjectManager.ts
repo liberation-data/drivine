@@ -92,17 +92,19 @@ function written(
 
 /**
  * A load's filter, depth and page. `indexed` is what a query over references may read its filter through (see
- * SchemaGrammar's labelledIndexes); `tested`, the root labels its filter then tests itself.
+ * SchemaGrammar's labelledIndexes); `tested`, the root labels its filter then tests itself. With `casingStored` false, a
+ * query over references writes the casing out (see GraphBackend's renderQuery).
  */
 function loadOptions<T>(
     where: Filter<T> | undefined,
     bindings: Record<string, any>,
     target: TargetModel,
     backend: GraphBackend,
-    indexed: SchemaItem[] = []
+    indexed: SchemaItem[] = [],
+    casingStored: boolean = true
 ): Required<LoadOptions> & { page: Page; tested: string[]; query?: RenderedQuery } {
     if (typeof where === 'function') {
-        const query = backend.renderQuery(where, target, indexed);
+        const query = backend.renderQuery(where, target, indexed, casingStored);
         return {
             where: query.where as string,
             bindings: query.bindings,
@@ -138,12 +140,13 @@ function filterOnly<T>(
     target: TargetModel,
     backend: GraphBackend,
     what: string,
-    indexed: SchemaItem[] = []
-): { where?: string; bindings: Record<string, any>; tested: string[] } {
+    indexed: SchemaItem[] = [],
+    casingStored: boolean = true
+): { where?: string; bindings: Record<string, any>; tested: string[]; query?: RenderedQuery } {
     if (typeof where !== 'function') {
         return { where: written(backend, where, bindings), bindings, tested: [] };
     }
-    const options = loadOptions(where, bindings, target, backend, indexed);
+    const options = loadOptions(where, bindings, target, backend, indexed, casingStored);
     if (options.query?.paged) {
         throw new DrivineError(`A ${what} takes a query's where, not an order, skip, limit or seek.`);
     }
@@ -235,6 +238,8 @@ export class StatelessGraphObjectManager {
     private warnedNonAtomic = false;
     /** See `lowerCopies`: null where the store keeps no record of them. */
     private lowerCopyCatalog?: LowerCopyCatalog | null;
+    /** Whether a session was found to call the Oracle graph's functions of casing: see casingCallable. */
+    private casingFound = false;
     private identity?: Promise<StoreIdentity>;
 
     private readonly mapper: GraphObjectMapper;
@@ -269,7 +274,8 @@ export class StatelessGraphObjectManager {
             backend,
             async (model, where) =>
                 lowered(where, scopeOf({ kind: 'NODE_FRAGMENT', model }), await this.filledCopies(model)),
-            (model) => this.used({ kind: 'NODE_FRAGMENT', model })
+            (model) => this.used({ kind: 'NODE_FRAGMENT', model }),
+            async () => this.casingCallable()
         );
     }
 
@@ -319,7 +325,10 @@ export class StatelessGraphObjectManager {
                     if (this.backend instanceof OracleBackend) {
                         OracleIndexedProperties.changed(this.backend.graph.name);
                     }
-                }
+                },
+                ...(this.backend instanceof OracleBackend
+                    ? { casingStored: async () => executor.casingStored((this.backend as OracleBackend).graph.name) }
+                    : {})
             }
         };
     }
@@ -352,7 +361,11 @@ export class StatelessGraphObjectManager {
     async loadAll<T>(type: ClassRef<T>, filter?: Filter<T>, bindings: Record<string, any> = {}): Promise<T[]> {
         const target = this.modelOf(type);
         const where = await this.lookups(filter, target);
-        const options = loadOptions(where, bindings, target, this.backend, await this.filterIndexes(where));
+        const indexed = await this.filterIndexes(where);
+        const options = await this.casingChecked(
+            (casingStored) => loadOptions(where, bindings, target, this.backend, indexed, casingStored),
+            (it) => it.query?.callsStoredCasing
+        );
         if (options.query?.ordered.length) {
             await this.indexAdvisor.check(
                 this.indexAdvice,
@@ -391,7 +404,11 @@ export class StatelessGraphObjectManager {
     ): Promise<number> {
         const target = this.modelOf(type);
         const where = await this.lookups(given, target);
-        const filter = filterOnly(where, bindings, target, this.backend, 'count', await this.filterIndexes(where));
+        const indexed = await this.filterIndexes(where);
+        const filter = await this.casingChecked(
+            (casingStored) => filterOnly(where, bindings, target, this.backend, 'count', indexed, casingStored),
+            (it) => it.query?.callsStoredCasing
+        );
         const statement =
             target.kind === 'GRAPH_VIEW'
                 ? this.backend.countViews(target.model, filter.where, {}, filter.tested)
@@ -406,7 +423,7 @@ export class StatelessGraphObjectManager {
      */
     async loadNearest<T>(type: ClassRef<T>, vector: number[], options: NearestOptions<T>): Promise<Scored<T>[]> {
         const target = this.modelOf(type);
-        const filter = this.condition(target, options.where, options.bindings);
+        const filter = await this.condition(target, options.where, options.bindings);
         const root = target.kind === 'GRAPH_VIEW' ? target.model.root : target.model;
         const { property, similarity }: { property: string; similarity: 'COSINE' | 'EUCLIDEAN' } = this.searchedVector(
             root,
@@ -453,7 +470,7 @@ export class StatelessGraphObjectManager {
      */
     async loadMatching<T>(type: ClassRef<T>, text: string, options: MatchingOptions<T>): Promise<Scored<T>[]> {
         const target = this.modelOf(type);
-        const filter = this.condition(target, options.where, options.bindings);
+        const filter = await this.condition(target, options.where, options.bindings);
         const root = target.kind === 'GRAPH_VIEW' ? target.model.root : target.model;
         const indexes = root.fullTextIndexes;
         const chosen = options.property
@@ -619,7 +636,7 @@ export class StatelessGraphObjectManager {
             // A null id, or text that is no value of the id's type, finds no node (#773): nothing is run.
             return { found: false, applied: false, changed: false };
         }
-        const filter = this.condition(
+        const filter = await this.condition(
             target,
             await this.lookups(options.where, target, loweredWhere),
             options.bindings
@@ -796,7 +813,7 @@ export class StatelessGraphObjectManager {
         if (id === NO_NODE) {
             return 0;
         }
-        const filter = this.condition(target, options.where, options.bindings);
+        const filter = await this.condition(target, options.where, options.bindings);
         const statement = this.backend.delete(target, filter.where, options.cascade);
         const bindings = { ...filter.bindings, id };
         if (options.cascade === CascadeType.DELETE_ALL || options.cascade === CascadeType.DELETE_ORPHAN) {
@@ -816,7 +833,11 @@ export class StatelessGraphObjectManager {
     ): Promise<number> {
         const target = this.modelOf(type);
         const where = await this.lookups(given, target);
-        const filter = filterOnly(where, bindings, target, this.backend, 'delete', await this.filterIndexes(where));
+        const indexed = await this.filterIndexes(where);
+        const filter = await this.casingChecked(
+            (casingStored) => filterOnly(where, bindings, target, this.backend, 'delete', indexed, casingStored),
+            (it) => it.query?.callsStoredCasing
+        );
         return this.persistenceManager.getOne<number>(
             this.backend.deleteAll(target, filter.where, filter.tested).spec(filter.bindings)
         );
@@ -907,16 +928,59 @@ export class StatelessGraphObjectManager {
         }
     }
 
-    /** A condition as Cypher over the root, `n`, with its values: written from the class's references, or as given. */
-    private condition<T>(
+    /**
+     * A condition as Cypher over the root, `n`, with its values: written from the class's references, with the casing
+     * written out where the session may not call the graph's functions of casing (see {@link casingChecked}), or as given.
+     */
+    private async condition<T>(
         target: TargetModel,
         where: string | WhereFn<T> | undefined,
         bindings: Record<string, any> = {}
-    ): { where?: string; bindings: Record<string, any> } {
+    ): Promise<{ where?: string; bindings: Record<string, any> }> {
         if (typeof where !== 'function') {
             return { where: written(this.backend, where, bindings), bindings };
         }
-        return this.backend.renderWhere(where, target);
+        return this.casingChecked(
+            (casingStored) => this.backend.renderWhere(where, target, casingStored),
+            (it) => it.callsStoredCasing
+        );
+    }
+
+    /**
+     * What `render` gives, a filter of the query DSL as the backend writes it: rendered again with `casingStored` false
+     * where its terms call the graph's functions of casing (`calls`), which `toLower()` and `toUpper()` call on Oracle, and
+     * the session may not call them, so they write the casing out, as a Cypher statement is compiled again, and the
+     * lookups that ignore case aren't refused (drivine-cypher-spec#919). Asked only of a filter that calls them, as
+     * drivine4j's `OracleSelect` asks of a fragment that calls them.
+     */
+    private async casingChecked<R>(
+        render: (casingStored: boolean) => R,
+        calls: (rendered: R) => boolean | undefined
+    ): Promise<R> {
+        const rendered = render(true);
+        if (!calls(rendered) || (await this.casingCallable())) {
+            return rendered;
+        }
+        return render(false);
+    }
+
+    /**
+     * Whether a session of this manager's may call the Oracle graph's functions of casing, asked on a schema connection
+     * (see SchemaExecutor's casingStored): true once found so, as OracleStoredFunctions remembers it, and true where the
+     * store is not Oracle, or the manager has no connection of its own to ask on.
+     */
+    private async casingCallable(): Promise<boolean> {
+        if (this.casingFound || !(this.backend instanceof OracleBackend)) {
+            return true;
+        }
+        let executor: SchemaExecutor;
+        try {
+            executor = this.schemaExecutor();
+        } catch {
+            return true;
+        }
+        this.casingFound = await executor.casingStored(this.backend.graph.name);
+        return this.casingFound;
     }
 
     /**
@@ -1160,7 +1224,7 @@ export class StatelessGraphObjectManager {
                 const grammar = this.schemaGrammar();
                 const executor = this.schemaExecutor();
                 this.lowerCopyCatalog = new LowerCopyCatalog(
-                    async (statement, bindings) => executor.run(statement, bindings),
+                    async (statement, bindings, casingInline) => executor.run(statement, bindings, false, casingInline),
                     grammar.lowerCopies ?? CYPHER_LOWER_COPIES,
                     async () => this.storeIdentity()
                 );

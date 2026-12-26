@@ -30,7 +30,8 @@ export function noted(sql: string | undefined, fragments: SqlFragments): string 
         ...[...fragments.hints].map((it) => `/*drivine:hint ${it}*/`),
         ...(fragments.callsStoredNullsEqual ? ['/*drivine:calls nullsEqual*/'] : []),
         ...(fragments.callsStoredEra ? ['/*drivine:calls era*/'] : []),
-        ...(fragments.callsStoredTemporalArithmetic ? ['/*drivine:calls temporalArithmetic*/'] : [])
+        ...(fragments.callsStoredTemporalArithmetic ? ['/*drivine:calls temporalArithmetic*/'] : []),
+        ...(fragments.callsStoredCasing ? ['/*drivine:calls casing*/'] : [])
     ];
     return notes.join('') + sql;
 }
@@ -68,11 +69,17 @@ export function hinted(sql: string, more: Iterable<string> = []): string {
 export function called(
     text: string,
     graph: string,
-    more?: { callsStoredNullsEqual: boolean; callsStoredEra: boolean; callsStoredTemporalArithmetic: boolean }
+    more?: {
+        callsStoredNullsEqual: boolean;
+        callsStoredEra: boolean;
+        callsStoredTemporalArithmetic: boolean;
+        callsStoredCasing?: boolean;
+    }
 ): { text: string; calls?: StoredFunctionCalls } {
     let nullsEqual = more?.callsStoredNullsEqual ?? false;
     let era = more?.callsStoredEra ?? false;
     let temporalArithmetic = more?.callsStoredTemporalArithmetic ?? false;
+    let casing = more?.callsStoredCasing ?? false;
     const taken = text.replace(NOTE, (note: string, kind: string, name: string) => {
         if (kind !== 'calls') {
             return note;
@@ -80,10 +87,13 @@ export function called(
         nullsEqual ||= name === 'nullsEqual';
         era ||= name === 'era';
         temporalArithmetic ||= name === 'temporalArithmetic';
+        casing ||= name === 'casing';
         return '';
     });
     return {
         text: taken,
-        ...(nullsEqual || era || temporalArithmetic ? { calls: { graph, nullsEqual, era, temporalArithmetic } } : {})
+        ...(nullsEqual || era || temporalArithmetic || casing
+            ? { calls: { graph, nullsEqual, era, temporalArithmetic, ...(casing ? { casing } : {}) } }
+            : {})
     };
 }
