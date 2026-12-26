@@ -61,6 +61,30 @@ describe('missingStoreFunction', () => {
         );
     });
 
+    it("says so where a compiled write's PL/SQL block calls one Oracle has none of, ORA-06550", () => {
+        const e = Object.assign(
+            new Error(
+                'ORA-06550: line 12, column 16:\nPL/SQL: ORA-00904: "G_LOWER_SHORT": invalid identifier\n' +
+                    'ORA-06550: line 12, column 9:\nPL/SQL: SQL Statement ignored'
+            ),
+            { errorNum: 6550 }
+        );
+        expect(missingStoreFunction(e, 'g')!.message).toContain(
+            `its function g_lower_short, which toLower() of a text, or a lowercased copy calls, is missing`
+        );
+        expect(
+            missingStoreFunction(
+                Object.assign(
+                    new Error(
+                        "ORA-06550: line 3, column 5:\nPLS-00306: wrong number or types of arguments in call to 'G_LOWER'"
+                    ),
+                    { errorNum: 6550 }
+                ),
+                'g'
+            )
+        ).toBeUndefined();
+    });
+
     it('leaves any other failure as it is', () => {
         expect(
             missingStoreFunction(

@@ -39,8 +39,8 @@ const STORE_FUNCTIONS: ReadonlyArray<{ suffix: string; calledBy: string; layout:
  * `<graph>_to_float`, which `toFloat()` of a text calls on Postgres, or one of the store layout drivine:23's:
  * `<graph>_key_text`, which `toString()` of a map calls, or a function of casing, `<graph>_lower`, `_lower_short`,
  * `_upper` or `_upper_short`.
- * Postgres says so as SQLSTATE 42883 (no such function), and Oracle as ORA-00904 or ORA-06575; drivine4j and
- * drivine-python say it in the same words. Undefined for any other error, which is the statement's to report as it is.
+ * Postgres says so as SQLSTATE 42883 (no such function), and Oracle as ORA-00904 or ORA-06575, within an ORA-06550
+ * where a PL/SQL block calls it; drivine4j and drivine-python say it in the same words. Undefined for any other error, which is the statement's to report as it is.
  */
 export function missingStoreFunction(
     e: unknown,
@@ -48,8 +48,13 @@ export function missingStoreFunction(
     spec?: QuerySpecification<unknown>
 ): DrivineError | undefined {
     const failure = e as { code?: string; errorNum?: number; message?: string };
-    const noSuchFunction = failure.code === '42883' || failure.errorNum === 904 || failure.errorNum === 6575;
     const message = (failure.message ?? '').toLowerCase();
+    // A compiled write is a PL/SQL block, which Oracle fails as ORA-06550 with the ORA-00904 of its statement within.
+    const noSuchFunction =
+        failure.code === '42883' ||
+        failure.errorNum === 904 ||
+        failure.errorNum === 6575 ||
+        (failure.errorNum === 6550 && /ora-0(0904|6575)\b/.test(message));
     const missing = STORE_FUNCTIONS.find((it) => message.includes(`${graph}${it.suffix}`.toLowerCase()));
     if (!missing || !noSuchFunction) {
         return undefined;
