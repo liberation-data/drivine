@@ -102,9 +102,10 @@ interface Hold {
 const HELD: Record<string, Hold[]> = {
     // Their pairs are vector.yaml's db.index.vector.queryNodes, which compiles only given the graph's vector indexes
     // (GraphOptions.vectorIndexes) and packs its vector only given their side tables (vectorTables): Drivine for
-    // TypeScript gives the compiler neither yet. The steps pass: the functions are the module's (host version 14).
+    // TypeScript gives the compiler neither yet, and gives vectorTables with the vectorIndexes of #980. The steps pass:
+    // the functions are the module's (host version 14), and the object manager's nearest search packs its vector (#994).
     drivine_similarity: [{ issue: 980, pairs: true }],
-    drivine_vector_pack: [{ issue: 994, pairs: true }]
+    drivine_vector_pack: [{ issue: 980, pairs: true }]
 };
 
 /**

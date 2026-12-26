@@ -8,8 +8,10 @@ import {
     GraphBackend,
     MatchingSearch,
     NearestSearch,
-    Page
+    Page,
+    VectorIndexLookup
 } from '@/backend/GraphBackend';
+import { CATALOG_KINDS, catalogProperties } from '@/backend/sql/SqlCatalog';
 import { fullTextIndexLookup } from '@/cypher/SharedCypherCompiler';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { PostgresSaveBuilder } from '@/backend/postgres/PostgresSaveBuilder';
@@ -196,6 +198,31 @@ export class SqliteBackend implements GraphBackend {
 
     nearest(target: TargetModel, search: NearestSearch): GraphStatement {
         return json(new SqliteSearch(this.graph).nearest(target, search));
+    }
+
+    /**
+     * What the catalog records of the vector index on the label's property: the size it was made for, and its side table,
+     * the record's `object_name`, where the table and its queue are there (liberation-data/drivine-cypher-spec#834). A
+     * record of an earlier form, the record alone, or one whose table was dropped by hand, names none, and the search
+     * measures each node's JSON. No row where no index is recorded.
+     */
+    vectorIndex(label: string, property: string): VectorIndexLookup {
+        return {
+            statement: new PostgresStatement(
+                `SELECT CAST(c.details ->> '$.dimensions' AS INTEGER) AS "dimensions", CASE WHEN c.object_name IS NOT NULL ` +
+                    `AND (SELECT COUNT(*) FROM sqlite_master m WHERE m.type = 'table' AND m.name IN (c.object_name, ` +
+                    `c.object_name || '_q')) = 2 THEN c.object_name END AS "table" FROM ${this.graph.catalog} c ` +
+                    `WHERE c.kind = $kind AND c.label = $label AND c.properties = $properties`,
+                { kind: CATALOG_KINDS.VECTOR, label, properties: catalogProperties([property]) }
+            ),
+            found: (rows) =>
+                rows.length
+                    ? {
+                          ...(typeof rows[0].dimensions === 'number' ? { dimensions: rows[0].dimensions } : {}),
+                          ...(typeof rows[0].table === 'string' ? { table: rows[0].table } : {})
+                      }
+                    : undefined
+        };
     }
 
     /**
@@ -458,7 +485,10 @@ function json(statement: string | GraphStatement, bindings?: Record<string, any>
         `${JSON_ROWS}\n${statement.text}`,
         statement.bindings,
         undefined,
-        catchUp && { ...catchUp, without: () => json(catchUp.without()) }
+        catchUp && {
+            ...catchUp,
+            ...(catchUp.without ? { without: () => json(catchUp.without!()) } : {})
+        }
     );
 }
 

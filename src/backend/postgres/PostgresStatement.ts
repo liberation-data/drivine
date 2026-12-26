@@ -1,4 +1,4 @@
-import { FullTextCatchUp, GraphStatement } from '@/backend/GraphStatement';
+import { SearchCatchUp, GraphStatement } from '@/backend/GraphStatement';
 import { QuerySpecification } from '@/query/QuerySpecification';
 
 /**
@@ -14,13 +14,13 @@ export class PostgresStatement extends GraphStatement {
 
     /**
      * @param idKey what the id given as `$id` is bound as: see keyingId. Unset, it is bound as it is given.
-     * @param catchUp what a SQLite full-text search runs first, where it reads its FTS5 table (see FullTextCatchUp)
+     * @param catchUp what a SQLite search runs first, where it reads an index's side table (see SearchCatchUp)
      */
     constructor(
         text: string,
         bindings: Record<string, any> = {},
         private readonly idKey?: (id: unknown) => string,
-        catchUp?: FullTextCatchUp
+        catchUp?: SearchCatchUp
     ) {
         super(text, bindings, undefined, catchUp);
     }
