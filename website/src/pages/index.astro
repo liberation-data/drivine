@@ -78,11 +78,11 @@ const downloadHref = `${base}#download`;
 // The drivine CLI's one-line install: public/install.sh, served at the site's root.
 const CLI_INSTALL = 'curl -fsSL https://drivine.org/install.sh | sh';
 // Copy-and-paste Linux installs, one command per distro: each adds Liberation Data's signed package repository and
-// installs drivine-studio, so `dnf upgrade` / `apt upgrade` then brings every release. The release .deb/.rpm stay as a
+// installs drivine-studio, so `dnf upgrade` / `apt update && apt upgrade` then brings every release. The release .deb/.rpm stay as a
 // one-off download beside each. Commands kept in step with liberation-data/packages and the drivine-studio README.
 const REPO_INSTALL = {
     rpm: 'sudo curl -fsSLo /etc/yum.repos.d/liberation-data.repo https://packages.liberation-data.com/liberation-data.repo && sudo dnf install drivine-studio',
-    deb: 'sudo curl -fsSLo /etc/apt/keyrings/liberation-data.asc https://packages.liberation-data.com/liberation-data.asc && sudo curl -fsSLo /etc/apt/sources.list.d/liberation-data.sources https://packages.liberation-data.com/liberation-data.sources && sudo apt update && sudo apt install drivine-studio',
+    deb: 'sudo apt update && sudo apt install -y curl && sudo curl -fsSLo /etc/apt/keyrings/liberation-data.asc https://packages.liberation-data.com/liberation-data.asc && sudo curl -fsSLo /etc/apt/sources.list.d/liberation-data.sources https://packages.liberation-data.com/liberation-data.sources && sudo apt update && sudo apt install drivine-studio',
 };
 const linuxInstalls = (studio?.linux ?? []).flatMap((d) => {
     const file = d.url.split('/').pop() ?? '';
@@ -900,7 +900,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                                                         <code>{it.command}</code>
                                                         <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H6a2 2 0 0 0-2 2v12h2V3h10zm3 4H10a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H10V7h9z" fill="currentColor" /></svg>
                                                     </button>
-                                                    <p class="pick-file">Paste it into a terminal — then <code>{it.kind === 'rpm' ? 'sudo dnf upgrade' : 'sudo apt upgrade'}</code> brings each new release. Or <a href={it.url}>download {it.file} ({it.size})</a> to install just once, without updates.</p>
+                                                    <p class="pick-file">Paste it into a terminal — then <code>{it.kind === 'rpm' ? 'sudo dnf upgrade' : 'sudo apt update && sudo apt upgrade'}</code> brings each new release. Or <a href={it.url}>download {it.file} ({it.size})</a> to install just once, without updates.</p>
                                                 </div>
                                             ))}
                                         </fieldset>
