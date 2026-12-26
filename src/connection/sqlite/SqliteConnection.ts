@@ -229,7 +229,7 @@ export class SqliteConnection implements Connection {
      * which reads no part of the index, or a vector search as it is, which reads each node queued since by its JSON:
      * slower, not stalled, and never stale. A caller's transaction goes on as it was.
      * Where SQLite itself ended the transaction as the catch-up failed, the search's own is begun again and `without()`
-     * read in it, a consistent snapshot of the node table alone; a caller's transaction SQLite ended is gone, and the
+     * read in it, in one snapshot of its own; a caller's transaction SQLite ended is gone, and the
      * failure is raised, so as not to hide that. Any other failure undoes the search's transaction or savepoint, and is
      * raised. Inside a caller's transaction, which Drivine begins `IMMEDIATE`, only a connection that can't write or
      * `SQLITE_LOCKED` can stop the catch-up.
