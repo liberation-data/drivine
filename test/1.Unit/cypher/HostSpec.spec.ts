@@ -99,7 +99,13 @@ interface Hold {
     pairs?: boolean;
 }
 
-const HELD: Record<string, Hold[]> = {};
+const HELD: Record<string, Hold[]> = {
+    // Their pairs are vector.yaml's db.index.vector.queryNodes, which compiles only given the graph's vector indexes
+    // (GraphOptions.vectorIndexes) and packs its vector only given their side tables (vectorTables): Drivine for
+    // TypeScript gives the compiler neither yet. The steps pass: the functions are the module's (host version 14).
+    drivine_similarity: [{ issue: 980, pairs: true }],
+    drivine_vector_pack: [{ issue: 994, pairs: true }]
+};
 
 /**
  * The note of a step held until the store's timestamps keep nine digits (layout 2), as drivine4j and the module hold it:
@@ -376,7 +382,7 @@ function checkFunction(db: SqliteDatabase, step: Record<string, any>, where: str
         throw new Error(`${where}: no function of Drivine's`);
     }
     if ('ascending' in step) {
-        const values = valuesFor(step.ascending, (it) => it) as SqliteValue[];
+        const values = sqlValues(step.ascending) as SqliteValue[];
         if (values.length < 2) {
             throw new Error(`${where}: ascending has two values or more, each before the next`);
         }
@@ -388,10 +394,10 @@ function checkFunction(db: SqliteDatabase, step: Record<string, any>, where: str
         }
         return;
     }
-    const args = valuesFor(step.args, (it) => it) as SqliteValue[];
+    const args = sqlValues(step.args) as SqliteValue[];
     const sql = `SELECT ${name}(${args.map(() => '?').join(', ')})`;
     if (!('error' in step)) {
-        expect([where, call(db, sql, args)]).toEqual([where, valuesFor(step.result, (it) => it)]);
+        expect([where, call(db, sql, args)]).toEqual([where, sqlValues(step.result)]);
         return;
     }
     if (typeof step.error !== 'string') {
@@ -528,6 +534,24 @@ function saved(value: any): any {
         return Object.fromEntries(Object.entries(map).map(([key, item]) => [key, saved(item)]));
     }
     return value;
+}
+
+/**
+ * A function step's SQL value, or a list of them, as SQLite gives or takes it: a BLOB, `{$blob: "<hexadecimal>"}`, a
+ * `Uint8Array`, which a result is compared with byte for byte (drivine-cypher-spec#834); the rest as the spec's values.
+ */
+function sqlValues(value: any): any {
+    if (Array.isArray(value)) {
+        return value.map(sqlValues);
+    }
+    if (value !== null && typeof value === 'object' && Object.keys(value).length === 1 && '$blob' in value) {
+        const hex = String(value.$blob);
+        if (!/^(?:[0-9a-f]{2})*$/i.test(hex)) {
+            throw new Error(`a BLOB is written in pairs of hexadecimal digits, not ${JSON.stringify(hex)}`);
+        }
+        return new Uint8Array(Buffer.from(hex, 'hex'));
+    }
+    return valuesFor(value, (it) => it);
 }
 
 /** The one value `sql` gives, run with `args`: a whole number as a bigint, so one SQLite holds as an integer is told from a real. */

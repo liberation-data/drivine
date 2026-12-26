@@ -380,7 +380,7 @@ cases:
         result: null
 
   - name: "drivine_list_text"
-    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, a list as this writes one, and a map as {key: value}, each entry after ', ', its key as the user wrote it, in the order of the keys' code points, as Neo4j orders them (since host version 12, #899). Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Oracle calls a function of the store's whose body is the compiler's own SQL, and Postgres too where the host's probe finds JIT won't compile it on every call (listTextStored, #566), else writing that SQL out where it is read; each writes alike. A list or a map nested three deep fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
+    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, a list as this writes one, and a map as {key: value}, each entry after ', ', its key as the user wrote it, between backticks where it is no identifier, as drivine_key_text writes it (since host version 14, #966), in the order of the keys' code points, as Neo4j orders them (since host version 12, #899). Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Oracle calls a function of the store's whose body is the compiler's own SQL, and Postgres too where the host's probe finds JIT won't compile it on every call (listTextStored, #566), else writing that SQL out where it is read; each writes alike. A list or a map nested three deep fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
     pairs:
       queries.yaml: ["toString() of a list of open kind"]
     steps:
@@ -422,11 +422,11 @@ cases:
       - note: "A map within, entry by entry, its keys in the order of their code points, as Neo4j orders them, whatever order the JSON holds them in (drivine-cypher-spec#301, #899). Since host version 12; before, it failed by name."
         function: "drivine_list_text"
         args: ['[1,{"b":"x","a":1,"B":null,"é":true,"😀":2.5}]']
-        result: '[1, {B: null, a: 1, b: x, é: true, 😀: 2.5}]'
+        result: '[1, {B: null, a: 1, b: x, é: true, `😀`: 2.5}]'
       - note: "A key as the user wrote it: the store holds one that begins with $ with one $ more (see ValueLayout.escape). A temporal value's tag in a map is its text; a list in it is written as one."
         function: "drivine_list_text"
         args: ['[{"$$x":1,"d":{"$t":"date","s":"10000020240229","v":"2024-02-29"},"l":[1,"a"]},{}]']
-        result: '[{$x: 1, d: 2024-02-29, l: [1, a]}, {}]'
+        result: '[{`$x`: 1, d: 2024-02-29, l: [1, a]}, {}]'
       - note: "A map in a map in a list is written, as three deep is; a fourth fails by name."
         function: "drivine_list_text"
         args: ['[{"a":{"b":1}}]']
@@ -1702,7 +1702,8 @@ cases:
         result: '{"$t":"date","v":"2024-01-01","s":"10000020240101"}'
 
   - name: "drivine_lower"
-    description: "drivine_lower(text) is a text lowered as Java's toLowerCase(Locale.ROOT) lowers it, which is what Neo4j's toLower() gives (each step's result was measured on Neo4j 2026.10.1), and how drivine_fts_words lowers a node's words. Null of null. Compiled toLower() calls it, a full-text search without an FTS5 index lowers each node's text by it, and a uniqueness constraint's sample lowers keys by it. The module's HostFunctions.lower gives it, and each library registers that, not its own language's lowering, so a search scores alike with the index and without it on every host (liberation-data/drivine-cypher-spec#916)."
+    description: "drivine_lower(text) is a text lowered as Java's toLowerCase(Locale.ROOT) lowers it, which is what Neo4j's toLower() gives (each step's result was measured on Neo4j 2026.10.1), and how drivine_fts_words lowers a node's words. Null of null. Compiled toLower() calls it, a full-text search without an FTS5 index lowers each node's text by it, and a uniqueness constraint's sample lowers keys by it. The module's HostFunctions.lower gives it, and each library registers that, not its own language's lowering, so a search scores alike with the index and without it on every host (liberation-data/drivine-cypher-spec#916). Its version is the module's LowerCopies.LOWERING, the first 16 hex digits of the SHA-256 of the tables and rules it lowers by, and of the SQL Postgres's and Oracle's <graph>_lower lower by, which moves only where they do: each SQL store's record of the lowercased copies holds it (on SQLite those drivine_lower_copies writes, on Postgres and Oracle those <graph>_lower writes), so a library checks it holds the same one, and copies recorded with another, or none, are filled in again (liberation-data/drivine-cypher-spec#960, #953)."
+    version: "09c087a042be55a5"
     pairs:
       queries.yaml: ["Texts in code point order", "The empty text made"]
       writes.yaml: ["Typical app round trip"]
@@ -1814,6 +1815,78 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_key_text"
+    description: "drivine_key_text(key) is a map's key as toString() writes it in a map's text, as Neo4j writes it (org.neo4j.util.Stringifier.backtick): as it is where it is an identifier in every Cypher version Neo4j reads, its first character one an identifier starts with and each after it one an identifier may hold, by the tables measured in Neo4j's own classes (UnicodeTables.IDENTIFIER_START and IDENTIFIER_PART), which hold no character past the Basic Multilingual Plane; else between backticks, a backtick doubled and a backslash written as the six characters \\u005c. The empty key is quoted. Null of null. The module's HostFunctions.keyText gives it, and drivine_list_text writes a map's keys by it; Postgres and Oracle call the store's <graph>_key_text, which works it out by the same tables (since host version 14, liberation-data/drivine-cypher-spec#966). Each result was measured on Neo4j 2026.11.0, as toString() of a map with the key."
+    pairs:
+      queries.yaml: ["toString of a list or a map"]
+    steps:
+      - function: "drivine_key_text"
+        args: ['a']
+        result: 'a'
+      - function: "drivine_key_text"
+        args: ['_x']
+        result: '_x'
+      - function: "drivine_key_text"
+        args: ['a1']
+        result: 'a1'
+      - function: "drivine_key_text"
+        args: ['MATCH']
+        result: 'MATCH'
+      - function: "drivine_key_text"
+        args: ['é']
+        result: 'é'
+      - function: "drivine_key_text"
+        args: ['日本']
+        result: '日本'
+      - function: "drivine_key_text"
+        args: ['x́']
+        result: 'x́'
+      - function: "drivine_key_text"
+        args: ['']
+        result: '``'
+      - function: "drivine_key_text"
+        args: ['$n']
+        result: '`$n`'
+      - function: "drivine_key_text"
+        args: ['1a']
+        result: '`1a`'
+      - function: "drivine_key_text"
+        args: ['a b']
+        result: '`a b`'
+      - function: "drivine_key_text"
+        args: ['a-b']
+        result: '`a-b`'
+      - function: "drivine_key_text"
+        args: ['a.b']
+        result: '`a.b`'
+      - function: "drivine_key_text"
+        args: ['a`b']
+        result: '`a``b`'
+      - function: "drivine_key_text"
+        args: ['ab$']
+        result: '`ab$`'
+      - function: "drivine_key_text"
+        args: ['a·']
+        result: '`a·`'
+      - function: "drivine_key_text"
+        args: ['a‍b']
+        result: '`a‍b`'
+      - function: "drivine_key_text"
+        args: ['́x']
+        result: '`́x`'
+      - function: "drivine_key_text"
+        args: ['١']
+        result: '`١`'
+      - function: "drivine_key_text"
+        args: ['😀']
+        result: '`😀`'
+      - function: "drivine_key_text"
+        args: ['a\b']
+        result: '`a\u005cb`'
+      - note: "Null of null."
+        function: "drivine_key_text"
+        args: [null]
+        result: null
   - name: "drivine_upper"
     description: "drivine_upper(text) is a text uppered as Java's toUpperCase(Locale.ROOT) uppers it, which is what Neo4j's toUpper() gives (measured on Neo4j 2026.10.1: ß, the ligatures, ŉ, ǰ, ΐ, ᾳ, ᾀ and ẖ among them), each code point alone, to one or more, as Unicode's unconditional special casing has it. Null of null. Compiled toUpper() calls it. The module's HostFunctions.upper gives it, and each library registers that, not its own language's uppering (liberation-data/drivine-cypher-spec#919)."
     pairs:
@@ -1890,10 +1963,190 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_text"
+    description: "drivine_text(operation, text, ...) is SQLite's own length, substr and replace of a text, by its code points, as SQLite gives them, but past a NUL (U+0000), where SQLite's own stop, and Neo4j reads a NUL as any other character: length(text); substr(text, start) and substr(text, start, length), start from 1, from the end where negative, length to the start where negative, as SQLite's substr reads them; replace(text, search, replacement), the text as it is where search is empty. Null where the text or an argument is null. Compiled size(), substring(), left(), right() and replace() call it where a text holds a NUL, and SQLite's own where none does (liberation-data/drivine-cypher-spec#927)."
+    pairs:
+      queries.yaml: ["The empty text made", "A text past 4000 bytes"]
+    steps:
+      - function: "drivine_text"
+        args: ["length", "a\u0000b"]
+        result: 3
+      - function: "drivine_text"
+        args: ["length", "\u0000"]
+        result: 1
+      - note: "A text with no NUL counts as SQLite's own length does."
+        function: "drivine_text"
+        args: ["length", "abc"]
+        result: 3
+      - note: "A code point past U+FFFF is one."
+        function: "drivine_text"
+        args: ["length", "a😀b"]
+        result: 3
+      - function: "drivine_text"
+        args: ["length", ""]
+        result: 0
+      - note: "substr from 1, as SQLite's: the second character on."
+        function: "drivine_text"
+        args: ["substr", "a\u0000b", 2]
+        result: "\u0000b"
+      - function: "drivine_text"
+        args: ["substr", "a\u0000b", 2, 1]
+        result: "\u0000"
+      - function: "drivine_text"
+        args: ["substr", "a\u0000b", 1, 2]
+        result: "a\u0000"
+      - note: "A negative start counts from the end, as right() reads it."
+        function: "drivine_text"
+        args: ["substr", "a\u0000b", -2]
+        result: "\u0000b"
+      - note: "A start past the text gives the empty text."
+        function: "drivine_text"
+        args: ["substr", "a\u0000b", 5]
+        result: ""
+      - note: "A start of 0 takes one character fewer, as SQLite's substr does."
+        function: "drivine_text"
+        args: ["substr", "a\u0000b", 0, 2]
+        result: "a"
+      - note: "A negative length takes the characters before the start."
+        function: "drivine_text"
+        args: ["substr", "a\u0000b", 3, -2]
+        result: "a\u0000"
+      - function: "drivine_text"
+        args: ["substr", "a😀\u0000b", 2, 2]
+        result: "😀\u0000"
+      - note: "Each NUL replaced, as any other character."
+        function: "drivine_text"
+        args: ["replace", "a\u0000b\u0000", "\u0000", "X"]
+        result: "aXbX"
+      - function: "drivine_text"
+        args: ["replace", "a\u0000b", "a\u0000", "Y"]
+        result: "Yb"
+      - function: "drivine_text"
+        args: ["replace", "ab", "a", "\u0000"]
+        result: "\u0000b"
+      - note: "What to replace being the empty text, the text as it is, as SQLite's REPLACE."
+        function: "drivine_text"
+        args: ["replace", "a\u0000b", "", "X"]
+        result: "a\u0000b"
+      - note: "Null of a null."
+        function: "drivine_text"
+        args: ["length", null]
+        result: null
+      - function: "drivine_text"
+        args: ["substr", "ab", null]
+        result: null
+      - function: "drivine_text"
+        args: ["replace", "ab", "a", null]
+        result: null
+      - note: "An operation it doesn't take fails, as the other functions fail."
+        function: "drivine_text"
+        args: ["upper", "ab"]
+        error: "drivine_text takes length, substr or replace, not upper."
+  - name: "drivine_vector_pack"
+    description: "drivine_vector_pack(embedding, dimensions) is a JSON array of numbers packed as SQLite's vector side table holds it: the byte 01 (its form, 32-bit floats), then each number rounded to the nearest 32-bit float, little-endian, as a vector index holds it. Null where it isn't an array of dimensions numbers, so the node is no candidate. A BLOB is written {$blob: \"<hexadecimal>\"}. The catch-up before a vector search on SQLite calls it, once for each node written since (liberation-data/drivine-cypher-spec#834)."
+    pairs:
+      vector.yaml: ["Cosine", "Euclidean"]
+    steps:
+      - note: "A JSON array of numbers, packed: the byte 01, then each a 32-bit float, little-endian."
+        function: "drivine_vector_pack"
+        args: ["[1.0, 0.0, -2.5]", 3]
+        result: {"$blob": "010000803f00000000000020c0"}
+      - note: "Each number rounded to the nearest 32-bit float, as a vector index holds it."
+        function: "drivine_vector_pack"
+        args: ["[0.1, 0.2]", 2]
+        result: {"$blob": "01cdcccc3dcdcc4c3e"}
+      - note: "A whole number packs as its float."
+        function: "drivine_vector_pack"
+        args: ["[1, 2]", 2]
+        result: {"$blob": "010000803f00000040"}
+      - note: "Of another size than the index's: null, so the node is no candidate."
+        function: "drivine_vector_pack"
+        args: ["[1.0, 2.0]", 3]
+        result: null
+      - note: "Not an array of numbers alone."
+        function: "drivine_vector_pack"
+        args: ["[1.0, \"a\", 2.0]", 3]
+        result: null
+      - function: "drivine_vector_pack"
+        args: ["{\"a\": 1}", 1]
+        result: null
+      - function: "drivine_vector_pack"
+        args: ["[]", 0]
+        result: {"$blob": "01"}
+      - note: "Null of null."
+        function: "drivine_vector_pack"
+        args: [null, 3]
+        result: null
+
+  - name: "drivine_similarity"
+    description: "drivine_similarity(embedding, vector, similarity) is a vector search's score of an embedding against a vector on SQLite, each a packed embedding (drivine_vector_pack's) or a JSON array of numbers, by COSINE or EUCLIDEAN, in [0, 1], higher the nearer: (1 + cos) / 2, and 1 / (1 + d²), as the graph engines, Postgres and Oracle score them. Null where either is neither, where they differ in size, or where a cosine is asked of one with no length. Worked out alike on every host: each value as a double (a packed one's 32-bit float widened), the sums taken in the values' order, no fused multiply-add, so ties order alike in every library. It was each library's own (liberation-data/drivine-cypher-spec#834)."
+    pairs:
+      vector.yaml: ["Cosine", "Euclidean"]
+    steps:
+      - note: "Two packed embeddings of the same direction: 1."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000803f0000004000004040"}, {"$blob": "0100000040000080400000c040"}, "COSINE"]
+        result: 1.0
+      - note: "At a right angle: 0.5; opposite: 0."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000803f00000000"}, {"$blob": "01000000000000803f"}, "COSINE"]
+        result: 0.5
+      - function: "drivine_similarity"
+        args: [{"$blob": "010000803f00000000"}, {"$blob": "01000080bf00000000"}, "COSINE"]
+        result: 0.0
+      - note: "A packed embedding against a JSON vector, as a search over the side table gives its query either way."
+        function: "drivine_similarity"
+        args: [{"$blob": "01cdcccc3dcdcc4c3e9a99993e"}, "[0.1, 0.2, 0.3]", "COSINE"]
+        result: 0.9999999999999999
+      - note: "Two JSON vectors, as the search over the node table's JSON has it."
+        function: "drivine_similarity"
+        args: ["[0.1, 0.2, 0.3]", "[0.3, 0.2, 0.1]", "COSINE"]
+        result: 0.8571428571428572
+      - note: "Euclidean: 1 / (1 + d²)."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000000000000000"}, {"$blob": "010000404000008040"}, "EUCLIDEAN"]
+        result: 0.038461538461538464
+      - function: "drivine_similarity"
+        args: ["[1.0, 2.0]", "[1.0, 2.0]", "EUCLIDEAN"]
+        result: 1.0
+      - note: "A cosine of a vector with no length: null, which has no direction."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000000000000000"}, {"$blob": "010000803f00000000"}, "COSINE"]
+        result: null
+      - note: "Euclidean of the zero vector is a distance like any other."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000000000000000"}, {"$blob": "010000803f00000000"}, "EUCLIDEAN"]
+        result: 0.5
+      - note: "Of two sizes: null."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000803f00000040"}, {"$blob": "010000803f0000004000004040"}, "COSINE"]
+        result: null
+      - note: "Not a vector: null."
+        function: "drivine_similarity"
+        args: ["[1.0, \"a\"]", {"$blob": "010000803f00000040"}, "COSINE"]
+        result: null
+      - function: "drivine_similarity"
+        args: [{"$blob": "010000803f"}, null, "COSINE"]
+        result: null
+      - note: "A BLOB that is no packed embedding is no vector: empty, of another form's byte, or of a length past its form byte that is no whole number of 32-bit floats."
+        function: "drivine_similarity"
+        args: [{"$blob": ""}, {"$blob": "010000803f"}, "COSINE"]
+        result: null
+      - function: "drivine_similarity"
+        args: ["[1.0]", {"$blob": "020000803f"}, "EUCLIDEAN"]
+        result: null
+      - function: "drivine_similarity"
+        args: [{"$blob": "010000803f00"}, "[1.0]", "EUCLIDEAN"]
+        result: null
+      - note: "A similarity of another name fails the statement, naming it."
+        function: "drivine_similarity"
+        args: ["[1.0]", "[1.0]", "DOT"]
+        error: "drivine_similarity takes COSINE or EUCLIDEAN, not DOT."
+
   - name: "drivine_host_version"
     description: "drivine_host_version() is the version of the drivine_ functions' contract, the forms of their arguments and results this file pins, as the compiler's SqliteFunctions.HOST_VERSION is. A library checks it once on each connection it registers the functions on, and fails where it is not the compiler's, or the function is missing: then the functions are not those the compiled SQL calls. No compiled statement calls it, so its case pairs no store case."
     pairs: {}
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 13
+        result: 14

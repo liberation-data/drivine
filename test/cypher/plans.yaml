@@ -5962,7 +5962,7 @@ cases:
                 - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 1 created, 0 already matching, 0 recreated, 0 needing attention"]
   - case: "29"
     name: "Ignore-case lower copies"
-    description: "The copies are filled in before each item is made, again where it is not there, and only where unrecorded once it is."
+    description: "The copies are filled in before each item is made, again where it is not there, and only where unrecorded once it is: on each SQL store, whose copies the module's lowering writes (drivine_lower on SQLite, the store's <graph>_lower on Postgres and Oracle), a record counts where it holds the lowering the module lowers by (LowerCopies.LOWERING), as each record here does."
     stores: ["postgres", "oracle", "sqlite"]
     catalogs:
       - {owner: null, version: null, items: ["Range index that ignores case", "Uniqueness constraint that ignores case"]}
@@ -6115,7 +6115,7 @@ cases:
                 - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 2 created, 0 already matching, 0 recreated, 0 needing attention"]
       - operation: {enforce: "all"}
         runs:
-          - stores: ["postgres", "sqlite"]
+          - stores: ["postgres"]
             rounds:
               - now: 1000000
                 actions:
@@ -6125,10 +6125,34 @@ cases:
                   - {query: {listing: "constraints"}, items: [{kind: "UNIQUENESS_CONSTRAINT", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_unique"}]}
               - now: 1000000
                 actions:
-                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email"]]}
+                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email", "09c087a042be55a5"]]}
               - now: 1000000
                 actions:
-                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email"]]}
+                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email", "09c087a042be55a5"]]}
+              - now: 1000000
+                actions:
+                  - {writeMarker: {scope: "schema", version: null, items: "RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range\nUNIQUENESS_CONSTRAINT:Person:__drivine.lower.email:Person_email_ci_unique"}}
+            done: 1000000
+            report:
+              owners:
+                - {owner: null, results: [{spec: "Range index that ignores case", alreadyMatching: {kind: "RANGE_INDEX", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_range"}}, {spec: "Uniqueness constraint that ignores case", alreadyMatching: {kind: "UNIQUENESS_CONSTRAINT", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_unique"}}], marker: {version: null, items: "RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range\nUNIQUENESS_CONSTRAINT:Person:__drivine.lower.email:Person_email_ci_unique"}}
+              log:
+                - ["INFO", "SchemaManager", "Applying schema for owner 'schema' on 'default': 2 items (forceRecreate=false, versionChanged=false, version=null)"]
+                - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 0 created, 2 already matching, 0 recreated, 0 needing attention"]
+          - stores: ["sqlite"]
+            rounds:
+              - now: 1000000
+                actions:
+                  - {execute: {marker: "prepare"}}
+                  - {query: {marker: "read.items", scope: "schema"}, rows: ["RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range\nUNIQUENESS_CONSTRAINT:Person:__drivine.lower.email:Person_email_ci_unique"]}
+                  - {query: {listing: "indexes.RANGE_INDEX"}, items: [{kind: "RANGE_INDEX", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_range"}]}
+                  - {query: {listing: "constraints"}, items: [{kind: "UNIQUENESS_CONSTRAINT", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_unique"}]}
+              - now: 1000000
+                actions:
+                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email", "09c087a042be55a5"]]}
+              - now: 1000000
+                actions:
+                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email", "09c087a042be55a5"]]}
               - now: 1000000
                 actions:
                   - {writeMarker: {scope: "schema", version: null, items: "RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range\nUNIQUENESS_CONSTRAINT:Person:__drivine.lower.email:Person_email_ci_unique"}}
@@ -6149,10 +6173,10 @@ cases:
                   - {query: {listing: "constraints"}, items: [{kind: "UNIQUENESS_CONSTRAINT", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_unique"}]}
               - now: 1000000
                 actions:
-                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email"]]}
+                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email", "09c087a042be55a5"]]}
               - now: 1000000
                 actions:
-                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email"]]}
+                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email", "09c087a042be55a5"]]}
               - now: 1000000
                 actions:
                   - {writeMarker: {scope: "schema", version: null, items: "RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range\nUNIQUENESS_CONSTRAINT:Person:__drivine.lower.email:Person_email_ci_unique"}}
@@ -6248,7 +6272,7 @@ cases:
                 - ["INFO", "SchemaManager", "Applying schema for owner 'schema' on 'default': 1 items (forceRecreate=false, versionChanged=false, version=null)"]
   - case: "29d"
     name: "Ignore-case lower copies, recorded"
-    description: "The index is there, and the record has its copies, so none is filled in."
+    description: "The index is there, and the record has its copies, so none is filled in. On each SQL store the record holds the lowering they were filled in by, the module's (LowerCopies.LOWERING); another label's record is not read, whatever it holds."
     stores: ["postgres", "oracle", "sqlite"]
     catalogs:
       - {owner: null, version: null, items: ["Range index that ignores case"]}
@@ -6264,9 +6288,89 @@ cases:
                   - {query: {listing: "indexes.RANGE_INDEX"}, items: [{kind: "RANGE_INDEX", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_range"}]}
               - now: 1000000
                 actions:
-                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email"], ["Doc", "title"]]}
+                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email", "09c087a042be55a5"], ["Doc", "title", null]]}
               - now: 1000000
                 actions:
+                  - {writeMarker: {scope: "schema", version: null, items: "RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range"}}
+            done: 1000000
+            report:
+              owners:
+                - {owner: null, results: [{spec: "Range index that ignores case", alreadyMatching: {kind: "RANGE_INDEX", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_range"}}], marker: {version: null, items: "RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range"}}
+              log:
+                - ["INFO", "SchemaManager", "Applying schema for owner 'schema' on 'default': 1 items (forceRecreate=false, versionChanged=false, version=null)"]
+                - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 0 created, 1 already matching, 0 recreated, 0 needing attention"]
+  - case: "29e"
+    name: "Ignore-case lower copies, recorded by another lowering"
+    description: "The index is there, and the record has its copies, but on a SQL store, whose copies the module's lowering writes (drivine_lower on SQLite, the store's <graph>_lower on Postgres and Oracle), they were filled in by another lowering than the module's (LowerCopies.LOWERING), as an older JDK's tables, or an earlier SQL of the store's, lowered them: they are filled in again, which rewrites the nodes whose copy differs and records the lowering. On Neo4j, whose copies toLower() writes and whose record holds no lowering, a record counts whatever it holds (liberation-data/drivine-cypher-spec#960, #953)."
+    stores: ["postgres", "oracle", "sqlite", "neo4j"]
+    catalogs:
+      - {owner: null, version: null, items: ["Range index that ignores case"]}
+    steps:
+      - operation: {enforce: "all"}
+        runs:
+          - stores: ["postgres", "oracle", "sqlite"]
+            rounds:
+              - now: 1000000
+                actions:
+                  - {execute: {marker: "prepare"}}
+                  - {query: {marker: "read.items", scope: "schema"}, rows: []}
+                  - {query: {listing: "indexes.RANGE_INDEX"}, items: [{kind: "RANGE_INDEX", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_range"}]}
+              - now: 1000000
+                actions:
+                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email", "0123456789abcdef"], ["Doc", "title", "09c087a042be55a5"]]}
+              - now: 1000000
+                actions:
+                  - {fillLowerCopies: {label: "Person", properties: ["email"]}}
+                  - {writeMarker: {scope: "schema", version: null, items: "RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range"}}
+            done: 1000000
+            report:
+              owners:
+                - {owner: null, results: [{spec: "Range index that ignores case", alreadyMatching: {kind: "RANGE_INDEX", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_range"}}], marker: {version: null, items: "RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range"}}
+              log:
+                - ["INFO", "SchemaManager", "Applying schema for owner 'schema' on 'default': 1 items (forceRecreate=false, versionChanged=false, version=null)"]
+                - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 0 created, 1 already matching, 0 recreated, 0 needing attention"]
+          - stores: ["neo4j"]
+            rounds:
+              - now: 1000000
+                actions:
+                  - {query: {marker: "read.items", scope: "schema"}, rows: []}
+                  - {query: {listing: "indexes.RANGE_INDEX"}, items: [{kind: "RANGE_INDEX", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_range"}]}
+              - now: 1000000
+                actions:
+                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email", "0123456789abcdef"], ["Doc", "title", "09c087a042be55a5"]]}
+              - now: 1000000
+                actions:
+                  - {awaitIndex: {name: "Person_email_ci_range", timeout: 60}}
+                  - {writeMarker: {scope: "schema", version: null, items: "RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range"}}
+            done: 1000000
+            report:
+              owners:
+                - {owner: null, results: [{spec: "Range index that ignores case", alreadyMatching: {kind: "RANGE_INDEX", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_range"}}], marker: {version: null, items: "RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range"}}
+              log:
+                - ["INFO", "SchemaManager", "Applying schema for owner 'schema' on 'default': 1 items (forceRecreate=false, versionChanged=false, version=null)"]
+                - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 0 created, 1 already matching, 0 recreated, 0 needing attention"]
+  - case: "29f"
+    name: "Ignore-case lower copies, recorded before the record held a lowering"
+    description: "The index is there, and the record has its copies, but it was written before the record held the lowering they were filled in by, its details {}, read as null: on a SQL store, whose copies the module's lowering writes, as every SQLite store recorded them before the stamp, and every Postgres and Oracle store recorded those the database's own lower() wrote before #953, they are filled in again, which rewrites the nodes whose copy differs and records the module's lowering (LowerCopies.LOWERING) (liberation-data/drivine-cypher-spec#960, #953)."
+    stores: ["postgres", "oracle", "sqlite"]
+    catalogs:
+      - {owner: null, version: null, items: ["Range index that ignores case"]}
+    steps:
+      - operation: {enforce: "all"}
+        runs:
+          - stores: ["postgres", "oracle", "sqlite"]
+            rounds:
+              - now: 1000000
+                actions:
+                  - {execute: {marker: "prepare"}}
+                  - {query: {marker: "read.items", scope: "schema"}, rows: []}
+                  - {query: {listing: "indexes.RANGE_INDEX"}, items: [{kind: "RANGE_INDEX", label: "Person", properties: ["__drivine.lower.email"], name: "Person_email_ci_range"}]}
+              - now: 1000000
+                actions:
+                  - {readLowerCopies: {label: "Person", properties: ["email"]}, rows: [["Person", "email", null]]}
+              - now: 1000000
+                actions:
+                  - {fillLowerCopies: {label: "Person", properties: ["email"]}}
                   - {writeMarker: {scope: "schema", version: null, items: "RANGE_INDEX:Person:__drivine.lower.email:Person_email_ci_range"}}
             done: 1000000
             report:
@@ -6911,7 +7015,7 @@ cases:
                 - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 0 created, 0 already matching, 1 recreated, 0 needing attention"]
   - case: "30i"
     name: "A vector and a full-text index of another form, kept"
-    description: "On Postgres and SQLite their records say form 0: each is kept and said so, and fails nothing."
+    description: "On Postgres and SQLite their records say form 0: each is kept and said so, and fails nothing; but SQLite's vector index, a record alone before form 3, is built in place, its side table made and its record moved to form 3 (#834)."
     stores: ["postgres", "sqlite"]
     catalogs:
       - {owner: null, version: null, items: ["Vector index by cosine", "Full-text index"]}
@@ -6948,6 +7052,10 @@ cases:
                   - {query: {listing: "indexes.FULLTEXT_INDEX"}, rows: [{"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"], "name": "Doc_title_body_fulltext", "details": {"form": 0}}]}
               - now: 1000000
                 actions:
+                  - {execute: {inPlace: "Vector index by cosine"}}
+                  - {query: {listing: "indexes.FULLTEXT_INDEX"}, rows: [{"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"], "name": "Doc_title_body_fulltext", "details": {"form": 0}}]}
+              - now: 1000000
+                actions:
                   - {writeMarker: {scope: "schema", version: null, items: "VECTOR_INDEX:Chunk:embedding:Chunk_embedding_vector\nFULLTEXT_INDEX:Doc:title,body:Doc_title_body_fulltext"}}
             done: 1000000
             report:
@@ -6955,7 +7063,7 @@ cases:
                 - {"owner": null, "results": [{"spec": "Vector index by cosine", "alreadyMatching": {"kind": "VECTOR_INDEX", "label": "Chunk", "properties": ["embedding"], "name": "Chunk_embedding_vector", "dimensions": 384, "similarity": "COSINE"}}, {"spec": "Full-text index", "alreadyMatching": {"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"], "name": "Doc_title_body_fulltext"}}], "marker": {"version": null, "items": "VECTOR_INDEX:Chunk:embedding:Chunk_embedding_vector\nFULLTEXT_INDEX:Doc:title,body:Doc_title_body_fulltext"}}
               log:
                 - ["INFO", "SchemaManager", "Applying schema for owner 'schema' on 'default': 2 items (forceRecreate=false, versionChanged=false, version=null)"]
-                - ["WARN", "IndexManager", "{engine} VECTOR_INDEX on Chunk[embedding] is of another form than this version makes (form 2 expected, found form 0): it is kept and used as it is. SchemaManager.recreateAll(null) makes it again."]
+                - ["INFO", "IndexManager", "Built {engine} VECTOR_INDEX on Chunk[embedding] in place, in this version's form (form 3; found form 0)"]
                 - ["WARN", "IndexManager", "{engine} FULLTEXT_INDEX on Doc[title, body] is of another form than this version makes (form 3 expected, found form 0): it is kept and used as it is. SchemaManager.recreateAll(null) makes it again."]
                 - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 0 created, 2 already matching, 0 recreated, 0 needing attention"]
   - case: "30j"

@@ -26,7 +26,8 @@ function session(
     listText: 'found' | number = 'found',
     textFloat: 'found' | number = 'found',
     fail: 'found' | number = 'found',
-    casing: 'found' | number = 'found'
+    casing: 'found' | number = 'found',
+    keyText: 'found' | number = 'found'
 ): { execute: jest.Mock } {
     const outcome = async (it: 'found' | number): Promise<unknown> =>
         it === 'found'
@@ -34,13 +35,15 @@ function session(
             : Promise.reject(Object.assign(new Error(`ORA-${it}`), { errorNum: it }));
     // What each function's call gives, by the text that calls it. A flag's probe calls every function the flag gates,
     // and each one's statement calls it alone: nulls_equal's flag gates the text's float (drivine-cypher-spec#624), the
-    // era's the era functions, and temporal arithmetic's the list's text (drivine-cypher-spec#346).
+    // era's the era functions, and temporal arithmetic's the list's text (drivine-cypher-spec#346) and the key's text it
+    // calls (#966).
     const calls: Array<[string, 'found' | number]> = [
         ["_nulls_equal(JSON('[1]'), JSON('[1]'))", check],
         ["_text_float('1')", textFloat],
         ["_era('0000-01-01')", era],
         ["_temporal_arith('+', JSON(", arithmetic],
         ["_list_text(JSON('[1]'))", listText],
+        ["_key_text('a')", keyText],
         ['_fail(NULL)', fail],
         ["_lower(TO_CLOB('A'))", casing],
         ["_lower_short('A')", casing],
@@ -337,8 +340,27 @@ describe('OracleConnection', () => {
                     backend.loadAllFragments(model, query.where, { orderBy: query.orderBy }).spec(query.bindings)
                 )
             ).rejects.toThrow(`calls ${g}_temporal_arith, a function the Oracle graph '${g}' keeps`);
-            // The flag's probe, then each function it gates alone, to name the one the session may not call.
-            expect(it.execute).toHaveBeenCalledTimes(3);
+            // The flag's probe, then each function it gates alone (the arithmetic, the key's text and the list's text),
+            // to name the one the session may not call.
+            expect(it.execute).toHaveBeenCalledTimes(4);
+        });
+
+        it("should be refused naming the key's text function where that is the one the session may not call", async () => {
+            // A store made before the store layout drivine:23 has the functions of temporal arithmetic and of a list's
+            // text, and not the key's text function (drivine-cypher-spec#966), which the same flag gates.
+            const g = graph();
+            const backend = new OracleBackend(new OracleGraph(g));
+            const model = new ModelRegistry().fragment(Metered);
+            const query = backend.renderQuery((q: any) => ({ orderBy: times(q.size, 2).asc() }), {
+                kind: 'NODE_FRAGMENT',
+                model
+            });
+            const it = session('found', 'found', 'found', 'found', 'found', 'found', 'found', 904);
+            await expect(
+                new OracleConnection(it as any, new OracleResultMapper(), 'oracle.1', g, 'db|me').query(
+                    backend.loadAllFragments(model, query.where, { orderBy: query.orderBy }).spec(query.bindings)
+                )
+            ).rejects.toThrow(`calls ${g}_key_text, a function the Oracle graph '${g}' keeps`);
         });
 
         it("should be refused naming the list's text function where that is the one the session may not call", async () => {

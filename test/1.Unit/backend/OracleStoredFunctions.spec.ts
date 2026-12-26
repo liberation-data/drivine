@@ -145,19 +145,30 @@ describe('Whether a session may call the graph function', () => {
 
     it("names the functions of temporal arithmetic's flag that fail alone, and the arithmetic one where none does", async () => {
         // A store an earlier version made has the arithmetic function and not the list's text one
-        // (drivine-cypher-spec#346): the probe calls both, then each alone.
+        // (drivine-cypher-spec#346), nor the key's text one it calls (#966): the probe calls all three, then each alone,
+        // in the module's order: the arithmetic, the key's text, the list's text.
         const g = graph();
+        expect(Object.keys(storeStatements('oracle', g).storedFunctions!.functions!.temporalArithmeticStored)).toEqual([
+            `${g}_temporal_arith`,
+            `${g}_key_text`,
+            `${g}_list_text`
+        ]);
         const warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
         try {
-            const asked = session(904, 'found', 904, 942, 'found', 'found');
+            const asked = session(904, 'found', 904, 904, 942, 'found', 'found', 'found');
             expect(await OracleStoredFunctions.temporalArithmetic(asked, 'db|me', g)).toBe(false);
-            expect(asked.execute).toHaveBeenCalledTimes(3);
-            expect(OracleStoredFunctions.temporalArithmeticMissing('db|me', g)).toEqual([`${g}_list_text`]);
-            expect(warned).toHaveBeenCalledWith(expect.stringContaining(`has no function ${g}_list_text, which`));
-            // Asked again, the probe fails and neither alone does: the arithmetic function is named, not the last found.
+            expect(asked.execute).toHaveBeenCalledTimes(4);
+            expect(OracleStoredFunctions.temporalArithmeticMissing('db|me', g)).toEqual([
+                `${g}_key_text`,
+                `${g}_list_text`
+            ]);
+            expect(warned).toHaveBeenCalledWith(
+                expect.stringContaining(`has no function ${g}_key_text and ${g}_list_text, which`)
+            );
+            // Asked again, the probe fails and none alone does: the arithmetic function is named, not the last found.
             now += OracleStoredFunctions.ABSENT_FOR_MS;
             expect(await OracleStoredFunctions.temporalArithmetic(asked, 'db|me', g)).toBe(false);
-            expect(asked.execute).toHaveBeenCalledTimes(6);
+            expect(asked.execute).toHaveBeenCalledTimes(8);
             expect(OracleStoredFunctions.temporalArithmeticMissing('db|me', g)).toEqual([`${g}_temporal_arith`]);
         } finally {
             warned.mockRestore();
