@@ -176,6 +176,18 @@ describe('The host.yaml runner', () => {
         );
     });
 
+    it('should read a BLOB in pairs of hexadecimal digits, either case, and fail a byte it does not give', async () => {
+        const pack = { function: 'drivine_vector_pack', args: ['[1.0]', BigInt(1)], result: { $blob: '010000803F' } };
+        await checkStep(pack, 'pack');
+        await expect(checkStep({ ...pack, result: { $blob: '010000803e' } }, 'pack')).rejects.toThrow();
+        await expect(checkStep({ ...pack, result: { $blob: '010000803' } }, 'pack')).rejects.toThrow(
+            /pairs of hexadecimal digits/
+        );
+        await expect(checkStep({ ...pack, result: { $blob: '01000080zz' } }, 'pack')).rejects.toThrow(
+            /pairs of hexadecimal digits/
+        );
+    });
+
     it('should fail a case with no pairs, a pair no file has, or pairs that call none of its functions', () => {
         const named = (pairs?: Record<string, string[]>): HostCase => ({ name: 'a case', pairs, steps: [add] });
         expect(() => paired(named())).toThrow(/pairs no store case/);
