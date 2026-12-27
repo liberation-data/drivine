@@ -174,6 +174,27 @@ export const HELD: Record<string, Record<string, Hold[]>> = {
         "A regular expression's escapes and classes": [
             { issue: 'drivine-cypher-spec#352', steps: [6, 18], on: ['sqlite'] }
         ]
+    },
+    'writes.yaml': {
+        // Answers that hold on Neo4j only where it gives a CREATE's nodes or relationships rising ids in the order it makes
+        // them, which it doesn't once it reuses the ids of those deleted before, as a database that has run other cases
+        // does. The steps that compare the ids themselves run as they are.
+        'Nodes ordered by their identity': [
+            {
+                issue: 'drivine-cypher-spec#983',
+                steps: [2, 3, 7, 8, 9, 10, 11, 12, 13, 14],
+                on: ['neo4j'],
+                mayPass: "Neo4j's ids come in CREATE order on a database whose freed ids it hasn't reused"
+            }
+        ],
+        'Relationships ordered by their identity': [
+            {
+                issue: 'drivine-cypher-spec#983',
+                steps: [2, 3, 4],
+                on: ['neo4j'],
+                mayPass: "Neo4j's ids come in CREATE order on a database whose freed ids it hasn't reused"
+            }
+        ]
     }
 };
 
