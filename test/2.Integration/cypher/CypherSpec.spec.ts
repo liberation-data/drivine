@@ -31,8 +31,8 @@ jest.setTimeout(120_000);
 const GRAPH = 'cypher';
 
 /**
- * The Neo4j the spec runs on, the test container's: 2026.10.2 until the spec moves to 2026.11.0 (#941), as drivine4j
- * pins its own. It is a container of its own: the spec's statements match labels other suites write (`Person`,
+ * The Neo4j the spec runs on, the test container's: 2026.11.0, whose answers the spec gives, as drivine4j pins its
+ * own. It is a container of its own: the spec's statements match labels other suites write (`Person`,
  * `Movie`), and Neo4j 5, which the other suites run on when `NEO4J_TEST_IMAGE` names it, refuses two of them (a date
  * added to a text, and an order by an aggregate of a variable no item names). `CYPHER_SPEC_NEO4J_IMAGE` picks another.
  */

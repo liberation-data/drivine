@@ -80,6 +80,9 @@ import {
 import { PostgresSaveStatement } from '@/backend/postgres/PostgresSaveStatement';
 import { PostgresWriteStatement } from '@/backend/postgres/PostgresWriteStatement';
 import { loweredQuery } from '@/dsl/LowerCopyLookups';
+import type { NearestSearch } from '@/backend/GraphBackend';
+import { vectorRequest } from '@/backend/sqlite/SqliteSearch';
+import { vectorRequestJson } from '@/cypher/SharedCypherCompiler';
 
 /**
  * The statements this backend writes for drivine-python's test models, in `statements.json`, which drivine-python
@@ -200,7 +203,12 @@ function written(backend: GraphBackend, where: string, orphans: boolean): Record
     return Object.fromEntries(Object.entries(cases).map(([name, it]) => [name, it.text]));
 }
 
-function writtenCases(backend: GraphBackend, where: string, orphans: boolean): Record<string, GraphStatement> {
+function writtenCases(
+    backend: GraphBackend,
+    where: string,
+    orphans: boolean,
+    sized: Partial<NearestSearch> = {}
+): Record<string, GraphStatement> {
     const registry = new ModelRegistry();
     const fragment = registry.fragment.bind(registry);
     const view = registry.view.bind(registry);
@@ -225,7 +233,7 @@ function writtenCases(backend: GraphBackend, where: string, orphans: boolean): R
     Object.assign(cases, saves(registry, backend, where, orphans));
     Object.assign(cases, queries(registry, backend));
     Object.assign(cases, groups(registry, backend));
-    Object.assign(cases, searches(registry, backend, where));
+    Object.assign(cases, searches(registry, backend, where, sized));
     return cases;
 }
 
@@ -262,24 +270,42 @@ function postgresStatements(): Record<string, string> {
 }
 
 /**
- * SQLite's statements: the same cases, a filter in SQL, and a search by a vector of a size, which measures only the
- * embeddings of that size. SQLite makes no search index, so there is no search through one. A write is a call of
- * `drivine_write`, which carries out the plan Postgres's function does, so its plan is written too: drivine-python
- * makes the same plan for the same object.
+ * SQLite's statements: the same cases, a filter in SQL, each search by a vector of 3, as the shared module plans a nearest
+ * search only given its vector's size. A search through a vector index's side table, as the catalog's record names it,
+ * and of a partition, and the module's request for each, byte for byte, as drivine-python writes it
+ * (liberation-data/drivine-cypher-spec#834); and the lookup of the record. A write is a call of `drivine_write`, which
+ * carries out the plan Postgres's function does, so its plan is written too: drivine-python makes the same plan for the
+ * same object.
  */
 function sqliteStatements(): Record<string, string> {
     const backend = new SqliteBackend(new SqliteGraph());
     const registry = new ModelRegistry();
     const person: TargetModel = { kind: 'NODE_FRAGMENT', model: registry.fragment(Person) };
+    const indexed: NearestSearch = {
+        label: 'Person',
+        property: 'embedding',
+        similarity: 'EUCLIDEAN',
+        k: 20,
+        limit: 5,
+        dimensions: 3,
+        index: { dimensions: 3, table: 'drivine_v2_Personembedding_1a2b3c' }
+    };
+    const partition: NearestSearch = {
+        label: 'Tenant',
+        property: 'embedding',
+        similarity: 'COSINE',
+        k: 5,
+        dimensions: 3,
+        partitionLabel: 'Tenant',
+        index: { dimensions: 3 }
+    };
     return {
-        ...withPlans(writtenCases(backend, SQLITE_WHERE, true)),
-        'Person.nearest.sized': backend.nearest(person, {
-            label: 'Person',
-            property: 'embedding',
-            similarity: 'COSINE',
-            k: 5,
-            dimensions: 3
-        }).text
+        ...withPlans(writtenCases(backend, SQLITE_WHERE, true, { dimensions: 3 })),
+        'Person.nearest.indexed': backend.nearest(person, indexed).text,
+        'Person.nearest.indexed.request': vectorRequestJson('sqlite', 'drivine', vectorRequest(person, indexed)),
+        'Person.nearest.partition': backend.nearest(person, partition).text,
+        'Person.nearest.partition.request': vectorRequestJson('sqlite', 'drivine', vectorRequest(person, partition)),
+        'Person.vectorIndex': backend.vectorIndex('Person', 'embedding').statement.text
     };
 }
 
@@ -319,10 +345,16 @@ function withPlans(cases: Record<string, GraphStatement>): Record<string, string
 }
 
 /** The grouped reads drivine-python's golden test writes, written alike. */
-function searches(registry: ModelRegistry, backend: GraphBackend, where: string): Record<string, GraphStatement> {
+/** `sized` is what a store's search gives beside: on SQLite the vector's size, which the shared module plans it by. */
+function searches(
+    registry: ModelRegistry,
+    backend: GraphBackend,
+    where: string,
+    sized: Partial<NearestSearch> = {}
+): Record<string, GraphStatement> {
     const person: TargetModel = { kind: 'NODE_FRAGMENT', model: registry.fragment(Person) };
     const career: TargetModel = { kind: 'GRAPH_VIEW', model: registry.view(PersonCareer) };
-    const vector = { label: 'Person', property: 'embedding', similarity: 'COSINE' as const, k: 5 };
+    const vector = { label: 'Person', property: 'embedding', similarity: 'COSINE' as const, k: 5, ...sized };
     const text = { label: 'Person', properties: ['name', 'bio'], text: 'graph database', limit: 10 };
     return {
         'Person.nearest': backend.nearest(person, vector),

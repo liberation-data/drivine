@@ -33,7 +33,12 @@ export class GroupOperations {
         private readonly lookups: (model: FragmentModel, where: Where) => Promise<Where> = async (_, where) =>
             Promise.resolve(where),
         /** The source fragment is used on the manager's database, for NodeIdIndexCheck (#858). */
-        private readonly used: (model: FragmentModel) => void = () => undefined
+        private readonly used: (model: FragmentModel) => void = () => undefined,
+        /**
+         * Whether a session may call the graph's functions of casing, asked of a grouped read whose terms call them: one
+         * where it may not is written again with the casing written out (drivine-cypher-spec#919).
+         */
+        private readonly casingCallable: () => Promise<boolean> = async () => Promise.resolve(true)
     ) {}
 
     /**
@@ -53,7 +58,12 @@ export class GroupOperations {
                 ? asked.where
                 : await this.lookups(model, asked.where);
         const query = this.written({ ...asked, where });
-        const rows = await this.query(this.backend.groups(model, query, targets));
+        const statement = this.backend.groups(model, query, targets);
+        const rows = await this.query(
+            statement.calls?.casing && !(await this.casingCallable())
+                ? this.backend.groups(model, query, targets, false)
+                : statement
+        );
         const keyNames = Object.keys(query.keys);
         const aggregateNames = Object.keys(query.aggregates ?? {});
         const dated = this.datedAggregates(model, query.aggregates ?? {});

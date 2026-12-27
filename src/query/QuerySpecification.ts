@@ -5,7 +5,7 @@ import { MapPostProcessor } from '@/mapper/MapPostProcessor';
 import { TransformPostProcessor } from '@/mapper/TransformPostProcessor';
 import { FilterPostProcessor } from '@/mapper/FilterPostProcessor';
 import { QueryLanguage } from '@/query/QueryLanguage';
-import type { FullTextCatchUp, StoredFunctionCalls } from '@/backend/GraphStatement';
+import type { CasingInline, SearchCatchUp, StoredFunctionCalls } from '@/backend/GraphStatement';
 
 /** The count, if it is a whole number of at least 0: a value from a request, say, would otherwise be written as text. */
 function wholeNumber(count: number | undefined, what: string): number | undefined {
@@ -39,10 +39,16 @@ export class QuerySpecification<T> {
      */
     _storedFunctions?: StoredFunctionCalls;
     /**
-     * Where the object manager wrote a SQLite full-text search that reads its index's FTS5 table, what brings the table
-     * up to date before it runs: the connection's `query` runs it (see SqliteConnection).
+     * Where the object manager wrote a SQLite search that reads an index's side table, a full-text index's FTS5 table or a
+     * vector index's packed embeddings, what brings the table up to date before it runs: the connection's `query` runs it
+     * (see SqliteConnection).
      */
-    _fullTextCatchUp?: FullTextCatchUp;
+    _searchCatchUp?: SearchCatchUp;
+    /**
+     * Where the object manager wrote an Oracle statement that calls the graph's functions of casing a second time, with
+     * the casing written out: the connection runs that where its session may not call them (see OracleConnection).
+     */
+    _casingInline?: CasingInline;
 
     static withStatement<T>(statement?: string | Statement): QuerySpecification<T> {
         return new QuerySpecification<T>(statement);
@@ -126,7 +132,25 @@ export class QuerySpecification<T> {
             .addPostProcessors(...this.postProcessors);
         copy._exactIntegers = this._exactIntegers;
         copy._storedFunctions = this._storedFunctions;
-        copy._fullTextCatchUp = this._fullTextCatchUp;
+        copy._searchCatchUp = this._searchCatchUp;
+        copy._casingInline = this._casingInline;
+        return Object.freeze(copy);
+    }
+
+    /**
+     * A frozen copy of this, a finalized specification, that runs its {@link _casingInline} form: the statement as written
+     * for a session that may not call the graph's functions of casing.
+     */
+    casingWrittenOut(): QuerySpecification<T> {
+        const copy = new QuerySpecification<T>()
+            .withStatement({ ...this.statement, text: this._casingInline!.text() })
+            .skip(this._skip)
+            .limit(this._limit)
+            .bind(this.parameters)
+            .addPostProcessors(...this.postProcessors);
+        copy._exactIntegers = this._exactIntegers;
+        copy._storedFunctions = this._storedFunctions;
+        copy._searchCatchUp = this._searchCatchUp;
         return Object.freeze(copy);
     }
 
@@ -142,9 +166,15 @@ export class QuerySpecification<T> {
         return this;
     }
 
-    /** Has a SQLite connection catch the search's FTS5 table up before it runs: see {@link _fullTextCatchUp}. */
-    catchesUpFullText(catchUp: FullTextCatchUp): this {
-        this._fullTextCatchUp = catchUp;
+    /** Has an Oracle connection run `inline` where its session may not call the graph's functions of casing. */
+    writesCasingOutAs(inline: CasingInline): this {
+        this._casingInline = inline;
+        return this;
+    }
+
+    /** Has a SQLite connection catch the search's side table up before it runs: see {@link _searchCatchUp}. */
+    catchesUp(catchUp: SearchCatchUp): this {
+        this._searchCatchUp = catchUp;
         return this;
     }
 }

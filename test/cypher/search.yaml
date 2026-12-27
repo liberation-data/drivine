@@ -307,6 +307,9 @@ writes:
   # On a SQL store, a runner also checks each search's scores against the same search of a store made afresh, with the
   # nodes as they then stand and the index made over them: alike to the last bit. On SQLite that is the FTS5 index
   # kept by its triggers and the plan's catch-up against one built from scratch, the reindex its upkeep must equal.
+  # Oracle Text is checked for its hits and not its scores: it scores from what its index has held, the rows deleted
+  # since included, until the index is optimized, so a kept index and a rebuilt one score apart (a node 0.571 kept and
+  # 0.5 rebuilt, where another was deleted before it).
   recorded:
     image: "neo4j:2026.10.1"
     version: "Neo4j Kernel 2026.10.1"

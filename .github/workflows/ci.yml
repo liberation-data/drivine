@@ -36,7 +36,7 @@ concurrency:
 # a FalkorDB release has fixed #717 and this pin can go. Unpinned, FalkorDB runs latest, pulled afresh each run (#702),
 # as Memgraph does: ghcr.io's, the canary's, for as long as Docker Hub's latest is whichever release FalkorDB pushed
 # last, once an older line's backport, v4.22.3 after 6.0.3 (FalkorDB/FalkorDB#3551). Neo4j's test container runs
-# 2026.10.2 until the Cypher spec moves to 2026.11.0 (#941).
+# 2026.11.0, whose answers the Cypher spec gives since v0.69.0.
 env:
     FALKORDB_TEST_IMAGE: falkordb/falkordb:6.0.3
 

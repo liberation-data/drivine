@@ -427,7 +427,7 @@ describe('a SQLite full-text index (liberation-data/drivine-cypher-spec#834)', (
             const cursor = await connection.openCursor(
                 new CursorSpecification<any>(statement.text)
                     .bind(statement.bindings)
-                    .catchesUpFullText(statement.catchUp!)
+                    .catchesUp(statement.catchUp!)
             );
             const viaCursor: any[] = [];
             for await (const row of cursor) {
@@ -436,7 +436,7 @@ describe('a SQLite full-text index (liberation-data/drivine-cypher-spec#834)', (
             const viaQuery = await connection.query(
                 new QuerySpecification<any>(statement.text)
                     .bind(statement.bindings)
-                    .catchesUpFullText(statement.catchUp!)
+                    .catchesUp(statement.catchUp!)
             );
             expect(viaCursor.length).toBeGreaterThan(0);
             expect(viaCursor).toEqual(viaQuery);

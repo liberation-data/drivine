@@ -8,8 +8,10 @@ import {
     GraphBackend,
     MatchingSearch,
     NearestSearch,
-    Page
+    Page,
+    VectorIndexLookup
 } from '@/backend/GraphBackend';
+import { CATALOG_KINDS, catalogProperties } from '@/backend/sql/SqlCatalog';
 import { fullTextIndexLookup } from '@/cypher/SharedCypherCompiler';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { PostgresSaveBuilder } from '@/backend/postgres/PostgresSaveBuilder';
@@ -27,6 +29,7 @@ import { hasLabels, JSON_ROWS, nodeDocument, SqliteGraph, textOf } from '@/backe
 import { DSL_ROW, FragmentQueryRenderer } from '@/backend/sql/FragmentQueryRenderer';
 import { SqlFragments } from '@/cypher/SqlFragments';
 import { SqliteSearch } from '@/backend/sqlite/SqliteSearch';
+import { sideTable } from '@/backend/sqlite/SqliteVectorIndexes';
 import { SqliteViews } from '@/backend/sqlite/SqliteViews';
 import { sqliteContended } from '@/connection/sqlite/SqliteDriver';
 import { DrivineError } from '@/DrivineError';
@@ -196,6 +199,31 @@ export class SqliteBackend implements GraphBackend {
 
     nearest(target: TargetModel, search: NearestSearch): GraphStatement {
         return json(new SqliteSearch(this.graph).nearest(target, search));
+    }
+
+    /**
+     * What the catalog records of the vector index on the label's property: the size it was made for, and its side table,
+     * the record's `object_name`, where the table and its queue are there (see sideTable, which a compiled
+     * `db.index.vector.queryNodes` reads too; liberation-data/drivine-cypher-spec#834). A
+     * record of an earlier form, the record alone, or one whose table was dropped by hand, names none, and the search
+     * measures each node's JSON. No row where no index is recorded.
+     */
+    vectorIndex(label: string, property: string): VectorIndexLookup {
+        return {
+            statement: new PostgresStatement(
+                `SELECT CAST(c.details ->> '$.dimensions' AS INTEGER) AS "dimensions", ${sideTable('c')} AS "table" ` +
+                    `FROM ${this.graph.catalog} c ` +
+                    `WHERE c.kind = $kind AND c.label = $label AND c.properties = $properties`,
+                { kind: CATALOG_KINDS.VECTOR, label, properties: catalogProperties([property]) }
+            ),
+            found: (rows) =>
+                rows.length
+                    ? {
+                          ...(typeof rows[0].dimensions === 'number' ? { dimensions: rows[0].dimensions } : {}),
+                          ...(typeof rows[0].table === 'string' ? { table: rows[0].table } : {})
+                      }
+                    : undefined
+        };
     }
 
     /**
@@ -458,7 +486,10 @@ function json(statement: string | GraphStatement, bindings?: Record<string, any>
         `${JSON_ROWS}\n${statement.text}`,
         statement.bindings,
         undefined,
-        catchUp && { ...catchUp, without: () => json(catchUp.without()) }
+        catchUp && {
+            ...catchUp,
+            ...(catchUp.without ? { without: () => json(catchUp.without!()) } : {})
+        }
     );
 }
 

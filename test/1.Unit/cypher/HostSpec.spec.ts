@@ -9,13 +9,20 @@ import { PostgresConnection } from '@/connection/postgres/PostgresConnection';
 import { PostgresResultMapper } from '@/connection/postgres/PostgresResultMapper';
 import { QuerySpecification } from '@/query/QuerySpecification';
 import { CompiledCypher } from '@/cypher/CompiledCypher';
-import { cypherCompilerModule, SharedCypherCompiler, SharedStore } from '@/cypher/SharedCypherCompiler';
+import {
+    cypherCompilerModule,
+    GraphVectorIndex,
+    SharedCypherCompiler,
+    SharedStore
+} from '@/cypher/SharedCypherCompiler';
+import { SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { CompiledSpecification } from '@/cypher/CompiledSpecification';
 import { CypherFloat } from '@/cypher/CypherFloat';
 import { writeLayout } from '@/cypher/ValueLayout';
 import { DrivineError } from '@/DrivineError';
-import { loadSpec, runsOn, valuesFor } from '../../cypher/CypherSpec';
+import { loadSpec, runsOn, specVectorIndexes, valuesFor } from '../../cypher/CypherSpec';
 import { compiledAs } from '../../CompiledAs';
+import { LOWERING } from '@/schema/LowerCopyCatalog';
 
 /**
  * The spec's `host.yaml` (test/cypher): what Drivine's own code does with the values compiled SQL hands it, with no
@@ -36,6 +43,11 @@ interface HostCase {
     /** The store cases, by spec file, whose compiled statements rely on the steps. */
     pairs?: Record<string, string[]>;
     steps: Record<string, any>[];
+    /**
+     * `drivine_lower`'s alone: the version of its lowering, the module's `LowerCopies.LOWERING`, which a SQL store's record
+     * of the lowercased copies holds (liberation-data/drivine-cypher-spec#960).
+     */
+    version?: string;
 }
 
 interface Read {
@@ -130,6 +142,13 @@ describe("The Cypher spec's host.yaml", () => {
     it('holds nothing for a case the file has no longer', () => {
         expect(Object.keys(HELD).filter((name) => !spec.some((it) => it.name === name))).toEqual([]);
     });
+
+    it("pins in drivine_lower's case the lowering a SQL store's record of the copies holds, and in no other case a version", () => {
+        // The module's LowerCopies.LOWERING: each SQL store's record of the lowercased copies holds it, and a record of
+        // another, or none, is filled in again (liberation-data/drivine-cypher-spec#960, #953).
+        expect(spec.find((it) => it.name === 'drivine_lower')?.version).toEqual(LOWERING);
+        expect(spec.filter((it) => it.version !== undefined).map((it) => it.name)).toEqual(['drivine_lower']);
+    });
 });
 
 describe('The host.yaml runner', () => {
@@ -154,6 +173,18 @@ describe('The host.yaml runner', () => {
         await expect(checkStep({ ...add, result: '4' }, 'add')).rejects.toThrow();
         await expect(checkStep({ function: 'drivine_nothing', ascending: ['[1]'] }, 'one')).rejects.toThrow(
             /two values or more/
+        );
+    });
+
+    it('should read a BLOB in pairs of hexadecimal digits, either case, and fail a byte it does not give', async () => {
+        const pack = { function: 'drivine_vector_pack', args: ['[1.0]', BigInt(1)], result: { $blob: '010000803F' } };
+        await checkStep(pack, 'pack');
+        await expect(checkStep({ ...pack, result: { $blob: '010000803e' } }, 'pack')).rejects.toThrow();
+        await expect(checkStep({ ...pack, result: { $blob: '010000803' } }, 'pack')).rejects.toThrow(
+            /pairs of hexadecimal digits/
+        );
+        await expect(checkStep({ ...pack, result: { $blob: '01000080zz' } }, 'pack')).rejects.toThrow(
+            /pairs of hexadecimal digits/
         );
     });
 
@@ -363,7 +394,7 @@ function checkFunction(db: SqliteDatabase, step: Record<string, any>, where: str
         throw new Error(`${where}: no function of Drivine's`);
     }
     if ('ascending' in step) {
-        const values = valuesFor(step.ascending, (it) => it) as SqliteValue[];
+        const values = sqlValues(step.ascending) as SqliteValue[];
         if (values.length < 2) {
             throw new Error(`${where}: ascending has two values or more, each before the next`);
         }
@@ -375,10 +406,10 @@ function checkFunction(db: SqliteDatabase, step: Record<string, any>, where: str
         }
         return;
     }
-    const args = valuesFor(step.args, (it) => it) as SqliteValue[];
+    const args = sqlValues(step.args) as SqliteValue[];
     const sql = `SELECT ${name}(${args.map(() => '?').join(', ')})`;
     if (!('error' in step)) {
-        expect([where, call(db, sql, args)]).toEqual([where, valuesFor(step.result, (it) => it)]);
+        expect([where, call(db, sql, args)]).toEqual([where, sqlValues(step.result)]);
         return;
     }
     if (typeof step.error !== 'string') {
@@ -517,6 +548,24 @@ function saved(value: any): any {
     return value;
 }
 
+/**
+ * A function step's SQL value, or a list of them, as SQLite gives or takes it: a BLOB, `{$blob: "<hexadecimal>"}`, a
+ * `Uint8Array`, which a result is compared with byte for byte (drivine-cypher-spec#834); the rest as the spec's values.
+ */
+function sqlValues(value: any): any {
+    if (Array.isArray(value)) {
+        return value.map(sqlValues);
+    }
+    if (value !== null && typeof value === 'object' && Object.keys(value).length === 1 && '$blob' in value) {
+        const hex = String(value.$blob);
+        if (!/^(?:[0-9a-f]{2})*$/i.test(hex)) {
+            throw new Error(`a BLOB is written in pairs of hexadecimal digits, not ${JSON.stringify(hex)}`);
+        }
+        return new Uint8Array(Buffer.from(hex, 'hex'));
+    }
+    return valuesFor(value, (it) => it);
+}
+
 /** The one value `sql` gives, run with `args`: a whole number as a bigint, so one SQLite holds as an integer is told from a real. */
 function call(db: SqliteDatabase, sql: string, args: SqliteValue[]): SqliteValue {
     try {
@@ -603,30 +652,43 @@ function paired(hostCase: HostCase): void {
     if (pairs.length === 0) {
         throw new Error(`${hostCase.name}: pairs no store case`);
     }
-    const steps = pairs.flatMap(([file, names]) => {
-        const cases = loadSpec(file).cases;
+    // Each paired step with its file's vector indexes: vector.yaml's statements search them by name.
+    const paired = pairs.flatMap(([file, names]) => {
+        const spec = loadSpec(file);
+        const indexes = specVectorIndexes(spec);
         return names.flatMap((name) => {
-            const found = cases.find((it) => it.name === name);
+            const found = spec.cases.find((it) => it.name === name);
             if (!found) {
                 throw new Error(`${hostCase.name}: ${file} has no case "${name}"`);
             }
-            return found.steps;
+            return found.steps.map((step) => ({ step, indexes }));
         });
     });
-    const compiled = (store: string, compile: (cypher: string, parameters: Record<string, any>) => CompiledCypher) =>
-        steps
-            .filter((it) => runsOn(it, store))
+    const steps = paired.map((it) => it.step);
+    const compiled = (
+        store: string,
+        compile: (cypher: string, parameters: Record<string, any>, indexes: GraphVectorIndex[]) => CompiledCypher
+    ) =>
+        paired
+            .filter((it) => runsOn(it.step, store))
             .flatMap((it) => {
                 try {
-                    return [compile(it.cypher, valuesFor(it.parameters ?? {}, Number))];
+                    return [compile(it.step.cypher, valuesFor(it.step.parameters ?? {}, Number), it.indexes)];
                 } catch {
                     return [];
                 }
             });
     let sqlite: CompiledCypher[] | undefined;
+    // On SQLite with each index's side table too, as a store made at this version records it (drivine-cypher-spec#834).
     const onSqlite = () =>
-        (sqlite ??= compiled('sqlite', (cypher, parameters) =>
-            new SharedCypherCompiler('sqlite', { name: 'g' }).compile(cypher, parameters)
+        (sqlite ??= compiled('sqlite', (cypher, parameters, indexes) =>
+            new SharedCypherCompiler('sqlite', {
+                name: 'g',
+                vectorIndexes: indexes,
+                vectorTables: Object.fromEntries(
+                    indexes.map((it) => [it.name!, new SqliteGraph('g').vectors(it.label, it.property)])
+                )
+            }).compile(cypher, parameters)
         ));
     const functions = [...new Set(hostCase.steps.map((it) => it.function).filter(Boolean))];
     for (const name of functions) {

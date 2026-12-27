@@ -37,6 +37,7 @@ import { ModelRegistry } from '@/model/ModelRegistry';
 import { RelationshipModel, TargetModel } from '@/model/RelationshipModel';
 import { LowerCopies } from '@/model/LowerCopies';
 import { Stamps } from '@/model/Stamps';
+import { oracleLowering } from '@/backend/StoreStatements';
 import { NullPolicy } from '@/manager/NullPolicy';
 import { RemovedTargets, SaveOptions } from '@/manager/SaveOptions';
 
@@ -305,9 +306,13 @@ export class OracleSaveBuilder {
             `SELECT JSON_OBJECT('found' VALUE CASE WHEN v_made THEN NULL ELSE v_found END, ` +
             `'now' VALUE (SELECT stamp FROM ${this.graph.nodes} WHERE nid = v_root), 'related' VALUE ${related} RETURNING CLOB) ` +
             'AS "result:json" FROM dual';
-        const text = `${prelude(this.graph, this.declarations, this.lowers)}
+        // Kept as they are now: the second form is written only where it is run.
+        const body = [...this.body];
+        const declarations = [...this.declarations];
+        const lowers = this.lowers;
+        const text = (casingStored: boolean): string => `${prelude(this.graph, declarations, lowers, casingStored)}
 BEGIN
-${this.body.map((it) => `    ${it}`).join('\n')}
+${body.map((it) => `    ${it}`).join('\n')}
     IF v_ok THEN
         OPEN c FOR ${result};
     ELSE
@@ -317,13 +322,16 @@ ${this.body.map((it) => `    ${it}`).join('\n')}
 END;`;
         this.bindings.root = { id: idOf(root, rootObject) };
         return new SaveStatement(
-            text,
+            text(true),
             this.bindings,
             root,
             rootObject,
             expected,
             this.stamped.map((it) => it.model),
-            this.rootIdBound
+            this.rootIdBound,
+            // Written a second time with the lowering of each copy written out, for a session that may not call the
+            // graph's functions of casing (drivine-cypher-spec#919).
+            lowers ? { graph: this.graph.name, text: () => text(false) } : undefined
         );
     }
 
@@ -389,9 +397,15 @@ END;`;
  * The declarations every writing block holds: its state, and the procedures its body calls. The offered stamp is bound
  * as `$x_stamp`. A node's or relationship's properties are taken as a CLOB, as drivine4j holds them: a PL/SQL
  * `VARCHAR2` holds 32,767 bytes, and a long text is bound as a CLOB. With `lowers`, it declares `lower_node` too, for a
- * block that writes lowercased copies.
+ * block that writes lowercased copies, lowering each by the graph's `<graph>_lower` with `casingStored`, else written out,
+ * for a session that may not call the graph's functions of casing (see lowerNode).
  */
-export function prelude(graph: OracleGraph, declarations: string[], lowers: boolean = false): string {
+export function prelude(
+    graph: OracleGraph,
+    declarations: string[],
+    lowers: boolean = false,
+    casingStored: boolean = true
+): string {
     const nodes = graph.nodes;
     const edges = graph.edges;
     const T = Stamps.TOKEN;
@@ -561,16 +575,22 @@ ${declarations.map((it) => `    ${it}`).join('\n')}
                 END IF;
             END LOOP;
         END IF;
-    END;${lowers ? `\n\n${lowerNode(nodes)}` : ''}`;
+    END;${lowers ? `\n\n${lowerNode(graph, casingStored)}` : ''}`;
 }
 
 /**
  * `lower_node`: writes on the node the lowercased copy of each property `p_keys`, a JSON array, names, from what it
- * holds, and removes the copy of one that holds nothing, which an empty text is on Oracle. Oracle lowercases it, as it
- * lowercases what a lookup compares the copy with: see LowerCopies. It is read and written as a CLOB, so a text past
- * what a VARCHAR2 holds has its copy too. It is called once a write's change is told, so the copies are no part of it.
+ * holds, and removes the copy of one that holds nothing, which an empty text is on Oracle. The store's `<graph>_lower`
+ * lowercases it, compiled `toLower()`'s lowering, as a lookup lowercases what it compares the copy with, never Oracle's
+ * own `LOWER` (liberation-data/drivine-cypher-spec#953): see LowerCopies. The module writes that lowering (its
+ * `storeStatements` `lowering` with `into`, drivine4j's `OracleDdl.loweredInto`) with `casingStored`, a call of the
+ * function, or the lowering written out, the same SQL a lookup compiled without the functions lowers its value by, for a
+ * session that may not call them (drivine-cypher-spec#919). It is read into a CLOB first and written as one, so a text
+ * past what a VARCHAR2 holds has its copy too. It is called once a write's change is told, so the copies are no part of
+ * it.
  */
-function lowerNode(nodes: string): string {
+function lowerNode(graph: OracleGraph, casingStored: boolean): string {
+    const nodes = graph.nodes;
     return `    -- Writes the lowercased copy of each property p_keys names from what the node holds, and removes the copy of one
     -- that holds nothing. Called once the write's change is told: the copies are no part of it.
     PROCEDURE lower_node(p NUMBER, p_keys VARCHAR2) IS
@@ -579,6 +599,7 @@ function lowerNode(nodes: string): string {
         lowered JSON_ARRAY_T := JSON_ARRAY_T.parse(p_keys);
         k VARCHAR2(4000);
         c VARCHAR2(4000);
+        t CLOB;
         v CLOB;
     BEGIN
         SELECT props INTO held FROM ${nodes} WHERE nid = p;
@@ -588,7 +609,10 @@ function lowerNode(nodes: string): string {
             -- k is the property as the node holds it; its copy is named for the user's name, $mail for $$mail.
             c := '${LowerCopies.PREFIX}' || CASE WHEN SUBSTR(k, 1, 2) = '$$' THEN SUBSTR(k, 2) ELSE k END;
             v := NULL;
-            IF o.has(k) AND NOT o.get(k).is_null THEN v := LOWER(o.get_clob(k)); END IF;
+            IF o.has(k) AND NOT o.get(k).is_null THEN
+                t := o.get_clob(k);
+                ${oracleLowering(graph.name, 't', casingStored, 'v')}
+            END IF;
             -- Oracle keeps an empty text as null, so an empty property has no copy.
             IF v IS NULL OR LENGTH(v) = 0 THEN o.remove(c);
             ELSE o.put(c, v); END IF;
