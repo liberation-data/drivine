@@ -92,9 +92,9 @@ describe('Full-text search from the shared module', () => {
         expect(statement.catchUp!.statements).toEqual(planned.catchUp);
         expect(planned.catchUp!.join('\n')).toContain('drivine_fts_words(');
         // The specification carries it to the connection, which runs it (see SqliteConnection).
-        expect(statement.spec({ more: 1 }).finalizedCopy('SQL')._fullTextCatchUp).toBe(statement.catchUp);
+        expect(statement.spec({ more: 1 }).finalizedCopy('SQL')._searchCatchUp).toBe(statement.catchUp);
         // Planned again without the table, as a statement of the backend's: its rows read as JSON, its own parameters.
-        const without = statement.catchUp!.without();
+        const without = statement.catchUp!.without!();
         const bare = backend.matching(shelf, search('graph'));
         expect(without.text).toEqual(bare.text);
         expect(without.text).not.toContain(FTS5);

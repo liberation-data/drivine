@@ -15,7 +15,7 @@ import { MatchedNode } from '@/backend/EdgeStatements';
 import { Direction } from '@/annotation/Metadata';
 import { RelateMode } from '@/manager/NodeRef';
 import { SchemaItem } from '@/schema/SchemaGrammar';
-import { SearchIndex } from '@/cypher/SharedCypherCompiler';
+import { SearchIndex, VectorIndex } from '@/cypher/SharedCypherCompiler';
 
 /**
  * Generates the statements the object manager runs. One backend per engine family: Cypher now, SQL/PGQ later.
@@ -42,6 +42,21 @@ export interface NearestSearch {
     table?: string;
     /** The size of the vector searched for: a store that measures only embeddings of one size reads only those. */
     dimensions?: number;
+    /** The partition whose index is searched, where the caller names one: `label` is then it. */
+    partitionLabel?: string;
+    /**
+     * What the store's catalog records of the vector index searched, where it keeps a record the shared module reads (see
+     * `vectorIndex`): on SQLite the size it was made for, and its side table where the record names one.
+     */
+    index?: VectorIndex;
+    /** The vector searched for, on a store that binds it under the name the shared module's plan gives it (SQLite). */
+    vector?: number[];
+}
+
+/** The statement that finds what a store's catalog records of a vector index, and what its rows say of it. */
+export interface VectorIndexLookup {
+    statement: GraphStatement;
+    found(rows: any[]): VectorIndex | undefined;
 }
 
 /** How a load's roots are ordered (an order written over the root), and how many are skipped and returned. */
@@ -265,6 +280,13 @@ export interface GraphBackend {
      * searches its own index by name.
      */
     vectorIndexTable?(label: string, property: string, dimensions?: number): GraphStatement;
+
+    /**
+     * Where the shared module plans a store's nearest search over what its catalog records of the vector index (SQLite):
+     * the lookup of the index over the label's property, and what its rows say of it, for the search
+     * (`NearestSearch.index`). Undefined elsewhere.
+     */
+    vectorIndex?(label: string, property: string): VectorIndexLookup;
 
     /**
      * Where a store records its full-text indexes in its catalog (Postgres, Oracle): the shared module's lookup of the

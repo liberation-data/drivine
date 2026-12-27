@@ -228,16 +228,7 @@ export function fullTextSearch(store: SearchStore, graph: string | undefined, re
     if (typeof statement !== 'string') {
         throw new DrivineError(`The full-text search on ${store} gave no statement.`);
     }
-    const catchUp = answer.catchUp ?? [];
-    if ((typeof answer.behind === 'string') !== catchUp.length > 0) {
-        // One without the other can't be run as the module means: a search of a table it can't catch up.
-        throw new DrivineError(`The full-text search on ${store} gave a catch-up without its check, or a check alone.`);
-    }
-    return {
-        statement,
-        parameters: decoded(answer.parameters),
-        ...(typeof answer.behind === 'string' ? { behind: answer.behind, catchUp } : {})
-    };
+    return { statement, parameters: decoded(answer.parameters), ...caughtUpBy(answer, 'full-text search', store) };
 }
 
 /**
@@ -397,8 +388,114 @@ interface FragmentAnswer {
     impliedLabels?: Record<string, string[]>;
 }
 
+/**
+ * What the library found of a vector index in its catalog, as the module's vector request gives it (its README, "Vector
+ * search in the module"): the `dimensions` it was made for, and on SQLite the `table`, its side table of packed
+ * embeddings, where its record names one (liberation-data/drivine-cypher-spec#834). Without `table` the search measures
+ * each node's JSON.
+ */
+export interface VectorIndex {
+    dimensions?: number;
+    table?: string;
+}
+
+/**
+ * A nearest search, as the module's `vector` request has it: the root's `labels`, the embedding's `property`, the
+ * `similarity`, the query vector's `size`, how many come back (`topK`) and how many are measured where the caller widens
+ * the search (`searchK`), the `partitionLabel` whose index is searched, and what the catalog records of that index.
+ */
+export interface VectorRequest {
+    labels: string[];
+    property: string;
+    similarity: 'COSINE' | 'EUCLIDEAN';
+    size: number;
+    topK: number;
+    searchK?: number;
+    partitionLabel?: string;
+    index?: VectorIndex;
+}
+
+/**
+ * A nearest search as the module writes it on a SQL store: one query of the ranked candidates, each node's row, `nid`,
+ * `labels`, `props` and `stamp`, and its `score`, best first, which the library filters, orders and cuts with no second
+ * read of its node table. `vector` names the parameter the query vector is bound as; the module's own `parameters` are
+ * named `_cy_vec<n>`.
+ *
+ * On SQLite, where the statement reads the index's side table, `behind` and `catchUp` bring the table up to date with the
+ * nodes first, as a full-text search's do (see SearchPlan); where the catch-up can't write, `statement` is still right,
+ * as it reads each node queued since by its JSON. Both are absent where it reads no side table.
+ */
+export interface VectorPlan {
+    statement: string;
+    parameters: Record<string, any>;
+    vector: string;
+    behind?: string;
+    catchUp?: string[];
+}
+
+/**
+ * The module's vector request for `request` on `store`, over the graph named `graph`: the JSON text drivine-python
+ * writes alike, each key in this order, and `searchK`, `partitionLabel`, `index` and its `table` only where given.
+ */
+export function vectorRequestJson(store: SharedStore, graph: string, request: VectorRequest): string {
+    const index = request.index && {
+        ...(request.index.dimensions !== undefined ? { dimensions: request.index.dimensions } : {}),
+        ...(request.index.table !== undefined ? { table: request.index.table } : {})
+    };
+    return JSON.stringify({
+        store,
+        graph: { name: graph },
+        vector: {
+            labels: request.labels,
+            property: request.property,
+            similarity: request.similarity,
+            size: request.size,
+            topK: request.topK,
+            ...(request.searchK !== undefined ? { searchK: request.searchK } : {}),
+            ...(request.partitionLabel !== undefined ? { partitionLabel: request.partitionLabel } : {}),
+            ...(index !== undefined ? { index } : {})
+        }
+    });
+}
+
+/**
+ * The nearest search `request` asks of `store`, over the graph named `graph`, as the shared module plans it. What it warns
+ * of is logged at DEBUG, as drivine4j logs a vector plan's warnings. Throws the module's refusal, as of a side table that
+ * isn't a name Drivine makes.
+ */
+export function vectorSearch(store: SharedStore, graph: string, request: VectorRequest): VectorPlan {
+    const answer = searchAnswer(vectorRequestJson(store, graph, request), 'vector search');
+    for (const warning of answer.warnings ?? []) {
+        new DrivineLogger('VectorSearch').debug(warning);
+    }
+    if (typeof answer.sql !== 'string' || typeof answer.vector !== 'string') {
+        throw new DrivineError(`The vector search on ${store} gave no statement.`);
+    }
+    return {
+        statement: answer.sql,
+        parameters: decoded(answer.parameters),
+        vector: answer.vector,
+        ...caughtUpBy(answer, 'vector search', store)
+    };
+}
+
+/** The plan's check and catch-up, where it gives them: one without the other can't be run as the module means. */
+function caughtUpBy(
+    answer: SearchAnswer,
+    what: string,
+    store: SearchStore
+): { behind: string; catchUp: string[] } | Record<string, never> {
+    const catchUp = answer.catchUp ?? [];
+    if ((typeof answer.behind === 'string') !== catchUp.length > 0) {
+        throw new DrivineError(`The ${what} on ${store} gave a catch-up without its check, or a check alone.`);
+    }
+    return typeof answer.behind === 'string' ? { behind: answer.behind, catchUp } : {};
+}
+
 interface SearchAnswer {
     sql?: string | null;
+    /** A vector search's: the parameter its query vector is bound as. */
+    vector?: string;
     cypher?: string;
     parameters: Record<string, any>;
     warnings?: string[];
@@ -408,9 +505,10 @@ interface SearchAnswer {
     catchUp?: string[];
 }
 
-/** The module's answer to a full-text request; its refusal, or its error, thrown. */
-function searchAnswer(request: Record<string, any>): SearchAnswer {
-    const answer = answerOf(compileFunction()(JSON.stringify(request))) as
+/** The module's answer to a full-text or a vector request; its refusal, or its error, thrown. */
+function searchAnswer(request: Record<string, any> | string, what: string = 'full-text search'): SearchAnswer {
+    const text = typeof request === 'string' ? request : JSON.stringify(request);
+    const answer = answerOf(compileFunction()(text)) as
         | SearchAnswer
         | { refusal: string }
         | { error: string };
@@ -418,7 +516,7 @@ function searchAnswer(request: Record<string, any>): SearchAnswer {
         throw new DrivineError(answer.refusal);
     }
     if ('error' in answer) {
-        throw new DrivineError(`The full-text search can't be asked of the shared module: ${answer.error}`);
+        throw new DrivineError(`The ${what} can't be asked of the shared module: ${answer.error}`);
     }
     return answer;
 }

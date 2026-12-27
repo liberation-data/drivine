@@ -10,7 +10,7 @@ The same models, queries and DSL run on each graph store. Switch the engine with
 | Oracle 23.9 or later | `ORACLE` | yes | full | vector, Oracle Text |
 | Amazon Neptune | `NEPTUNE` | no: `PersistenceManager` only | full | no |
 | Postgres 14 or later | `POSTGRES` | yes | full | vector (pgvector), full-text |
-| SQLite 3.53.2 or later (3.45 without Cypher) | `SQLITE` | yes | one writer at a time | vector, by reading every node; full-text (FTS5) |
+| SQLite 3.53.2 or later (3.45 without Cypher) | `SQLITE` | yes | one writer at a time | vector (side table of packed embeddings); full-text (FTS5) |
 
 ### Neo4j
 
@@ -478,13 +478,19 @@ Notes:
   `$$k`. SQLite's own `->>` reads `true` as `1` and a number as a number.
 - Each connection registers the functions Drivine's statements call, by drivine4j's names: `drivine_write`,
   `drivine_delete`, `drivine_lower_copies`, `drivine_epoch` (a moment as nanoseconds since the epoch), `drivine_lower`
-  (the shared compiler's, lowering as Neo4j's `toLower()` does), `drivine_similarity` (the shared compiler's too,
-  scoring a vector search as the graph engines do), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls.
+  (the shared compiler's, lowering as Neo4j's `toLower()` does), `drivine_similarity` and `drivine_vector_pack` (the
+  shared compiler's too, scoring a vector search as the graph engines do, and packing an embedding as a vector index
+  holds it), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls.
 - A range index or a uniqueness constraint is a partial index, for the nodes of the label, over the property's class
   and key as store layout 2 holds it (a temporal value's kind and sort key, any other value as `->>` reads it), so a
   value is equal only to one of its kind.
-  A vector index is recorded and not made: `loadNearest` measures every node of the label that holds an embedding of
-  the vector's size. A full-text index is an FTS5 table of its label's nodes' words, with its vocabulary, and the
+  A vector index is a side table of each node's embedding packed as 32-bit floats, with a queue of the nodes written
+  since it was caught up, kept by the node table's triggers. `loadNearest`, which the shared compiler plans, measures
+  each node of the label that holds an embedding of the vector's size: the nodes the table holds by their packed
+  embeddings, and each node queued since by its JSON, so it is right whatever the queue holds. It catches the table up
+  first, as a full-text search does (below), and where it can't, it runs as it is, only slower; a cursor runs it as it
+  is. A vector of another size than the index's, or an index whose table is gone, measures every node's JSON. A vector
+  index an earlier version made, a record alone, is built in place at the next `ensure`, keeping its name. A full-text index is an FTS5 table of its label's nodes' words, with its vocabulary, and the
   label's count of nodes and total length, which `loadMatching` scores from by BM25, as Postgres does, and as it would
   score every node of the label, to the last bit. The node table's triggers only queue each node written, so a search
   first catches the table up with the queued nodes, then reads it, both in one snapshot of the file, in a transaction of

@@ -87,7 +87,14 @@ describe.each(STORES)("A view's path ordered by a hop on %s", (store, backendOf)
 
     it("orders a view's path the same way in a search whose root is the view", () => {
         const target: TargetModel = { kind: 'GRAPH_VIEW', model };
-        const search = { label: 'PathOrderActor', property: 'embedding', similarity: 'COSINE' as const, k: 5 };
+        // Of a size, as the shared module plans a nearest search on SQLite only given its vector's size.
+        const search = {
+            label: 'PathOrderActor',
+            property: 'embedding',
+            similarity: 'COSINE' as const,
+            k: 5,
+            dimensions: 3
+        };
         const found = backendOf().nearest(target, search);
         const searched = found.text.replace(/\b[kswr]\d+_\./g, 'ROW_.');
         expect(searched).toContain(`ORDER BY ${moduleOrder(store, false)}, x`);

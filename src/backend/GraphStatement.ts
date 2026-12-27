@@ -32,18 +32,22 @@ export interface CasingInline {
 }
 
 /**
- * How a SQLite full-text search that reads its index's FTS5 table brings the table up to date first, as the shared
- * module plans it (liberation-data/drivine-cypher-spec#834, SearchPlan): the connection runs `behind`, a read, and only
- * where it gives 1 runs `statements`, then the search, all three in one snapshot of the file. Where `statements` can't
- * write, on a connection that can't write, a file another connection keeps locked, or one written since the snapshot
- * began, it runs `without()` in their place: the same search planned with no FTS5 table, which reads no part of the
- * index, slower and never stale (see SqliteConnection's `searched`).
+ * How a SQLite search that reads an index's side table brings the table up to date first, as the shared module plans it
+ * (liberation-data/drivine-cypher-spec#834): a full-text index's FTS5 table (`SearchPlan`) or a vector index's packed
+ * embeddings (`VectorPlan`). The connection runs `behind`, a read, and only where it gives 1 runs `statements`, then the
+ * search, all three in one snapshot of the file. Where `statements` can't write, on a connection that can't write, a
+ * file another connection keeps locked, or one written since the snapshot began, it runs `without()` in their place, or
+ * the search itself where there is no `without` (see SqliteConnection's `searched`).
  */
-export interface FullTextCatchUp {
+export interface SearchCatchUp {
     behind: string;
     statements: string[];
-    /** The search planned again with no FTS5 table: planned only where it is run, as a catch-up that can't write is rare. */
-    without: () => GraphStatement;
+    /**
+     * A full-text search planned again with no FTS5 table, which reads no part of the index, slower and never stale:
+     * planned only where it is run, as a catch-up that can't write is rare. Absent from a vector search, which is right
+     * without its catch-up: it reads each node queued since by its JSON, only slower.
+     */
+    without?: () => GraphStatement;
 }
 
 /**
@@ -55,8 +59,8 @@ export class GraphStatement {
         readonly bindings: Record<string, any> = {},
         /** The stored functions it calls, on Oracle, where it calls any. */
         readonly calls?: StoredFunctionCalls,
-        /** What a SQLite full-text search runs first to catch its FTS5 table up, where it reads one. */
-        readonly catchUp?: FullTextCatchUp,
+        /** What a SQLite search runs first to catch an index's side table up, where it reads one. */
+        readonly catchUp?: SearchCatchUp,
         /** On Oracle, the statement as written for a session that may not call the graph's functions of casing. */
         readonly casingInline?: CasingInline
     ) {}
@@ -65,7 +69,7 @@ export class GraphStatement {
         // Drivine's own statement: its JSON keeps a whole number's digits where the store reads it so.
         const spec = new QuerySpecification<T>(this.text).bind({ ...this.bindings, ...more }).exactIntegers();
         if (this.catchUp) {
-            spec.catchesUpFullText(this.catchUp);
+            spec.catchesUp(this.catchUp);
         }
         if (this.casingInline) {
             spec.writesCasingOutAs(this.casingInline);

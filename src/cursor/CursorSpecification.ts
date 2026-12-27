@@ -17,8 +17,8 @@ export class CursorSpecification<T> extends QuerySpecification<T> {
             .limit(this._limit)
             .bind(this.parameters)
             .addPostProcessors(...this.postProcessors);
-        // Kept so a SQLite connection refuses a cursor over a search it can't catch up (see SqliteConnection).
-        copy._fullTextCatchUp = this._fullTextCatchUp;
+        // Kept so a SQLite connection opens a cursor over a search as one that can't catch up is run (see SqliteConnection).
+        copy._searchCatchUp = this._searchCatchUp;
         return Object.freeze(copy);
     }
 }

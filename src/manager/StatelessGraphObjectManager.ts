@@ -54,7 +54,7 @@ import { DrivineLogger } from '@/logger';
 import { ModelRegistry } from '@/model/ModelRegistry';
 import { NodeIdIndexCheck } from '@/schema/NodeIdIndexCheck';
 import { PersistenceManager } from '@/manager/PersistenceManager';
-import { SearchIndex } from '@/cypher/SharedCypherCompiler';
+import { SearchIndex, VectorIndex } from '@/cypher/SharedCypherCompiler';
 import { ClassRef, ClassType, QuerySpecification } from '@/query/QuerySpecification';
 import { cypherStatement } from '@/query/Statement';
 import { columnValue } from '@/backend/postgres/PostgresStatement';
@@ -440,7 +440,10 @@ export class StatelessGraphObjectManager {
             k: options.searchK ?? options.topK,
             limit: options.searchK !== undefined ? options.topK : undefined,
             depth: options.depth,
-            dimensions: vector.length
+            dimensions: vector.length,
+            ...(options.partitionLabel !== undefined ? { partitionLabel: options.partitionLabel } : {}),
+            index: await this.vectorIndex(label, property),
+            vector
         });
         const rows = await this.persistenceManager.query<{ value: any; score: number }>(
             statement.spec({
@@ -855,6 +858,15 @@ export class StatelessGraphObjectManager {
             this.backend.vectorIndexTable(label, property, dimensions).spec()
         );
         return rows[0];
+    }
+
+    /**
+     * What the store's catalog records of the vector index over the label's property, where the shared module plans the
+     * search over it (SQLite): its size, and its side table where the record names one.
+     */
+    private async vectorIndex(label: string, property: string): Promise<VectorIndex | undefined> {
+        const lookup = this.backend.vectorIndex?.(label, property);
+        return lookup && lookup.found(await this.persistenceManager.query<any>(lookup.statement.spec()));
     }
 
     /** What the store's catalog records of the full-text index over the label's properties, where it keeps a record. */
