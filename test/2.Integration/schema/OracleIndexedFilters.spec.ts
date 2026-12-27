@@ -144,7 +144,7 @@ describeOnOracle('filters read through labelled indexes on Oracle', () => {
     it('should read the index, and not the label, for a comparison every root meets', async () => {
         await gom.indexes.ensure(byCode);
         try {
-            const labelled = new OracleGraph().objectName('lx2', ['OraIssue', 'code']).toUpperCase();
+            const labelled = new OracleGraph().objectName('lx', ['OraIssue', 'code']).toUpperCase();
             // Beside another condition, so its statement isn't the uniqueness constraint's test's: the driver's statement
             // cache keeps the EXPLAIN PLAN it ran prepared, and running it again once the indexes changed is refused
             // (ORA-00900).
@@ -164,7 +164,7 @@ describeOnOracle('filters read through labelled indexes on Oracle', () => {
     it('should read a uniqueness constraint over the property as it reads a range index', async () => {
         await gom.constraints.ensure(uniqueCode);
         const plan = await planOf((q) => ({ where: q.code.eq('c42') }));
-        expect(plan).toContain(new OracleGraph().objectName('uq2', ['OraIssue', 'code']).toUpperCase());
+        expect(plan).toContain(new OracleGraph().objectName('uq', ['OraIssue', 'code']).toUpperCase());
         expect(plan).not.toContain('DRIVINE_NODE_LABELS');
         expect(await ids((q) => ({ where: q.code.eq('c42') }))).toEqual(['i42']);
     });
