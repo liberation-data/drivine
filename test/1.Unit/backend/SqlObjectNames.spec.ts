@@ -5,6 +5,8 @@ import { OracleGraph } from '@/backend/oracle';
 import { PostgresGraph } from '@/backend/postgres';
 import { SqliteGraph } from '@/backend/sqlite';
 import { SqlGraph } from '@/backend/sql/SqlGraph';
+import { storeStatements } from '@/backend/StoreStatements';
+import { cypherCompilerModule, useCypherCompiler } from '@/cypher/SharedCypherCompiler';
 
 /**
  * The names this library gives what it makes beside a SQL store's tables, held to the spec's `store.yaml` `names`, which
@@ -67,4 +69,25 @@ describe("A SQL store's object names, as store.yaml pins them", () => {
             }
         }
     );
+
+    it('should ask the module of a graph it takes once, and keep its statements for storeStatements', () => {
+        const module = cypherCompilerModule();
+        const asked: string[] = [];
+        useCypherCompiler({
+            ...module,
+            compile: (request: string) => {
+                asked.push(request);
+                return module.compile(request);
+            }
+        });
+        try {
+            for (let at = 0; at < 3; at++) {
+                new SqliteGraph('names_asked_once');
+            }
+            expect(storeStatements('sqlite', 'names_asked_once').engine).toEqual('SQLITE');
+            expect(asked).toHaveLength(1);
+        } finally {
+            useCypherCompiler(module);
+        }
+    });
 });
