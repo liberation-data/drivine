@@ -118,6 +118,12 @@ describe.each(sqlStores())('A nearest search on $name with an all-zero embedding
     });
 
     it('should leave out an all-zero embedding by cosine through the index', async () => {
+        // The index made for the label is recorded, so the search goes through it.
+        const backend = backendFor(store.type);
+        const lookup =
+            backend.vectorIndexTable?.('ZeroNormIndexed', 'embedding', 3) ??
+            backend.vectorIndex!('ZeroNormIndexed', 'embedding').statement;
+        expect(await pm.query(lookup.spec())).toHaveLength(1);
         const hits = await gom.loadNearest(Indexed, [1, 0, 0], { topK: TOP_K });
         // On Oracle's hand-written search through the index, ['zero', 'north', 'north-east', 'up'].
         expect(ids(hits)).toEqual(['north', 'north-east', 'up']);
