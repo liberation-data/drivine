@@ -140,7 +140,7 @@ export function wholeSize(value: CatalogValue): number | undefined {
         const number = Number(value);
         return Number.isInteger(number) && inIntRange(number) ? number : undefined;
     }
-    return typeof value === 'string' ? exactWhole(value.trim()) : undefined;
+    return typeof value === 'string' ? exactWhole(kotlinTrim(value)) : undefined;
 }
 
 /** The whole number the decimal `text` writes, exactly: undefined where it isn't one, or is past 32 bits. */
@@ -177,9 +177,28 @@ export function exactSize(key: string, value: unknown, context?: { source?: stri
     return key === 'dimensions' && typeof value === 'number' && context?.source !== undefined ? context.source : value;
 }
 
+/**
+ * Whitespace as Kotlin's `Char.isWhitespace` has it, which the module's checks of a name use (`isNotBlank`): Java's
+ * whitespace and space characters, so U+001C to U+001F too, but not U+FEFF, unlike JavaScript's `trim()`. An alias
+ * JavaScript keeps but the module finds blank would fail every search of the graph.
+ */
+const KOTLIN_WHITESPACE = '[\\t\\n\\u000B\\f\\r\\u001C-\\u001F\\p{Zs}\\u2028\\u2029]';
+const KOTLIN_BLANK = new RegExp(`^${KOTLIN_WHITESPACE}*$`, 'u');
+const KOTLIN_TRIM = new RegExp(`^${KOTLIN_WHITESPACE}+|${KOTLIN_WHITESPACE}+$`, 'gu');
+
+/** Whether `text` is blank as Kotlin's `isBlank` finds it. */
+export function kotlinBlank(text: string): boolean {
+    return KOTLIN_BLANK.test(text);
+}
+
+/** `text` trimmed as Kotlin's `trim()` trims it. */
+export function kotlinTrim(text: string): string {
+    return text.replace(KOTLIN_TRIM, '');
+}
+
 /** The record's own name, where it isn't blank. */
 function named(name: CatalogValue): string | undefined {
-    return typeof name === 'string' && name.trim() !== '' ? name : undefined;
+    return typeof name === 'string' && !kotlinBlank(name) ? name : undefined;
 }
 
 /**
@@ -286,7 +305,7 @@ function onlyProperty(properties: CatalogValue): string | undefined {
  * isn't a text, or is blank, is left out, as the module refuses a name of only whitespace.
  */
 function aliases(value: CatalogValue): string[] {
-    return Array.isArray(value) ? value.filter((it): it is string => typeof it === 'string' && it.trim() !== '') : [];
+    return Array.isArray(value) ? value.filter((it): it is string => typeof it === 'string' && !kotlinBlank(it)) : [];
 }
 
 /** How a store's read runs a query on the statement's own connection: its rows, as objects keyed by the quoted names. */

@@ -669,3 +669,24 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
         });
     });
 });
+
+/**
+ * Blank as Kotlin's `isBlank` finds it, which the module's check of a name uses: U+001C to U+001F are whitespace there and
+ * U+FEFF isn't, unlike JavaScript's `trim()`. An alias kept here but blank to the module would fail every search of the
+ * graph (drivine4j#1032).
+ */
+describe('a blank name or alias, as Kotlin finds it', () => {
+    it('drops an alias of U+001F alone, and keeps one of U+FEFF, as the module reads them', () => {
+        const found = of([record('Chunk', { name: 'chunk_vec', aliases: ['\u001F', '\u001C\u001D', '﻿', 'kept'] })]);
+        expect(names(found).sort()).toEqual(['﻿', 'chunk_vec', 'kept'].sort());
+    });
+
+    it('reads a name of U+001F alone as none, answering to its default', () => {
+        expect(names(of([record('Chunk', { name: '\u001F' })]))).toEqual(['Chunk_embedding_vector']);
+    });
+
+    it('trims a size as Kotlin trims it', () => {
+        expect(wholeSize('\u001F3\u001E')).toEqual(3);
+        expect(wholeSize('﻿3')).toBeUndefined();
+    });
+});
