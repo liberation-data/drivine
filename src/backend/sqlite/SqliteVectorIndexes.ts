@@ -66,36 +66,64 @@ export function vectorIndexRecords(catalog: string): string {
 
 /**
  * The vector indexes the rows of {@link vectorIndexRecords} give, as the module's request names them: one for the
- * record's name and one for each of its aliases, each with the record's side table where it names one. A name is given
- * once, so the side table the module reads is that of the index it finds by the name: a record's own name before another
- * record's alias of it, else the first record's. A record of no
- * label, no property, or no whole number of dimensions, is none the compiler can search, and is left out, as drivine4j
- * leaves it out; so is one of a similarity the module doesn't know. A record that gives no similarity measures by cosine,
- * the schema API's default.
+ * record's own name, or unnamed where it has none, and one for each of its aliases, each with the record's side table
+ * where it names one. A name is given once, so the side table the module reads is that of the index it finds by the name:
+ * a record's own name, or an unnamed record's default `<label>_<property>_vector`, before another record's alias of it,
+ * else the first record's. A record of no label, no property, or no whole number of dimensions, is none the compiler can
+ * search, and is left out, as drivine4j leaves it out; so is one of a similarity the module doesn't know. A record left
+ * out still holds the name it owns, so another record's alias of it isn't given, and a search of it is refused as of an
+ * index not made rather than answered from another index. A record that gives no similarity measures by cosine, the
+ * schema API's default. A blank name is none, as drivine4j reads it, and a blank alias is left out, as Python leaves it
+ * out: the module refuses a name of only whitespace, which would fail every search on the graph.
  */
 export function vectorIndexesOf(rows: ReadonlyArray<Record<string, SqliteValue>>): SqliteVectorIndexes {
     const indexes: GraphVectorIndex[] = [];
     const tables: Record<string, string> = {};
-    const own = new Set(rows.map((it) => it.name).filter((it): it is string => typeof it === 'string'));
+    // Over every record, taken or not: a record left out still holds its name.
+    const owned = new Set(rows.map(ownName).filter((it): it is string => it !== undefined));
     const given = new Set<string>();
+    const give = (index: GraphVectorIndex, name: string, table: SqliteValue): void => {
+        if (given.has(name)) {
+            return;
+        }
+        given.add(name);
+        indexes.push(index);
+        if (typeof table === 'string') {
+            tables[name] = table;
+        }
+    };
     for (const row of rows) {
         const index = searchable(row);
-        if (!index) {
+        const own = ownName(row);
+        if (!index || own === undefined) {
             continue;
         }
-        const names = [...(typeof row.name === 'string' ? [row.name] : []), ...aliases(row.aliases)];
-        if (!names.length) {
-            indexes.push(index);
-        }
-        for (const name of names.filter((it) => !given.has(it) && (it === row.name || !own.has(it)))) {
-            given.add(name);
-            indexes.push({ name, ...index });
-            if (typeof row.table === 'string') {
-                tables[name] = row.table;
-            }
+        const name = named(row.name);
+        give(name === undefined ? index : { name, ...index }, own, row.table);
+        for (const alias of aliases(row.aliases).filter((it) => !owned.has(it))) {
+            give({ name: alias, ...index }, alias, row.table);
         }
     }
     return { indexes, tables };
+}
+
+/** The record's own name, where it isn't blank. */
+function named(name: SqliteValue): string | undefined {
+    return typeof name === 'string' && name.trim() !== '' ? name : undefined;
+}
+
+/**
+ * The name a record owns, whether or not the compiler can take it: its own, or, unnamed, the default
+ * `<label>_<property>_vector` the module finds it by; undefined for an unnamed record of no label or property.
+ */
+function ownName(row: Record<string, SqliteValue>): string | undefined {
+    const name = named(row.name);
+    if (name !== undefined) {
+        return name;
+    }
+    return typeof row.label === 'string' && typeof row.property === 'string'
+        ? `${row.label}_${row.property}_vector`
+        : undefined;
 }
 
 /** The record's index, unnamed: undefined where the compiler couldn't search it (see vectorIndexesOf). */
@@ -123,14 +151,19 @@ export function readVectorIndexes(db: SqliteDatabase, catalog: string): SqliteVe
     return vectorIndexesOf(db.prepare(vectorIndexRecords(catalog)).all());
 }
 
-/** The names in a record's `aliases`, a JSON array of texts: none where it is anything else. */
+/**
+ * The names in a record's `aliases`, a JSON array of texts: none where it is anything else. A blank one is left out, as
+ * the module refuses a name of only whitespace.
+ */
 function aliases(json: SqliteValue): string[] {
     if (typeof json !== 'string') {
         return [];
     }
     try {
         const parsed = JSON.parse(json);
-        return Array.isArray(parsed) ? parsed.filter((it): it is string => typeof it === 'string') : [];
+        return Array.isArray(parsed)
+            ? parsed.filter((it): it is string => typeof it === 'string' && it.trim() !== '')
+            : [];
     } catch {
         return [];
     }

@@ -152,6 +152,83 @@ describe("A SQLite graph's vector indexes, for compiled queryNodes", () => {
                 Place_embedding_vector: 'g_v_Place'
             });
         });
+        it("gives an unnamed record's default name as its own, before another record's alias of it, with its side table", () => {
+            const { indexes, tables }: SqliteVectorIndexes = vectorIndexesOf([
+                record({ aliases: '["Place_embedding_vector"]', table: 'g_v_Chunk' }),
+                record({ name: null, label: 'Place', aliases: '["place_cos"]', table: 'g_v_Place' })
+            ]);
+            expect(indexes.map((it) => [it.name, it.label])).toEqual([
+                ['Chunk_embedding_vector', 'Chunk'],
+                [undefined, 'Place'],
+                ['place_cos', 'Place']
+            ]);
+            expect(tables).toEqual({
+                Chunk_embedding_vector: 'g_v_Chunk',
+                Place_embedding_vector: 'g_v_Place',
+                place_cos: 'g_v_Place'
+            });
+        });
+
+        it("a left-out record still holds its name, so another record's alias of it is not given", () => {
+            // Left out: a similarity the module doesn't know, no size, and two with no name, each holding its default.
+            const { indexes, tables }: SqliteVectorIndexes = vectorIndexesOf([
+                record({
+                    aliases:
+                        '["dot_vec","zero_vec","Left_embedding_vector","Unsized_embedding_vector","Two_embedding_vector"]',
+                    table: 'g_v_Chunk'
+                }),
+                record({ name: 'dot_vec', label: 'Dot', similarity: 'DOT' }),
+                record({ name: 'zero_vec', label: 'Zero', dimensions: 0 }),
+                record({ name: null, label: 'Left', similarity: 'DOT' }),
+                record({ name: null, label: 'Unsized', dimensions: null }),
+                record({ name: '  ', label: 'Two', dimensions: 1.5 })
+            ]);
+            expect(indexes.map((it) => it.name)).toEqual(['Chunk_embedding_vector']);
+            expect(tables).toEqual({ Chunk_embedding_vector: 'g_v_Chunk' });
+        });
+
+        it("gives each record's own name when each record also aliases the other's own name", () => {
+            // Catches a loop that checks a name only against the record's own, and one where the last record wins.
+            const { indexes, tables }: SqliteVectorIndexes = vectorIndexesOf([
+                record({ aliases: '["Place_embedding_vector"]', table: 'g_v_Chunk' }),
+                record({
+                    name: 'Place_embedding_vector',
+                    label: 'Place',
+                    aliases: '["Chunk_embedding_vector"]',
+                    table: 'g_v_Place'
+                })
+            ]);
+            expect(indexes.map((it) => [it.name, it.label])).toEqual([
+                ['Chunk_embedding_vector', 'Chunk'],
+                ['Place_embedding_vector', 'Place']
+            ]);
+            expect(tables).toEqual({ Chunk_embedding_vector: 'g_v_Chunk', Place_embedding_vector: 'g_v_Place' });
+        });
+
+        it('gives an alias two records both carry once, for the record the catalog reads first, with its side table', () => {
+            const { indexes, tables }: SqliteVectorIndexes = vectorIndexesOf([
+                record({ aliases: '["shared_vec"]', table: 'g_v_Chunk' }),
+                record({
+                    name: 'Place_embedding_vector',
+                    label: 'Place',
+                    aliases: '["shared_vec"]',
+                    table: 'g_v_Place'
+                })
+            ]);
+            expect(indexes.filter((it) => it.name === 'shared_vec').map((it) => it.label)).toEqual(['Chunk']);
+            expect(tables.shared_vec).toBe('g_v_Chunk');
+        });
+
+        it('leaves out an alias that is blank, and reads a blank name as none, as the module refuses a name of only whitespace', () => {
+            expect(vectorIndexesOf([record({ aliases: '["  ", "", "x"]' })]).indexes.map((it) => it.name)).toEqual([
+                'Chunk_embedding_vector',
+                'x'
+            ]);
+            expect(vectorIndexesOf([record({ name: ' ', table: 'g_v_Chunk' })])).toEqual({
+                indexes: [{ label: 'Chunk', property: 'embedding', dimensions: 3, similarity: 'COSINE' }],
+                tables: { Chunk_embedding_vector: 'g_v_Chunk' }
+            });
+        });
     });
 
     describe('readVectorIndexes', () => {
@@ -266,6 +343,40 @@ describe("A SQLite graph's vector indexes, for compiled queryNodes", () => {
             expect(catalogReads()).toEqual([]);
             await expect(cypher(SEARCH)).rejects.toThrow("The index 'chunk_cos' does not exist");
             expect(catalogReads().length).toBe(1);
+        });
+
+        const records = (...values: string[]): void => {
+            db.exec(
+                `CREATE TABLE g_schema (kind TEXT NOT NULL, label TEXT NOT NULL, properties TEXT NOT NULL, name TEXT, ` +
+                    `object_name TEXT, details TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (kind, label, properties))`
+            );
+            db.exec(`INSERT INTO g_schema VALUES ${values.join(', ')}`);
+            db.exec(`CREATE TABLE g_node (nid INTEGER PRIMARY KEY, labels TEXT, props TEXT, stamp TEXT)`);
+        };
+        const search = async (index: string): Promise<any[]> =>
+            cypher(`CALL db.index.vector.queryNodes('${index}', 2, [1.0, 0.0, 0.0]) YIELD node RETURN node.id`);
+
+        it("refuses an alias of a left-out record's name as an index not made, not searching the other index", async () => {
+            records(
+                `('VECTOR_INDEX', 'Chunk', '["embedding"]', 'Chunk_embedding_vector', NULL, ` +
+                    `'{"dimensions":3,"similarity":"COSINE","aliases":["dot_vec","Left_embedding_vector"]}')`,
+                `('VECTOR_INDEX', 'Dot', '["embedding"]', 'dot_vec', NULL, '{"dimensions":3,"similarity":"DOT"}')`,
+                `('VECTOR_INDEX', 'Left', '["embedding"]', NULL, NULL, '{"dimensions":3,"similarity":"DOT"}')`
+            );
+            expect(await search('Chunk_embedding_vector')).toEqual([]);
+            for (const index of ['dot_vec', 'Left_embedding_vector']) {
+                await expect(search(index)).rejects.toThrow(`The index '${index}' does not exist`);
+            }
+        });
+
+        it("searches the graph's indexes where a record carries an alias of only whitespace", async () => {
+            records(
+                `('VECTOR_INDEX', 'Chunk', '["embedding"]', 'Chunk_embedding_vector', NULL, ` +
+                    `'{"dimensions":3,"similarity":"COSINE","aliases":["  "]}')`,
+                `('VECTOR_INDEX', 'Place', '["embedding"]', '  ', NULL, '{"dimensions":3,"similarity":"COSINE"}')`
+            );
+            expect(await search('Chunk_embedding_vector')).toEqual([]);
+            expect(await search('Place_embedding_vector')).toEqual([]);
         });
 
         it('reads it again for each statement, so an index made since is found', async () => {
