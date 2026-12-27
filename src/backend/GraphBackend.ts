@@ -37,10 +37,14 @@ export interface NearestSearch {
     depth?: Record<string, number>;
     /**
      * The table an index made for the search is over, where the store keeps one (see `vectorIndexTable`). On Postgres,
-     * whose index is over the node table, the size of the embeddings the index holds.
+     * whose index is over the node table, the size of the embeddings the index holds; on Oracle only whether there is
+     * one is read, as the shared module names the table it searches as it made it.
      */
     table?: string;
-    /** The size of the vector searched for: a store that measures only embeddings of one size reads only those. */
+    /**
+     * The size of the vector searched for: a store that measures only embeddings of one size reads only those. A SQL
+     * store's search, which the shared module plans, needs it.
+     */
     dimensions?: number;
     /** The partition whose index is searched, where the caller names one: `label` is then it. */
     partitionLabel?: string;
@@ -49,7 +53,7 @@ export interface NearestSearch {
      * `vectorIndex`): on SQLite the size it was made for, and its side table where the record names one.
      */
     index?: VectorIndex;
-    /** The vector searched for, on a store that binds it under the name the shared module's plan gives it (SQLite). */
+    /** The vector searched for, on a store that binds it under the name the shared module's plan gives it (a SQL store). */
     vector?: number[];
 }
 
@@ -258,7 +262,8 @@ export interface GraphBackend {
 
     /**
      * Loads the `$_k` nodes nearest `$_vector` by the vector index over a property, as fragments or views, each with its
-     * score: `{value, score}`, nearest first. `threshold`, `where` and the view's requirements filter after the search;
+     * score: `{value, score}`, nearest first. A SQL store's search is the shared module's plan (see nearestStatement),
+     * which binds the vector itself, `search.vector`, under the name the plan gives it. `threshold`, `where` and the view's requirements filter after the search;
      * `limit` trims after the filter.
      */
     nearest(target: TargetModel, search: NearestSearch): GraphStatement;

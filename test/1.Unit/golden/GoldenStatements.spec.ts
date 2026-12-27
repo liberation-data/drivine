@@ -81,7 +81,7 @@ import { PostgresSaveStatement } from '@/backend/postgres/PostgresSaveStatement'
 import { PostgresWriteStatement } from '@/backend/postgres/PostgresWriteStatement';
 import { loweredQuery } from '@/dsl/LowerCopyLookups';
 import type { NearestSearch } from '@/backend/GraphBackend';
-import { vectorRequest } from '@/backend/sqlite/SqliteSearch';
+import { vectorRequest } from '@/backend/sql/SqlNearest';
 import { vectorRequestJson } from '@/cypher/SharedCypherCompiler';
 
 /**
@@ -104,20 +104,24 @@ function statements(grammar: CypherGrammar): Record<string, string> {
     return written(new CypherBackend(grammar), CYPHER_WHERE, !grammar.orphanDeleteLimit);
 }
 
-/** Oracle's statements: the same cases, a filter in SQL, and the searches through an index's table too. */
+/**
+ * Oracle's statements: the same cases, a filter in SQL, each search by a vector of 3, as the shared module plans a nearest
+ * search only given its vector's size, and the searches through an index's table too.
+ */
 function oracleStatements(): Record<string, string> {
     const backend = new OracleBackend(new OracleGraph());
     const registry = new ModelRegistry();
     const person: TargetModel = { kind: 'NODE_FRAGMENT', model: registry.fragment(Person) };
     return {
-        ...written(backend, SQL_WHERE, true),
+        ...written(backend, SQL_WHERE, true, { dimensions: 3 }),
         'Person.nearest.indexed': backend.nearest(person, {
             label: 'Person',
             property: 'embedding',
             similarity: 'EUCLIDEAN',
             k: 20,
             limit: 5,
-            table: 'drivine_v_Personembedding_1a2b3c'
+            table: 'drivine_v2_Personembedding_1a2b3c',
+            dimensions: 3
         }).text,
         'Person.matching.indexed': backend.matching(person, {
             label: 'Person',
@@ -198,8 +202,13 @@ function loweredIndexedRead(backend: OracleBackend, registry: ModelRegistry): Re
     };
 }
 
-function written(backend: GraphBackend, where: string, orphans: boolean): Record<string, string> {
-    const cases = writtenCases(backend, where, orphans);
+function written(
+    backend: GraphBackend,
+    where: string,
+    orphans: boolean,
+    sized: Partial<NearestSearch> = {}
+): Record<string, string> {
+    const cases = writtenCases(backend, where, orphans, sized);
     return Object.fromEntries(Object.entries(cases).map(([name, it]) => [name, it.text]));
 }
 
@@ -238,7 +247,8 @@ function writtenCases(
 }
 
 /**
- * Postgres's statements: the same cases, a filter in SQL, and the searches through an index. A write on Postgres is
+ * Postgres's statements: the same cases, a filter in SQL, each search by a vector of 3, as the shared module plans a
+ * nearest search only given its vector's size, and the searches through an index. A write on Postgres is
  * one call of drivine4j's write function, the same text for every write, so the plan it binds is written too, its
  * fresh stamps written as `<stamp>`: drivine-python makes the same plan for the same object.
  */
@@ -246,7 +256,7 @@ function postgresStatements(): Record<string, string> {
     const backend = new PostgresBackend(new PostgresGraph());
     const registry = new ModelRegistry();
     const person: TargetModel = { kind: 'NODE_FRAGMENT', model: registry.fragment(Person) };
-    const cases = writtenCases(backend, POSTGRES_WHERE, true);
+    const cases = writtenCases(backend, POSTGRES_WHERE, true, { dimensions: 3 });
     return {
         ...withPlans(cases),
         'Person.nearest.indexed': backend.nearest(person, {
@@ -345,7 +355,7 @@ function withPlans(cases: Record<string, GraphStatement>): Record<string, string
 }
 
 /** The grouped reads drivine-python's golden test writes, written alike. */
-/** `sized` is what a store's search gives beside: on SQLite the vector's size, which the shared module plans it by. */
+/** `sized` is what a store's search gives beside: on a SQL store the vector's size, which the shared module plans it by. */
 function searches(
     registry: ModelRegistry,
     backend: GraphBackend,

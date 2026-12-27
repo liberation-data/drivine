@@ -22,7 +22,7 @@ import {
 } from '@liberation-data/drivine';
 import type { NearestSearch } from '@/backend/GraphBackend';
 import { GraphStatement } from '@/backend/GraphStatement';
-import { vectorRequest } from '@/backend/sqlite/SqliteSearch';
+import { vectorRequest } from '@/backend/sql/SqlNearest';
 import { SqliteConnection } from '@/connection/sqlite/SqliteConnection';
 import { SqliteDatabase } from '@/connection/sqlite/SqliteDriver';
 import { SqliteFunctions } from '@/connection/sqlite/SqliteFunctions';
