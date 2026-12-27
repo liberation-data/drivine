@@ -22,8 +22,8 @@ export interface ConnectionProperties {
     transactionMode?: TransactionMode;
     /**
      * On Oracle, Postgres and SQLite, the graph to work on: it names its tables (`<name>_node`, `<name>_edge`, `<name>_schema`),
-     * and on Oracle the property graph. Letters, digits and underscores, beginning with a letter, at most 114 on Oracle
-     * and 49 on Postgres. Defaults to `drivine`. drivine4j's `default-graph-path`.
+     * and on Oracle the property graph. Letters, digits and underscores, beginning with a letter, at most 112 on Oracle
+     * and 47 on Postgres and SQLite. Defaults to `drivine`. drivine4j's `default-graph-path`.
      */
     defaultGraphPath?: string;
 }

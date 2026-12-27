@@ -98,7 +98,18 @@ let loaded: CypherCompilerModule | undefined;
  * package's own entry starts its Wasm module on its first call, not on `require`.
  */
 export function cypherCompilerModule(): CypherCompilerModule {
-    loaded ??= nodeRequire<CypherCompilerModule>(PACKAGE);
+    if (loaded === undefined) {
+        try {
+            loaded = nodeRequire<CypherCompilerModule>(PACKAGE);
+        } catch (e) {
+            // In a page there is no require: the page gives the module with useCypherCompiler, before building a graph.
+            throw new DrivineError(
+                `The shared Cypher compiler (${PACKAGE}) can't be required here: in a page, call useCypherCompiler(compiler) ` +
+                    `before building a connection provider or graph. ${e instanceof Error ? e.message : e}`,
+                e instanceof Error ? e : undefined
+            );
+        }
+    }
     return loaded;
 }
 

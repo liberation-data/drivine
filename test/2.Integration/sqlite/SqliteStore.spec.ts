@@ -937,7 +937,7 @@ describe('a SQLite store', () => {
 
         it('should make a range index the planner reads a filter on the property and the label through', async () => {
             await gom.indexes.ensure(spec);
-            const name = new SqliteGraph().objectName('ix2', ['SqliteStore', 'title']);
+            const name = new SqliteGraph().objectName('ix', ['SqliteStore', 'title']);
             const statement = backendFor(DatabaseType.SQLITE).loadAllFragments(
                 new ModelRegistry().fragment(Ticket),
                 backendFor(DatabaseType.SQLITE).written("n.title = 'Crash'")

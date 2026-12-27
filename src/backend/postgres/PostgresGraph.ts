@@ -32,7 +32,7 @@ export class PostgresGraph extends SqlGraph implements WriteFunction {
     }
 
     constructor(name: string = DEFAULT_GRAPH) {
-        super(name, 'Postgres', MAX_OBJECT_NAME);
+        super(name, 'postgres', MAX_OBJECT_NAME);
     }
 
     /**
