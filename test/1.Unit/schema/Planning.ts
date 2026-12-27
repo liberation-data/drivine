@@ -16,7 +16,10 @@ export function planningOn(
     store: ModuleStore,
     executor: Runs,
     copies?: LowerCopyFiller,
-    graph: string | undefined = store === 'postgres' || store === 'oracle' || store === 'sqlite' ? 'drivine' : undefined
+    graph: string | undefined = store === 'postgres' || store === 'oracle' || store === 'sqlite'
+        ? 'drivine'
+        : undefined,
+    casingStored?: () => Promise<boolean>
 ): SchemaPlanning {
     return {
         plan: new SchemaPlan(store, graph),
@@ -29,11 +32,12 @@ export function planningOn(
             },
             ...(copies
                 ? {
-                      readLowerCopies: async () => Promise.resolve([] as [string, string][]),
+                      readLowerCopies: async () => Promise.resolve([] as [string, string, string | null][]),
                       fillLowerCopies: async (label: string, properties: string[]) =>
                           copies.fillIn(label, properties, true)
                   }
-                : {})
+                : {}),
+            ...(casingStored ? { casingStored } : {})
         }
     };
 }

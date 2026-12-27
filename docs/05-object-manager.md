@@ -568,8 +568,10 @@ await gom.loadAll(Account, (q) => ({ where: q.email.eqIgnoreCase('Ada@Example.co
 - **The copy.** Every save, create, update, `saveAll`, `patch` and `patchAll`, and the save of a view's related nodes,
   writes a lowercased copy of the property beside it, under `__drivine.lower.<property>` (the name it is stored under,
   after `@GraphProperty`); on a SQL store, which holds a property named `$mail` as `$$mail`, the copy is still
-  `__drivine.lower.$mail`. The database lowercases it, as it lowercases the value a lookup compares with, so Drivine,
-  drivine4j and drivine-python store and match the same thing. A property with no value has no copy. A load doesn't
+  `__drivine.lower.$mail`. It is lowercased as the store's `toLower()` lowercases the value a lookup compares with: the
+  engine's own on the graph engines, and on Oracle, Postgres and SQLite compiled `toLower()`'s, which lowers as Neo4j
+  does (`İ`, a final sigma, the letters newer than the database's tables), so Drivine, drivine4j and drivine-python
+  store and match the same thing. A property with no value has no copy. A load doesn't
   read it, and a flat `@PropertyBag` never holds it. The copy is no part of whether a save changed the node, so a save
   that only fills one in keeps the node's stamp. Cypher you send yourself writes no copy: see
   [below](#cypher-of-your-own).
@@ -581,7 +583,10 @@ await gom.loadAll(Account, (q) => ({ where: q.email.eqIgnoreCase('Ada@Example.co
   ([FalkorDB#551](https://github.com/FalkorDB/FalkorDB/issues/551)), so it is refused there; its range index works.
 - **Filling it in.** Ensuring an item that ignores case first fills the copy in on every node of the label that lacks
   it, 10,000 nodes a statement, and records that every node has it: on the store's `DrivineStore` node on the graph
-  engines, in the graph's catalog on Oracle and Postgres. An item made anew, or recreated, fills the copies in again.
+  engines, in the graph's catalog on Oracle, Postgres and SQLite, with the version of the lowering the copies were
+  written by. An item made anew, or recreated, fills the copies in again. On a SQL store a record of another lowering,
+  or of none, as an earlier version wrote, counts as not filled in: a lookup lowercases the property itself until the
+  next ensure, which fills in again only the nodes whose copy differs, and records the current lowering.
   On Oracle, Postgres and SQLite every ensure also fills in again the copy of a property named with a `$`, though
   recorded: an earlier version wrote none, or wrote it under the held name, `__drivine.lower.$$mail`, which no lookup
   reads, so a node it saved is missed by a lookup until an ensure has run.

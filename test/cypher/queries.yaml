@@ -1160,6 +1160,30 @@ cases:
       - cypher: "UNWIND ['b', 'B', 'a'] AS t RETURN DISTINCT t ORDER BY coalesce(toLower(toUpper(trim(t))), toUpper(t), 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz') + t DESC"
         rows: ["b", "B", "a"]
 
+  - name: "Upper and lower case as Neo4j writes them"
+    description: "toUpper() and toLower() give Java's toUpperCase(Locale.ROOT) and toLowerCase(Locale.ROOT), as Neo4j does (measured on Neo4j 2026.10.1): a letter Unicode uppers to several (ß to SS, a ligature to its letters, ΐ to three code points), İ lowered to i and a combining dot, a capital sigma that ends a word lowered to ς, and the letters Unicode 16.0 gave a case. A sigma ends its word as Java's word breaks read it: letters joined across one of ' . - and the like, digits, marks. The SQL stores wrote their own upper and lower case, which map a letter to one letter or none and know no final sigma (liberation-data/drivine-cypher-spec#919). The graph engines write their own, and the steps don't run on them."
+    steps:
+      - cypher: "RETURN [toUpper('ß'), toUpper('straße'), toUpper('ﬁne'), toUpper('ﬀ'), toUpper('ﬃ'), toUpper('ŉ'), toUpper('ǰ'), toUpper('ΐ'), toUpper('ᾳ'), toUpper('ẖ'), toUpper('iı'), toUpper('ǆ')]"
+        rows: [["SS", "STRASSE", "FINE", "FF", "FFI", "ʼN", "J̌", "\u0399\u0308\u0301", "ΑΙ", "H̱", "II", "Ǆ"]]
+        only: [neo4j, sql]
+      - note: "Letters Unicode 16.0 gave a case: Neo4j's JDK 25 has them."
+        cypher: "RETURN [toUpper('ꟍ'), toUpper('ᲊ'), toUpper('ɤ'), toUpper('𐵰'), toLower('Ꟍ'), toLower('Ᲊ'), toLower('𐵐'), toLower('ȺȾ')]"
+        rows: [["Ꟍ", "Ᲊ", "Ɤ", "𐵐", "ꟍ", "ᲊ", "𐵰", "ⱥⱦ"]]
+        only: [neo4j, sql]
+      - note: "A capital sigma that ends a word lowers to ς; one inside it, or alone, to σ."
+        cypher: "RETURN [toLower('ΟΔΟΣ'), toLower('ΑΣ.'), toLower('ΣΑΣ Σ'), toLower('ΑΣΑ'), toLower('ΟΔΥΣΣΕΥΣ'), toLower('ΚΟΣΜΟΣ (ΠΑΣ)'), toLower('İstanbul')]"
+        rows: [["οδος", "ας.", "σας σ", "ασα", "οδυσσευς", "κοσμος (πας)", "i̇stanbul"]]
+        only: [neo4j, sql]
+      - note: "Java's word breaks join letters across ' . and -, letters and digits in turn, but not a digit and a letter across -; a mark goes with the letter before it."
+        cypher: "RETURN [toLower('A.Σ'), toLower('ΑΣ\\'Β'), toLower('ΑΣ-Hello'), toLower('ΑΣ1'), toLower('ΟΔΟΣ-1Σ'), toLower('ΑΣ1-Σ'), toLower('ΑΣΣ-ΣΣ.'), toLower('Ελλάς-Σ-Σ,'), toLower('AΣ\u0301')]"
+        rows: [["a.ς", "ασ'β", "ασ-hello", "ας1", "οδος-1σ", "ας1-σ", "ασσ-σς.", "ελλάς-σ-ς,", "aς\u0301"]]
+        only: [neo4j, sql]
+      - note: "A text given is uppered and lowered so too."
+        cypher: "UNWIND $ts AS t RETURN [toUpper(t), toLower(t)]"
+        parameters: {ts: ["straße", "ΟΔΟΣ"]}
+        rows: [["STRASSE", "straße"], ["ΟΔΟΣ", "οδος"]]
+        only: [neo4j, sql]
+
   - name: "Properties in code point order"
     description: "A text property compares with a text, and sorts, by code points: 'The Matrix' is before 'The matrix', which a locale puts first."
     steps:
@@ -10702,6 +10726,26 @@ cases:
         cypher: "RETURN toString($m)"
         parameters: {m: {a: 1}}
         rows: ["{a: 1}"]
+      - note: "A key that is no identifier is written between backticks, a backtick in it doubled and a backslash written as the six characters of its escape, as Neo4j writes a key (recorded on Neo4j 2026.11.0, liberation-data/drivine-cypher-spec#966): a map written, one a WITH binds, one in a list and one given."
+        only: [neo4j, sql]
+        cypher: "RETURN toString({`$n`: 1, `a b`: 2, a: 3, ``: 4, `é`: 5, `a``b`: 6})"
+        rows: ["{``: 4, `$n`: 1, a: 3, `a b`: 2, `a``b`: 6, é: 5}"]
+      - only: [neo4j, sql]
+        cypher: "WITH {`$n`: 1, `a b`: 2, a: 3} AS m RETURN toString(m)"
+        rows: ["{`$n`: 1, a: 3, `a b`: 2}"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString([{`$n`: 1, `1a`: 2}, {x: {`a-b`: 3}}])"
+        rows: ["[{`$n`: 1, `1a`: 2}, {x: {`a-b`: 3}}]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString({`a b`: toUpper('x'), k: 2, `$n`: 1 + 1})"
+        rows: ["{`$n`: 2, `a b`: X, k: 2}"]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1] AS i RETURN toString({`1a`: i, `a-b`: [i]})"
+        rows: ["{`1a`: 1, `a-b`: [1]}"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString($m), toString([$m])"
+        parameters: {m: {"x\\y": 1, "$q": 2, "日本": 3}}
+        rows: [["{`$q`: 2, `x\\u005cy`: 1, 日本: 3}", "[{`$q`: 2, `x\\u005cy`: 1, 日本: 3}]"]]
 
   - name: "A keyword as a variable"
     description: "A word Cypher keeps for its clauses and operators, as end, match or case, may name a variable, as Neo4j takes it (drivine4j#635)."
@@ -11185,3 +11229,15 @@ cases:
         rows: [3.0, 5.0, 1.0, 2.0, 4.0]
       - cypher: "UNWIND [1.0, 2.0, 3.0, 4.0, 5.0] AS x RETURN x ORDER BY CASE x WHEN 2.0 THEN 1.0 / 0.0 WHEN 3.0 THEN -1.0 / 0.0 WHEN 4.0 THEN 0.0 / 0.0 ELSE -x END DESC"
         rows: [4.0, 2.0, 1.0, 5.0, 3.0]
+
+  - name: "A sum of slices of lists, unwound"
+    description: "Lists the statement knows are lists, sliced and put together with +, then unwound after tail() or reverse(), or measured: each node keeps its identity beside the ids, so a node and its id are two values. On Oracle each + of two such lists, and reverse() of one, is written as a list's alone: written for every kind a value may be, the sum of four slices read each inner sum some fifty times, and Oracle took over half an hour to plan the UNWIND of it over two nodes (liberation-data/drivine-cypher-spec#931)."
+    steps:
+      - cypher: "MATCH (n:Movie) WITH collect(n) AS ns, collect(id(n)) AS ids WITH ns[0..1] + ids[0..1] + ns[1..] + ids[1..] AS l UNWIND tail(l) AS x RETURN count(DISTINCT x)"
+        only: [neo4j, sql]
+        rows: [5]
+      - cypher: "MATCH (n:Movie) WITH collect(n) AS ns, collect(id(n)) AS ids WITH ns[0..1] + ids[0..1] + ns[1..] + ids[1..] AS l UNWIND reverse(l) AS x RETURN count(DISTINCT x)"
+        only: [neo4j, sql]
+        rows: [6]
+      - cypher: "MATCH (n:Movie) WITH collect(n) AS ns WITH ns[0..1] + ns[0..1] + ns[1..] + ns[1..] AS l RETURN size(l)"
+        rows: [6]
