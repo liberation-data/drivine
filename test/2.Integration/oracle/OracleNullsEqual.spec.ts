@@ -7,7 +7,15 @@ import {
     QuerySpecification,
     TransactionContextHolder
 } from '@liberation-data/drivine';
-import { OracleGraph } from '@/backend/oracle';
+import { OracleBackend, OracleGraph } from '@/backend/oracle';
+import { OracleSchemaGrammar } from '@/backend/oracle/OracleSchemaGrammar';
+import {
+    CaseInsensitive,
+    ModelRegistry,
+    NodeFragment,
+    NodeId,
+    StatelessGraphObjectManager
+} from '@liberation-data/drivine';
 import { OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
 import { describeOnOracle } from '../support/Oracle';
 
@@ -77,6 +85,13 @@ function managerFor(name: string, graph: string, user?: { name: string; password
 
 const cypher = async (pm: PersistenceManager, text: string): Promise<any[]> =>
     pm.query(new QuerySpecification({ text, language: 'CYPHER' }));
+
+/** An account looked up by email whatever its case, on a store whose user may not make a function (drivine-cypher-spec#919). */
+@NodeFragment({ labels: ['CasedAccount'] })
+class CasedAccount {
+    @NodeId() id: string;
+    @CaseInsensitive() email?: string;
+}
 
 /** A statement that writes, comparing a pair that differs as JSON and a pair that is the same, both holding a null. */
 const WRITE =
@@ -167,10 +182,64 @@ describeOnOracle('The function an Oracle graph compares values that may hold a n
             ).toEqual(['-0044-03-16']);
             const made = await restricted.query<number>(
                 new QuerySpecification(
-                    `SELECT COUNT(*) AS "n" FROM user_objects WHERE object_name IN ('${graph.toUpperCase()}_NODE', '${f.toUpperCase()}', '${graph.toUpperCase()}_ERA', '${graph.toUpperCase()}_ERA_DATE')`
+                    `SELECT COUNT(*) AS "n" FROM user_objects WHERE object_name IN ('${graph.toUpperCase()}_NODE', '${f.toUpperCase()}', '${graph.toUpperCase()}_ERA', '${graph.toUpperCase()}_ERA_DATE', '${graph.toUpperCase()}_LOWER', '${graph.toUpperCase()}_LOWER_SHORT')`
                 )
             );
             expect(made).toEqual([1]);
+
+            // toLower() and toUpper() write the casing out where the session may not call the graph's functions of
+            // casing, and the fill of the lowercased copies lowers by that SQL written out, where it would fail on
+            // <graph>_lower (drivine-cypher-spec#919).
+            expect(await cypher(restricted, "RETURN [toUpper('\u00df'), toLower('\u0391\u03a3')]")).toEqual([
+                ['SS', '\u03b1\u03c2']
+            ]);
+            await cypher(restricted, "CREATE (n:CyCased {name: '\u039f\u0394\u039f\u03a3'})");
+            // The fill is written twice, and the session runs the form that writes the lowering out.
+            const copies = new OracleSchemaGrammar(new OracleGraph(graph)).lowerCopies;
+            const fill = new QuerySpecification<any>(copies.fill('CyCased', 'name', 100)).writesCasingOutAs(
+                copies.fillCasingInline!('CyCased', 'name', 100)
+            );
+            const written = (await restricted.query<any>(fill))[0];
+            expect(Number(written?.written ?? written)).toEqual(1);
+            expect(await cypher(restricted, 'MATCH (n:CyCased) RETURN n.`__drivine.lower.name`')).toEqual([
+                '\u03bf\u03b4\u03bf\u03c2'
+            ]);
+            // The query DSL's lookups that ignore case aren't refused where the session may not call the graph's
+            // functions of casing: rendered to write the casing out, as a Cypher statement is compiled again, they find the
+            // node, by its copy and by its property lowered alike; and a save writes the copy by the block that writes the
+            // lowering out.
+            const objects = new StatelessGraphObjectManager(
+                restricted,
+                new OracleBackend(new OracleGraph(graph)),
+                new ModelRegistry()
+            );
+            await objects.save(Object.assign(new CasedAccount(), { id: 'a1', email: '\u00c9mile@X.COM' }));
+            await objects.save(Object.assign(new CasedAccount(), { id: 'a2', email: 'ann@y.com' }));
+            expect(
+                await cypher(restricted, "MATCH (n:CasedAccount {id: 'a1'}) RETURN n.`__drivine.lower.email`")
+            ).toEqual(['\u00e9mile@x.com']);
+            const accounts = async (where: (q: any) => any): Promise<string[]> =>
+                (await objects.loadAll(CasedAccount, (q: any) => ({ where: where(q), orderBy: q.id.asc() }))).map(
+                    (it) => it.id
+                );
+            expect(await accounts((q) => q.email.eqIgnoreCase('\u00c9MILE@x.com'))).toEqual(['a1']);
+            expect(await accounts((q) => q.email.containsIgnoreCase('\u00c9mile@x'))).toEqual(['a1']);
+            expect(await accounts((q) => q.email.containsIgnoreCase('ANN@'))).toEqual(['a2']);
+            expect(
+                await objects.count(CasedAccount, (q: any) => ({ where: q.email.eqIgnoreCase('ANN@Y.COM') }))
+            ).toEqual(1);
+            // Saved again, the copy is written anew, and toUpper() and toLower() of a stored value answer.
+            await objects.save(Object.assign(new CasedAccount(), { id: 'a1', email: '\u00d6ZIL@X.COM' }));
+            expect(
+                await cypher(restricted, "MATCH (n:CasedAccount {id: 'a1'}) RETURN n.`__drivine.lower.email`")
+            ).toEqual(['\u00f6zil@x.com']);
+            expect(await accounts((q) => q.email.eqIgnoreCase('\u00f6zil@x.com'))).toEqual(['a1']);
+            expect(
+                await cypher(
+                    restricted,
+                    "MATCH (n:CasedAccount {id: 'a1'}) RETURN [toUpper(n.email), toLower(n.email)]"
+                )
+            ).toEqual([['\u00d6ZIL@X.COM', '\u00f6zil@x.com']]);
         } finally {
             await DatabaseRegistry.getInstance().connectionProvider('ORACLE_NO_PROCEDURE')?.end();
             await asSystem([`DROP USER IF EXISTS ${user} CASCADE`]);

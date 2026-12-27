@@ -17,6 +17,7 @@ import studioCypher from '../assets/studio-cypher.png';
 import videoPoster from '../assets/video-poster.jpg';
 import videoEnd from '../assets/video-end.jpg';
 import Share from '../components/Share.astro';
+import ElementsFooter from '../components/elements-footer/ElementsFooter.astro';
 import video from '../generated/video.json';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
@@ -76,11 +77,17 @@ const cli = await cliRelease();
 const downloadHref = `${base}#download`;
 // The drivine CLI's one-line install: public/install.sh, served at the site's root.
 const CLI_INSTALL = 'curl -fsSL https://drivine.org/install.sh | sh';
-// Copy-and-paste Linux installs, one command per distro: dnf installs straight from the URL; apt needs the file local first.
+// Copy-and-paste Linux installs, one command per distro: each adds Liberation Data's signed package repository and
+// installs drivine-studio, so `dnf upgrade` / `apt upgrade` then brings every release. The release .deb/.rpm stay as a
+// one-off download beside each. Commands kept in step with liberation-data/packages and the drivine-studio README.
+const REPO_INSTALL = {
+    rpm: 'sudo curl -fsSLo /etc/yum.repos.d/liberation-data.repo https://packages.liberation-data.com/liberation-data.repo && sudo dnf install drivine-studio',
+    deb: 'sudo curl -fsSLo /etc/apt/keyrings/liberation-data.asc https://packages.liberation-data.com/liberation-data.asc && sudo curl -fsSLo /etc/apt/sources.list.d/liberation-data.sources https://packages.liberation-data.com/liberation-data.sources && sudo apt update && sudo apt install drivine-studio',
+};
 const linuxInstalls = (studio?.linux ?? []).flatMap((d) => {
     const file = d.url.split('/').pop() ?? '';
-    if (file.endsWith('.rpm')) return [{ kind: 'rpm', distro: 'Fedora / RHEL', command: `sudo dnf install ${d.url}`, url: d.url, file, size: d.size }];
-    if (file.endsWith('.deb')) return [{ kind: 'deb', distro: 'Debian / Ubuntu', command: `curl -LO ${d.url} && sudo apt install ./${file}`, url: d.url, file, size: d.size }];
+    if (file.endsWith('.rpm')) return [{ kind: 'rpm', distro: 'Fedora / RHEL', command: REPO_INSTALL.rpm, url: d.url, file, size: d.size }];
+    if (file.endsWith('.deb')) return [{ kind: 'deb', distro: 'Debian / Ubuntu', command: REPO_INSTALL.deb, url: d.url, file, size: d.size }];
     return [];
 });
 const drivine4jVersion = train?.libraries.drivine4j ?? '<version>';
@@ -462,7 +469,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             /* Linux: choose the system and get its command to copy; the file itself is the second way. Radios, so it's a
                keyboard-ready picker that needs no script, and the other system stays in sight. */
             .pick { margin: 0; padding: 0; border: 0; min-width: 0; max-width: 720px; display: grid; gap: 12px; }
-            .pick legend { padding: 0; font-size: 14px; color: #4a6670; margin-bottom: 8px; }
+            .pick legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); padding: 0; }
             .pick-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
             .pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
             .pick label { min-height: 44px; padding: 0 18px; display: inline-flex; align-items: center; border: 1px solid #c9d8dc; border-radius: 8px; background: #fff; color: var(--ink); font-weight: 500; font-size: 15px; cursor: pointer; }
@@ -512,21 +519,8 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             footer a { color: #cfe3e7; text-decoration: none; }
             footer a:hover { color: #fff; text-decoration: underline; }
             footer .wrap > .share { flex-basis: 100%; justify-content: center; }
-            /* The elements strip: Liberation Data's projects as the four elements of Embabel Worlds, this site's lit. The same strip is on the other Liberation Data sites (fornax4j.org): keep them in step, apart from colours and which element is lit. */
-            footer .elements { margin-top: 44px; padding-top: 28px; border-top: 1px solid rgba(207, 227, 231, 0.14); display: flex; flex-wrap: wrap; gap: 20px 40px; align-items: center; justify-content: space-between; }
-            footer .elements p { margin: 0; font-size: 14px; color: #7d9ba3; }
-            footer .elements p a { color: #cfe3e7; text-decoration: underline; text-underline-offset: 3px; }
-            footer .elements p a:hover, footer .elements p a:focus-visible { color: #fff; }
-            footer .elements ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px 32px; }
-            footer .elements li a, footer .elements li > span { display: flex; align-items: center; gap: 10px; color: #7d9ba3; text-decoration: none; }
-            footer .elements svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-            footer .elements b { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
-            footer .elements small { display: block; font-size: 14px; color: #cfe3e7; }
-            footer .elements li a:hover, footer .elements li a:hover small, footer .elements li a:focus-visible, footer .elements li a:focus-visible small { color: #fff; text-decoration: none; }
-            footer .elements li.here a { color: #6fd0dc; }
-            footer .elements li.here small { color: #fff; }
-            footer .elements li.soon svg { opacity: 0.55; }
-            footer .elements li.soon small { color: #7d9ba3; font-style: italic; }
+            /* The elements strip (components/elements-footer/, a copy of the Liberation Data site's): its colours here, Water lit. */
+            footer { --elements-rule: rgba(207, 227, 231, 0.14); --elements-quiet: #7d9ba3; --elements-text: #cfe3e7; --elements-water: #6fd0dc; }
         </style>
         <!-- Visit counts: GoatCounter, no cookies, no personal data. -->
         <script data-goatcounter="https://drivine.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
@@ -606,11 +600,10 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             <section class="intro">
                 <div class="wrap">
                     <p class="eyebrow">THE DIVINE DRIVER</p>
-                    <h2>Get ready! You’re about to obtain supernatural graph database powers.</h2>
+                    <h2>Supernatural graph database powers.</h2>
                     <p>
-                        Drivine maps graphs to objects by composition. Declare the view a use case needs, made of node fragments
-                        and the relationships between them, and Drivine writes the statement. When you would rather write the
-                        Cypher yourself, the persistence manager is still there.
+                        Define a view with the nodes and relationships you need. Drivine writes the query and maps the results
+                        back to your objects. Prefer to write your own Cypher? Use the persistence manager.
                     </p>
                     <p class="try">
                         <a href={TRY_IN_BROWSER} target="_blank" rel="noopener" aria-describedby="try-note">Try it in your browser ↗</a>
@@ -652,8 +645,8 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                             <p class="eyebrow">TYPESCRIPT · NODE.JS</p>
                             <h3>Drivine</h3>
                             <p>
-                                Decorated classes, a typed query DSL whose references come from the classes themselves, and a
-                                NestJS module, optional, with <code>@InjectGraphObjectManager</code>.
+                                Define your model with decorators and write type-safe queries against your classes.
+                                In NestJS, inject the object manager with <code>@InjectGraphObjectManager</code>.
                             </p>
                             <code>npm install <span>@liberation-data/drivine</span></code>
                             <div class="links">
@@ -668,8 +661,8 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                             <p class="eyebrow">PYTHON · ASYNCIO</p>
                             <h3>drivine-python</h3>
                             <p>
-                                Async first, with a sync API written from it. Pydantic models, a query DSL that stubs generated
-                                from your models type, and assemblies with pi-pilgrim.
+                                Use Pydantic models with the async or sync API. Generate type stubs from your models
+                                for autocomplete and type checking in queries.
                             </p>
                             <code>pip install drivine</code>
                             <div class="links">
@@ -684,8 +677,8 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                             <p class="eyebrow">KOTLIN · JAVA</p>
                             <h3>drivine4j</h3>
                             <p>
-                                The graph client for Embabel. Annotated models in Kotlin or Java, a DSL generated by KSP, and Spring
-                                Boot auto-configuration with test containers built in.
+                                Annotate your Kotlin or Java classes and let KSP generate the query DSL. Drivine4j powers
+                                Embabel’s graph integration and includes Spring Boot auto-configuration and test containers.
                             </p>
                             <code>implementation(<wbr /><span>"org.drivine:drivine4j:</span><wbr /><span>{`${drivine4jVersion}")`}</span></code>
                             <div class="links">
@@ -702,7 +695,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                             <circle cx="7" cy="14" r="4"></circle><circle cx="21" cy="7" r="4"></circle><circle cx="21" cy="21" r="4"></circle>
                             <path d="M10.5 12.2 17.5 8.8M10.5 15.8l7 3.4"></path>
                         </svg>
-                        <span><strong>One storage format.</strong> A store written from Node, Python or the JVM is read, stamped and checked alike from the others.</span>
+                        <span><strong>One storage format.</strong> Write a graph in Python, update it in Java and read it in TypeScript. Optimistic locking works across all three libraries.</span>
                     </p>
                 </div>
             </section>
@@ -711,12 +704,12 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 <div class="wrap">
                     <div class="text">
                         <p class="eyebrow">COMPOSITION OVER INHERITANCE</p>
-                        <h2>Compose views, not models.</h2>
-                        <p>A person can play many roles. Rather than one model that serves every use case, declare a view for each, and load it in a single statement.</p>
+                        <h2>Build a view for each task</h2>
+                        <p>A staff directory might need a person’s name and team. A career history needs their previous roles and employers. Both views can reuse the same person fragment.</p>
                         <ul>
                             <li><span><code>@NodeFragment</code> maps one node.</span></li>
                             <li><span><code>@GraphView</code> composes fragments and relationships from a <code>@Root</code>.</span></li>
-                            <li><span>The DSL’s references come from your classes, or from code generated from them: by KSP on the JVM, as stubs in Python.</span></li>
+                            <li><span>TypeScript uses your classes directly for typed queries. Kotlin and Java use code generated by KSP. Python uses type stubs.</span></li>
                         </ul>
                     </div>
                     <div class="panel">
@@ -736,16 +729,16 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 <div class="wrap">
                     <header>
                         <p class="eyebrow">IN EVERY LIBRARY</p>
-                        <h2>Everything an object manager should do, and the Cypher when you want it.</h2>
+                        <h2>What’s included</h2>
                     </header>
                     <div class="row">
-                        <article class="feature"><h3>A typed query DSL</h3><p>Filters, ordering, keyset paging and index advice, accepted by loads, counts, deletes, patches and grouped reads.</p></article>
-                        <article class="feature"><h3>Saves, patches and edges</h3><p>save and saveAll with null policies and replace modes, update, create, patch, cascading deletes, relate and unrelate.</p></article>
-                        <article class="feature"><h3>Optimistic locking</h3><p><code>@NodeStamp</code> refuses a save when the node changed since it was loaded, in a stamp format Node, Python and the JVM share.</p></article>
-                        <article class="feature"><h3>Vector and full-text search</h3><p>loadNearest and loadMatching on views and fragments, with one score scale on every engine.</p></article>
-                        <article class="feature"><h3>RAG in a single file</h3><p>Graph, full-text (BM25) and vector search together in one SQLite file — no server, no separate search cluster. The same model and queries move to Postgres, Oracle or a graph engine unchanged.</p></article>
-                        <article class="feature"><h3>Schema management</h3><p>Range, uniqueness, vector and full-text indexes declared on your classes, enforced at startup, with drift detection.</p></article>
-                        <article class="feature"><h3>Test containers, or yours</h3><p>A container for each datasource in CI. While you iterate, <code>USE_LOCAL_NEO4J=true</code> points tests at your own instance.</p></article>
+                        <article class="feature"><h3>Type-safe queries</h3><p>Filter, sort and paginate using properties from your models. Reuse filters for counts, updates and deletes.</p></article>
+                        <article class="feature"><h3>Saves and updates</h3><p>Save a whole view, patch individual properties or add and remove relationships.</p></article>
+                        <article class="feature"><h3>Optimistic locking</h3><p>Use <code>@NodeStamp</code> to prevent a save from overwriting changes made since you loaded the node.</p></article>
+                        <article class="feature"><h3>Vector and full-text search</h3><p>Use <code>loadNearest</code> for vector search and <code>loadMatching</code> for full-text search. Scores use the same scale across databases.</p></article>
+                        <article class="feature"><h3>RAG in a single file</h3><p>Combine graph traversal, BM25 and vector search in one SQLite file. Move to Postgres, Oracle or a graph database without changing your models or queries.</p></article>
+                        <article class="feature"><h3>Schema management</h3><p>Declare indexes and uniqueness constraints on your classes. Drivine checks the schema at startup and detects drift.</p></article>
+                        <article class="feature"><h3>Integration tests</h3><p>Run tests in CI with a container for each data source. Set <code>USE_LOCAL_NEO4J=true</code> to use your own Neo4j instance locally.</p></article>
                     </div>
                 </div>
             </section>
@@ -754,12 +747,11 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 <div class="wrap">
                     <div class="text">
                         <p class="eyebrow">CYPHER WHEN YOU NEED IT</p>
-                        <h2>Views where they’re easy. Cypher for the rest, on any store.</h2>
+                        <h2>Run Cypher on relational databases</h2>
                         <p>
-                            Load and save through the object manager wherever you can: Drivine writes the statement for each
-                            store. For your custom queries, give a persistence manager a Cypher statement. Neo4j, Memgraph,
-                            FalkorDB and Neptune run it as written. On Postgres, Oracle and SQLite, Drivine compiles it to SQL
-                            over two tables, one of nodes and one of relationships, and gives back the same rows.
+                            Pass a Cypher query to the persistence manager. Neo4j, Memgraph, FalkorDB and Neptune run it directly.
+                            On Postgres, Oracle and SQLite, Drivine translates it into SQL that queries two tables,
+                            one for nodes and one for relationships.
                         </p>
                         <p><a href={`${ts}cypher-on-a-relational-database/`}>How to run Cypher on a relational database →</a></p>
                     </div>
@@ -772,10 +764,10 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                         <footer>Outlined in orange: compiled to SQL.</footer>
                     </div>
                     <ul>
-                        <li><span>Reads and writes. A statement that writes is applied whole or not at all.</span></li>
-                        <li><span>Variable-length relationships and quantified path patterns compile too.</span></li>
-                        <li><span>Cypher the compiler doesn’t take yet is refused by name, before the store is sent anything.</span></li>
-                        <li><span>One <a href="https://github.com/liberation-data/drivine-cypher-spec">Cypher spec</a>, run by all three libraries, says what each statement gives on each store.</span></li>
+                        <li><span>The compiler supports reads and writes. Each write statement is atomic.</span></li>
+                        <li><span>You can use variable-length relationships and quantified path patterns.</span></li>
+                        <li><span>Drivine identifies unsupported Cypher features before sending the query to the database.</span></li>
+                        <li><span>All three libraries run the same <a href="https://github.com/liberation-data/drivine-cypher-spec">Cypher tests</a> to check results across databases.</span></li>
                     </ul>
                 </div>
             </section>
@@ -786,9 +778,9 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                         <p class="eyebrow">PERFORMANCE</p>
                         <h2>One statement, one round trip.</h2>
                         <p>
-                            Drivine is built to be fast. There's no lazy loading, no session cache to keep warm and no query
-                            for each relationship. A view, with everything related to it, loads in one statement, and a save
-                            is one statement too.
+                            Drivine is built to be fast, and next to a typical OGM it is: no lazy loading, no session cache to
+                            keep warm, and no query per relationship. A view and everything related to it loads in one statement,
+                            and a save is one statement too.
                         </p>
                         <p>
                             <a href="https://github.com/liberation-data/graph-bench">Graph Bench</a> uses drivine4j to compare
@@ -908,11 +900,11 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                                                         <code>{it.command}</code>
                                                         <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H6a2 2 0 0 0-2 2v12h2V3h10zm3 4H10a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H10V7h9z" fill="currentColor" /></svg>
                                                     </button>
-                                                    <p class="pick-file">Paste it into a terminal. Or <a href={it.url}>download {it.file} ({it.size})</a>.</p>
+                                                    <p class="pick-file">Paste it into a terminal — then <code>{it.kind === 'rpm' ? 'sudo dnf upgrade' : 'sudo apt upgrade'}</code> brings each new release. Or <a href={it.url}>download {it.file} ({it.size})</a> to install just once, without updates.</p>
                                                 </div>
                                             ))}
                                         </fieldset>
-                                        <p class="install-hint">A software centre can't open a local package by double-click, so use the terminal for a downloaded file too.</p>
+                                        <p class="install-hint">The repository is signed, and its key is trusted for it alone (<a href="https://github.com/liberation-data/packages#readme">details</a>). A software centre can't open a local package by double-click, so use the terminal for a downloaded file too.</p>
                                     </div>
                                 )}
                                 <div class="platform">
@@ -1024,15 +1016,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 </nav>
                 <Share tone="dark" label="Share Drivine" url={SITE} text={SHARE_TEXT} />
             </div>
-            <div class="wrap elements">
-                <p><a href="https://liberation-data.com">Liberation Data</a> is proud to provide four elements of <a href="https://worlds.embabel.com">Embabel Worlds</a></p>
-                <ul>
-                    <li><a href="https://fornax4j.org"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c.6 3.4 4.8 5.6 4.8 10.6a4.8 4.8 0 0 1-9.6 0c0-2.3 1-3.8 2.2-5 .2 1.6.9 2.6 1.9 3.1-.6-3.2-.1-6.2.7-8.7Z"/><path d="M12 21.5a2.4 2.4 0 0 1-2.4-2.4c0-1.6 1.4-2.4 2.4-3.9 1 1.5 2.4 2.3 2.4 3.9a2.4 2.4 0 0 1-2.4 2.4Z"/></svg><span><b>Fire</b><small>Fornax</small></span></a></li>
-                    <li class="here"><a href="https://drivine.org" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9c1.6 0 2.4-1.5 3.9-1.5S8.7 9 10.3 9s2.4-1.5 3.8-1.5S16.5 9 18 9s2.4-1.5 3.5-1.5"/><path d="M2.5 13.5c1.6 0 2.4-1.5 3.9-1.5s2.3 1.5 3.9 1.5 2.4-1.5 3.8-1.5 2.4 1.5 3.9 1.5 2.4-1.5 3.5-1.5"/><path d="M2.5 18c1.6 0 2.4-1.5 3.9-1.5S8.7 18 10.3 18s2.4-1.5 3.8-1.5S16.5 18 18 18s2.4-1.5 3.5-1.5"/></svg><span><b>Water</b><small>Drivine</small></span></a></li>
-                    <li><a href="https://liberation-data.com/desk/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5h11.5a2.7 2.7 0 1 0-2.7-2.7"/><path d="M3 12.5h16a2.7 2.7 0 1 1-2.7 2.7"/><path d="M3 16.5h7.5a2.2 2.2 0 1 1-2.2 2.2"/></svg><span><b>Air</b><small>Desk</small></span></a></li>
-                    <li><a href="https://liberation-data.com/mauna/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 19.5 9 9l3.2 5.1L15 10l6.5 9.5Z"/><path d="m7.2 12 1.8 1.4 1.4-1.2"/></svg><span><b>Earth</b><small>Mauna</small></span></a></li>
-                </ul>
-            </div>
+            <ElementsFooter lit="water" />
         </footer>
 
         <script>

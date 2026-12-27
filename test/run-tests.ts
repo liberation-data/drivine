@@ -45,9 +45,14 @@ const SERIAL = [
     'test/2.Integration/manager/StatelessGraphObjectManager.idKind',
     'test/2.Integration/manager/StatelessGraphObjectManager.bm25',
     'test/2.Integration/manager/StatelessGraphObjectManager.rankingAgreement',
+    // Also clears every node labelled Doc on the graph engines, a label other suites' nodes carry too.
+    'test/2.Integration/cypher/SearchSpec',
     // Makes and drops indexes and constraints on every store: on Oracle, a drop waits on the tables other suites write,
     // and fails with ORA-00054 (#854).
     'test/2.Integration/manager/StatelessGraphObjectManager.caseInsensitive',
+    // Ensures lowercased copies and their indexes on every store, and drops them: on Oracle the ensure's block waits on
+    // the tables other suites write, and fails with ORA-00054, as the caseInsensitive suite's does.
+    'test/2.Integration/manager/StatelessGraphObjectManager.lowerCopies',
     // Makes and drops an index on Oracle, where the drop waits on the tables other suites write, and fails with
     // ORA-00054 (#893).
     'test/2.Integration/oracle/OracleQueryDsl',

@@ -29,6 +29,12 @@ export interface SharedGraph {
     /** Whether the graph's stored functions of temporal arithmetic and a list's text may be called (Oracle). */
     temporalArithmeticStored?: boolean;
     /**
+     * Whether `toLower()` and `toUpper()` call the graph's functions of casing, `<graph>_lower`, `<graph>_lower_short`,
+     * `<graph>_upper` and `<graph>_upper_short` (Oracle, drivine-cypher-spec#919). Left out, they do. False, the casing is
+     * written out where it is read, the same text: for a session that may not call them.
+     */
+    casingStored?: boolean;
+    /**
      * Whether a refusal as a row reaches it calls the graph's `<graph>_fail`, which fails with the compiler's message
      * (Postgres and Oracle, drivine-cypher-spec#400). Left out, it doesn't: the statement fails by reading the message as
      * a number, and the store's error names its first characters only.
@@ -42,6 +48,30 @@ export interface SharedGraph {
      */
     listTextStored?: boolean;
     indexedProperties?: ReadonlyArray<readonly [string, string]>;
+    /**
+     * The graph's vector indexes, as its catalog records them, which `db.index.vector.queryNodes` finds by name: a SQL
+     * store keeps no index a statement can name, so the module refuses one it isn't given, as Neo4j refuses an index that
+     * doesn't exist (its README, "Vector search in the module"). Given only for a statement that may search one (see
+     * SqliteVectorIndexes), so every other request is as it was.
+     */
+    vectorIndexes?: ReadonlyArray<GraphVectorIndex>;
+    /**
+     * On SQLite, by each of {@link vectorIndexes}' names, the side table of packed embeddings its record names, which the
+     * search then reads (liberation-data/drivine-cypher-spec#834); an index left out is searched by each node's JSON.
+     */
+    vectorTables?: Readonly<Record<string, string>>;
+}
+
+/**
+ * A vector index of the graph as the module's request gives it (`graph.vectorIndexes`), found by `name`, or by
+ * `<label>_<property>_vector` where it has none.
+ */
+export interface GraphVectorIndex {
+    name?: string;
+    label: string;
+    property: string;
+    dimensions: number;
+    similarity: 'COSINE' | 'EUCLIDEAN';
 }
 
 /** The shared compiler's entry point: a request as JSON text in, the answer as JSON text out. */
@@ -115,6 +145,11 @@ export class SharedCypherCompiler implements CypherCompiler {
      * (drivine-cypher-spec#400): see {@link callsFail}.
      */
     callsStoredFail = false;
+    /**
+     * Whether the last statement compiled calls the graph's functions of casing, which `toLower()` and `toUpper()` call
+     * (Oracle, drivine-cypher-spec#919): see {@link callsCasing}.
+     */
+    callsStoredCasing = false;
 
     private readonly logger = new DrivineLogger(SharedCypherCompiler.name);
 
@@ -142,6 +177,7 @@ export class SharedCypherCompiler implements CypherCompiler {
         this.callsStoredEra = answer.storedFunctions?.era ?? false;
         this.callsStoredTemporalArithmetic = answer.storedFunctions?.temporalArithmetic ?? false;
         this.callsStoredFail = callsFail(answer, this.store, this.graph.name);
+        this.callsStoredCasing = callsCasing(answer, this.graph.name);
         return {
             sql: answer.sql,
             parameters: counts(decoded(answer.parameters), parameters),
@@ -158,11 +194,13 @@ export type SearchStore = SharedStore | 'neo4j' | 'memgraph' | 'falkordb';
 
 /**
  * What the library found of a full-text index, as the module's search request gives it: on Postgres whether its trigram
- * index is made, on Oracle the table its Oracle Text index is over, and on Neo4j and Memgraph the index's name.
+ * index is made, on Oracle the table its Oracle Text index is over, on SQLite its FTS5 table
+ * (liberation-data/drivine-cypher-spec#834), and on Neo4j and Memgraph the index's name.
  */
 export interface SearchIndex {
     trigram?: boolean;
     oracleText?: string;
+    fts5?: string;
     name?: string;
 }
 
@@ -187,10 +225,17 @@ export interface SearchRequest {
  * A full-text search as the module writes it: on a SQL store one query of the ranked candidates, `nid` and `score`, the
  * best scoring 1, which the library joins back to its node table; on a graph engine the search's head, the index's `CALL`
  * and each hit's node and score against the best. Its parameters are named `_cy_ft<n>`, which no caller binds.
+ *
+ * On SQLite, where the statement reads the index's FTS5 table, `behind` and `catchUp` bring the table up to date with
+ * the nodes first (liberation-data/drivine-cypher-spec#834): the node table's triggers only queue each node written.
+ * `behind` is a read that gives 1 where the queue holds a node, and only then are `catchUp`'s statements run, before the
+ * statement, all three in one snapshot (see SqliteConnection's `searched`). Both are absent where it reads no FTS5 table.
  */
 export interface SearchPlan {
     statement: string;
     parameters: Record<string, any>;
+    behind?: string;
+    catchUp?: string[];
 }
 
 /**
@@ -207,13 +252,14 @@ export function fullTextSearch(store: SearchStore, graph: string | undefined, re
     if (typeof statement !== 'string') {
         throw new DrivineError(`The full-text search on ${store} gave no statement.`);
     }
-    return { statement, parameters: decoded(answer.parameters) };
+    return { statement, parameters: decoded(answer.parameters), ...caughtUpBy(answer, 'full-text search', store) };
 }
 
 /**
  * The statement that finds what the graph's catalog records of the full-text index on `label`'s `properties`, as the
  * shared module writes it: on Postgres a row where its trigram index is made, on Oracle the table its Oracle Text index
- * is over, and no row where none is made. Undefined on a store that keeps no record of it.
+ * is over, on SQLite its FTS5 table, where it, its vocabulary and its queue are there (liberation-data/drivine-cypher-spec#834),
+ * and no row where none is made. Undefined on a store that keeps no record of it.
  */
 export function fullTextIndexLookup(
     store: SharedStore,
@@ -306,7 +352,7 @@ export interface SqlFragment {
     parameters: Record<string, any>;
     nonFinite: boolean;
     hints: string[];
-    storedFunctions: { nullsEqual: boolean; era: boolean; temporalArithmetic: boolean };
+    storedFunctions: { nullsEqual: boolean; era: boolean; temporalArithmetic: boolean; casing: boolean };
     /**
      * The labels every row a condition keeps carries, by variable, as the module says (drivine-cypher-spec#373): on
      * Oracle, those of each equality it reads through a label's index that is one of the condition's own conjuncts. A
@@ -350,7 +396,8 @@ export function fragment(
         storedFunctions: {
             nullsEqual: answer.storedFunctions?.nullsEqual ?? false,
             era: answer.storedFunctions?.era ?? false,
-            temporalArithmetic: answer.storedFunctions?.temporalArithmetic ?? false
+            temporalArithmetic: answer.storedFunctions?.temporalArithmetic ?? false,
+            casing: answer.storedFunctions?.casing ?? false
         },
         impliedLabels: answer.impliedLabels ?? {}
     };
@@ -361,34 +408,173 @@ interface FragmentAnswer {
     parameters: Record<string, any>;
     nonFinite?: boolean;
     hints?: string[];
-    storedFunctions?: { nullsEqual?: boolean; era?: boolean; temporalArithmetic?: boolean };
+    storedFunctions?: { nullsEqual?: boolean; era?: boolean; temporalArithmetic?: boolean; casing?: boolean };
     impliedLabels?: Record<string, string[]>;
+}
+
+/**
+ * What the library found of a vector index in its catalog, as the module's vector request gives it (its README, "Vector
+ * search in the module"): the `dimensions` it was made for, and on SQLite the `table`, its side table of packed
+ * embeddings, where its record names one (liberation-data/drivine-cypher-spec#834). Without `table` the search measures
+ * each node's JSON.
+ */
+export interface VectorIndex {
+    dimensions?: number;
+    table?: string;
+}
+
+/**
+ * A nearest search, as the module's `vector` request has it: the root's `labels`, the embedding's `property`, the
+ * `similarity`, the query vector's `size`, how many come back (`topK`) and how many are measured where the caller widens
+ * the search (`searchK`), the `partitionLabel` whose index is searched, and what the catalog records of that index.
+ */
+export interface VectorRequest {
+    labels: string[];
+    property: string;
+    similarity: 'COSINE' | 'EUCLIDEAN';
+    size: number;
+    topK: number;
+    searchK?: number;
+    partitionLabel?: string;
+    index?: VectorIndex;
+}
+
+/**
+ * A nearest search as the module writes it on a SQL store: one query of the ranked candidates, each node's row, `nid`,
+ * `labels`, `props` and `stamp`, and its `score`, best first, which the library filters, orders and cuts with no second
+ * read of its node table. `vector` names the parameter the query vector is bound as; the module's own `parameters` are
+ * named `_cy_vec<n>`.
+ *
+ * On SQLite, where the statement reads the index's side table, `behind` and `catchUp` bring the table up to date with the
+ * nodes first, as a full-text search's do (see SearchPlan); where the catch-up can't write, `statement` is still right,
+ * as it reads each node queued since by its JSON. Both are absent where it reads no side table.
+ */
+export interface VectorPlan {
+    statement: string;
+    parameters: Record<string, any>;
+    vector: string;
+    behind?: string;
+    catchUp?: string[];
+}
+
+/**
+ * The module's vector request for `request` on `store`, over the graph named `graph`: the JSON text drivine-python
+ * writes alike, each key in this order, and `searchK`, `partitionLabel`, `index` and its `table` only where given.
+ */
+export function vectorRequestJson(store: SharedStore, graph: string, request: VectorRequest): string {
+    const index = request.index && {
+        ...(request.index.dimensions !== undefined ? { dimensions: request.index.dimensions } : {}),
+        ...(request.index.table !== undefined ? { table: request.index.table } : {})
+    };
+    return JSON.stringify({
+        store,
+        graph: { name: graph },
+        vector: {
+            labels: request.labels,
+            property: request.property,
+            similarity: request.similarity,
+            size: request.size,
+            topK: request.topK,
+            ...(request.searchK !== undefined ? { searchK: request.searchK } : {}),
+            ...(request.partitionLabel !== undefined ? { partitionLabel: request.partitionLabel } : {}),
+            ...(index !== undefined ? { index } : {})
+        }
+    });
+}
+
+/**
+ * The nearest search `request` asks of `store`, over the graph named `graph`, as the shared module plans it. What it warns
+ * of is logged at DEBUG, as drivine4j logs a vector plan's warnings. Throws the module's refusal, as of a side table that
+ * isn't a name Drivine makes.
+ */
+export function vectorSearch(store: SharedStore, graph: string, request: VectorRequest): VectorPlan {
+    const answer = searchAnswer(vectorRequestJson(store, graph, request), 'vector search');
+    for (const warning of answer.warnings ?? []) {
+        new DrivineLogger('VectorSearch').debug(warning);
+    }
+    if (typeof answer.sql !== 'string' || typeof answer.vector !== 'string') {
+        throw new DrivineError(`The vector search on ${store} gave no statement.`);
+    }
+    return {
+        statement: answer.sql,
+        parameters: decoded(answer.parameters),
+        vector: answer.vector,
+        ...caughtUpBy(answer, 'vector search', store)
+    };
+}
+
+/** The plan's check and catch-up, where it gives them: one without the other can't be run as the module means. */
+function caughtUpBy(
+    answer: SearchAnswer,
+    what: string,
+    store: SearchStore
+): { behind: string; catchUp: string[] } | Record<string, never> {
+    const catchUp = answer.catchUp ?? [];
+    if ((typeof answer.behind === 'string') !== catchUp.length > 0) {
+        throw new DrivineError(`The ${what} on ${store} gave a catch-up without its check, or a check alone.`);
+    }
+    return typeof answer.behind === 'string' ? { behind: answer.behind, catchUp } : {};
 }
 
 interface SearchAnswer {
     sql?: string | null;
+    /** A vector search's: the parameter its query vector is bound as. */
+    vector?: string;
     cypher?: string;
     parameters: Record<string, any>;
     warnings?: string[];
+    /** On SQLite, where `sql` reads the FTS5 table: the read that says whether the table is behind its nodes. */
+    behind?: string;
+    /** On SQLite, where `sql` reads the FTS5 table: the statements that catch the table up. */
+    catchUp?: string[];
 }
 
-/** The module's answer to a full-text request; its refusal, or its error, thrown. */
-function searchAnswer(request: Record<string, any>): SearchAnswer {
-    const answer = answerOf(compileFunction()(JSON.stringify(request))) as
-        | SearchAnswer
-        | { refusal: string }
-        | { error: string };
+/** The module's answer to a full-text or a vector request; its refusal, or its error, thrown. */
+function searchAnswer(request: Record<string, any> | string, what: string = 'full-text search'): SearchAnswer {
+    const text = typeof request === 'string' ? request : JSON.stringify(request);
+    const answer = answerOf(compileFunction()(text)) as SearchAnswer | { refusal: string } | { error: string };
     if ('refusal' in answer) {
         throw new DrivineError(answer.refusal);
     }
     if ('error' in answer) {
-        throw new DrivineError(`The full-text search can't be asked of the shared module: ${answer.error}`);
+        throw new DrivineError(`The ${what} can't be asked of the shared module: ${answer.error}`);
     }
     return answer;
 }
 
-/** The graph as the request has it: Oracle's options only on Oracle, where they mean something. */
+/**
+ * The graph as the request has it: Oracle's options only on Oracle, where they mean something, and the vector indexes and
+ * their side tables where there are any (see vectorsJson).
+ */
 function graphJson(store: SharedStore, graph: SharedGraph): Record<string, any> {
+    return { ...storeGraphJson(store, graph), ...vectorsJson(graph) };
+}
+
+/**
+ * The graph's vector indexes, `[{name, label, property, dimensions, similarity}]`, and their side tables, each only where
+ * there are any, so a request for a statement that searches none is byte for byte as it was.
+ */
+function vectorsJson(graph: SharedGraph): Record<string, any> {
+    return {
+        ...(graph.vectorIndexes?.length
+            ? {
+                  vectorIndexes: graph.vectorIndexes.map((it) => ({
+                      ...(it.name !== undefined ? { name: it.name } : {}),
+                      label: it.label,
+                      property: it.property,
+                      dimensions: it.dimensions,
+                      similarity: it.similarity
+                  }))
+              }
+            : {}),
+        ...(graph.vectorTables && Object.keys(graph.vectorTables).length
+            ? { vectorTables: { ...graph.vectorTables } }
+            : {})
+    };
+}
+
+/** The graph as the request has it, but for its vector indexes (see graphJson). */
+function storeGraphJson(store: SharedStore, graph: SharedGraph): Record<string, any> {
     if (store !== 'oracle') {
         // Only where it is asked for, so a request without either is as it was.
         return store === 'postgres'
@@ -419,6 +605,7 @@ function graphJson(store: SharedStore, graph: SharedGraph): Record<string, any> 
         nullsEqualStored: graph.nullsEqualStored ?? true,
         eraStored: graph.eraStored ?? true,
         temporalArithmeticStored: graph.temporalArithmeticStored ?? true,
+        casingStored: graph.casingStored ?? true,
         ...(graph.failStored ? { failStored: true } : {}),
         indexedProperties: (graph.indexedProperties ?? []).map(([label, property]) => [label, property])
     };
@@ -437,13 +624,31 @@ function callsFail(answer: Answer, store: SharedStore, graph: string): boolean {
     );
 }
 
+/**
+ * Whether `answer` calls one of the graph `graph`'s functions of casing, read from its SQL and the statements run before
+ * it as {@link callsFail} reads its own, as drivine4j's `CypherCompile.callsCasing` reads it.
+ */
+function callsCasing(answer: Answer, graph: string): boolean {
+    const calls = ['_lower(', '_lower_short(', '_upper(', '_upper_short('].map((it) => `${graph}${it}`);
+    return (
+        (answer.storedFunctions?.casing ?? false) &&
+        [answer.sql, ...(answer.setup ?? [])].some((text) => calls.some((it) => text.includes(it)))
+    );
+}
+
 interface Answer {
     sql: string;
     parameters: Record<string, any>;
     setup?: string[];
     warnings?: string[];
     nonFinite?: boolean;
-    storedFunctions?: { nullsEqual?: boolean; era?: boolean; temporalArithmetic?: boolean; fail?: boolean };
+    storedFunctions?: {
+        nullsEqual?: boolean;
+        era?: boolean;
+        temporalArithmetic?: boolean;
+        fail?: boolean;
+        casing?: boolean;
+    };
 }
 
 /** The compiler's answer, read: a whole number past 2^53 as a `bigint`, as Drivine binds a count of the Neo4j driver's Integer. */

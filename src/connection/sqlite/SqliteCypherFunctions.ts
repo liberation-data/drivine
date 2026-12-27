@@ -11,7 +11,6 @@ import { procedures } from '@/connection/sqlite/SqliteCypherProcedure';
  */
 export const SqliteCypherFunctionNames = {
     CYPHER: 'drivine_cypher',
-    UPPER: 'drivine_upper',
     SPLIT: 'drivine_split',
     REVERSE: 'drivine_reverse',
     UUID: 'drivine_uuid',
@@ -25,9 +24,10 @@ const names = SqliteCypherFunctionNames;
  * Registers on `db` the functions compiled Cypher calls, as drivine4j's `SqliteFunctions.register` does:
  *
  * - the shared compiler's own, which compare, add, order and write Cypher's values, round numbers, match regular
- *   expressions and work out temporal values: registered as calls of its package (see registerHostFunctions);
- * - `drivine_upper`, `drivine_split`, `drivine_reverse` and `drivine_uuid` are Cypher's `toUpper`, `split`, `reverse`
- *   and `randomUUID`;
+ *   expressions, work out temporal values and lower and upper text (`drivine_lower`, and `drivine_upper`, Cypher's
+ *   `toUpper`, by Neo4j's own tables, drivine-cypher-spec#919): registered as calls of its package (see
+ *   registerHostFunctions);
+ * - `drivine_split`, `drivine_reverse` and `drivine_uuid` are Cypher's `split`, `reverse` and `randomUUID`;
  * - `drivine_math` works out Cypher's functions of numbers, `exp`, `log`, `sin` …, as Neo4j does;
  * - `drivine_cypher` carries out the procedure a statement that writes compiles to;
  * - `drivine_fail` fails the statement with its text, where Neo4j fails on a value it reads.
@@ -41,7 +41,6 @@ export function registerCypherFunctions(db: SqliteDatabase): void {
 
     registerHostFunctions(db);
     db.function(names.CYPHER, { useBigIntArguments: true }, procedures(db));
-    db.function(names.UPPER, exact, (value) => text(value)?.toUpperCase() ?? null);
     db.function(names.SPLIT, exact, (value, separator) => split(text(value), text(separator)));
     db.function(names.REVERSE, exact, (value) => {
         const written = text(value);

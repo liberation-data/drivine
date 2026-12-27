@@ -17,6 +17,12 @@ import { FragmentModel, IdentifiedFragment } from '@/model/FragmentModel';
  * too. What is each store's own is how it takes the first of a group's values in an order, and adds a number.
  */
 export abstract class FragmentGroups extends SqlGroups {
+    /**
+     * Whether the fragments call the graph's functions of casing, which `toLower()` and `toUpper()` call on Oracle, or write
+     * the casing out, for a session that may not call them (drivine-cypher-spec#919): see GraphBackend's renderQuery.
+     */
+    casingStored = true;
+
     protected readonly row = DSL_ROW;
 
     /**
@@ -39,7 +45,7 @@ export abstract class FragmentGroups extends SqlGroups {
         given: GroupQuery<any, any>,
         pathTargets: Map<string, IdentifiedFragment>
     ): GraphStatement {
-        this.fragments = new SqlFragments(this.store, { name: this.graph.name });
+        this.fragments = new SqlFragments(this.store, { name: this.graph.name, casingStored: this.casingStored });
         this.labels = [...source.labels];
         const statement = super.build(source, given, pathTargets);
         return this.made(statement.text, { ...statement.bindings, ...this.fragments.parameters });

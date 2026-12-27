@@ -5,7 +5,7 @@
 # it gives or its failure. A runner empties the graph, makes each of `indexes` under its `name`, the one the statements
 # search by (as the schema API ensures a spec, store.yaml's DDL), writes `graph`, and waits for the indexes to hold it (CALL db.awaitIndexes() on Neo4j), before each
 # case. Postgres runs each case twice: with its indexes made, and with each index's record kept and its HNSW index
-# dropped, as SQLite always is, so every node of the label is measured. A search reads the record as it is, as the schema
+# dropped, so every node of the label is measured. A search reads the record as it is, as the schema
 # listing leaves out a record whose object is gone, so the runner drops the HNSW index after it makes the indexes. The
 # index only narrows the nodes read (exactly, on a graph this small), and both give the case's rows.
 #

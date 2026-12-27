@@ -247,12 +247,22 @@ export interface PlanHost {
     run(statement: string | NativeOperation, parameters: Record<string, any>, once?: boolean): Promise<any[]>;
     /** Runs a statement of the marker's through the database's auto-commit manager: Cypher where `compiled`. */
     marker(statement: string, parameters: Record<string, any>, compiled: boolean, rows: boolean): Promise<any[]>;
-    /** The lowercased copies recorded as filled in, each `[label, property]`; undefined where there is no store of them. */
-    readLowerCopies?(): Promise<[string, string][]>;
+    /**
+     * The lowercased copies recorded as filled in, each `[label, property, lowering]`, the lowering null where the record
+     * holds none (see LowerCopyCatalog's storedCopies); undefined where there is no store of them.
+     */
+    readLowerCopies?(): Promise<[string, string, string | null][]>;
     /** Fills in the lowercased copies of the label's properties, recorded or not. */
     fillLowerCopies?(label: string, properties: string[]): Promise<void>;
     /** Told once a statement has made or dropped an item, as what the host knows of the store's items is then stale. */
     changed?(): void;
+    /**
+     * On Oracle, whether a schema session may call the graph's functions of casing (see SchemaExecutor's casingStored),
+     * asked once for each plan and given with its `start` and each `resume`: the sample of a refill's keys lowers each by
+     * `<graph>_lower_short` where it may, and writes the lowering out where it may not (drivine-cypher-spec#919). True
+     * where left out.
+     */
+    casingStored?(): Promise<boolean>;
 }
 
 /** The report a plan ends with: `PlanJson.report`. */
@@ -369,11 +379,13 @@ export class SchemaPlan {
      */
     async run(request: PlanRequest, host: PlanHost): Promise<PlanReport> {
         const errors: unknown[] = [];
-        let answer = this.ask<any>({ start: request, now: this.clock() });
+        // The same flag on every round: the module refuses a resume given another than the round that sampled.
+        const casing = this.store === 'oracle' && host.casingStored ? { casingStored: await host.casingStored() } : {};
+        let answer = this.ask<any>({ ...casing, start: request, now: this.clock() });
         while (answer.run) {
             const round: { outcomes: any[]; error?: unknown } = await this.round(answer.run as PlanAction[], host);
             errors.push(round.error);
-            answer = this.ask<any>({ resume: answer.state, outcomes: round.outcomes, now: this.clock() });
+            answer = this.ask<any>({ ...casing, resume: answer.state, outcomes: round.outcomes, now: this.clock() });
         }
         const report = answer.done as PlanReport;
         for (const line of report.log) {

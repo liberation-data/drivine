@@ -330,7 +330,7 @@ export const MEMGRAPH_SCHEMA: SchemaGrammar = {
               )})`
             : `CREATE TEXT INDEX ${quoteName(itemName(spec))} ON ${labelExpression([spec.label])}`
     ],
-    dropFullText: (spec, name) => [`DROP TEXT INDEX ${name ?? itemName(spec)}`],
+    dropFullText: (spec, name) => [`DROP TEXT INDEX ${quoteName(name ?? itemName(spec))}`],
     engine: 'Memgraph',
     createRange: (spec) => [
         `CREATE INDEX ON ${labelExpression([spec.label])}(${spec.properties.map(quoteName).join(', ')})`

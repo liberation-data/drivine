@@ -14,14 +14,19 @@ import { QuerySpecification } from '@/query/QuerySpecification';
 import { INSPECT, maskedProperties, printable } from '@/connection/Masking';
 import { PostgresStoredFunctions } from '@/backend/postgres/PostgresStoredFunctions';
 import { ensuringRefused } from '@/connection/StoreLayout';
-import { storeStatements } from '@/backend/StoreStatements';
+import { PostgresSession, storeStatements } from '@/backend/StoreStatements';
 
 /** Connections to Postgres, from a pool of its own, through `pg`. */
 export class PostgresConnectionProvider implements ConnectionProvider {
     /** The pool's settings, a copy whose password is printed masked (#730). */
     readonly connectionProperties: PoolConfig;
 
+    /** The pool whose connections open with Drivine's startup options, before the user's own: see {@link connected}. */
     private readonly pool: Pool;
+    /** The pool whose connections open with the user's own startup options alone, where Drivine's were refused. */
+    private readonly withoutOptions: Pool;
+    /** Set by the first refusal of Drivine's startup options: each connection after is taken from {@link withoutOptions}. */
+    private optionsRefused = false;
     private readonly logger = new DrivineLogger(PostgresConnectionProvider.name);
     private readonly firstConnection = new FirstConnection(
         () => `graph '${this.graphName}' on ${this.type} database '${this.name}'`
@@ -40,14 +45,19 @@ export class PostgresConnectionProvider implements ConnectionProvider {
         private readonly graph?: string
     ) {
         this.connectionProperties = maskedProperties({ ...connectionProperties });
-        this.pool = new Pool({ ...connectionProperties });
-        // An idle session the server ends (a restart, a failover, a session killed, an idle timeout) is dropped by the
-        // pool, which says so as an 'error': unheard, Node would end the process for it.
-        this.pool.on('error', (e) =>
-            this.logger.warn(`A pooled session to ${this.name} was ended by the server: ${e.message}`)
-        );
         // Refuses a name that can't name the graph's tables now, rather than at the first statement.
         new PostgresGraph(this.graphName);
+        // `pg` reads PGOPTIONS only where the config gives no options, so it is the user's own where they pass none.
+        const own = connectionProperties.options || process.env.PGOPTIONS;
+        this.pool = new Pool({ ...connectionProperties, options: sessionOptions(this.graphName, own) });
+        this.withoutOptions = new Pool({ ...connectionProperties, options: own });
+        // An idle session the server ends (a restart, a failover, a session killed, an idle timeout) is dropped by the
+        // pool, which says so as an 'error': unheard, Node would end the process for it.
+        for (const pool of [this.pool, this.withoutOptions]) {
+            pool.on('error', (e) =>
+                this.logger.warn(`A pooled session to ${this.name} was ended by the server: ${e.message}`)
+            );
+        }
     }
 
     /** The graph this store works on, whose tables are made on first connection. */
@@ -109,7 +119,7 @@ export class PostgresConnectionProvider implements ConnectionProvider {
     }
 
     async end(): Promise<void> {
-        await this.pool.end();
+        await Promise.all([this.pool.end(), this.withoutOptions.end()]);
     }
 
     /** The provider as it is printed: its settings, the password masked and its client left out (#730). */
@@ -127,13 +137,46 @@ export class PostgresConnectionProvider implements ConnectionProvider {
     }
 
     /**
+     * A session opened with Drivine's startup options, or, once they have been refused, without them. PgBouncer refuses a
+     * connection whose startup carries `options` unless its `ignore_startup_parameters` names it ("unsupported startup
+     * parameter", SQLSTATE 08P01): the first refusal is logged, once, and from then on each connection is opened with the
+     * user's own options alone, and no `SET` in place of Drivine's, as behind a pooler in transaction mode a session's
+     * `SET` would reach another client's statements. There the threshold is the database's to hold, `ALTER ROLE <user> SET
+     * jit_above_cost = -1`. drivine4j's `PostgresStartupDataSource`.
+     */
+    private async connected(): Promise<PoolClient> {
+        if (this.optionsRefused) {
+            return this.withoutOptions.connect();
+        }
+        try {
+            return await this.pool.connect();
+        } catch (e) {
+            if (!refusesOptions(e)) {
+                throw e;
+            }
+            if (!this.optionsRefused) {
+                this.optionsRefused = true;
+                this.logger.warn(
+                    `Postgres pool '${this.name}': the server, or a pooler before it, refuses startup options ` +
+                        `(${(e as Error).message}). Connecting without Drivine's, '${sessionOptions(
+                            this.graphName,
+                            undefined
+                        )}'. ` +
+                        `Set the threshold on the database instead: ALTER ROLE <user> SET jit_above_cost = -1.`
+                );
+            }
+            return this.withoutOptions.connect();
+        }
+    }
+
+    /**
      * A session from the pool, heard while it is out of it. The server may end a session in use as it may an idle one,
      * and node-postgres then rejects the statement running, if any, and says so as an 'error' too, which the pool hears
      * only while the session is idle: unheard, Node would end the process for it. A session so ended is closed for good
      * when it is released, never pooled again, and the listener goes with the release.
      */
     private async checkout(): Promise<PoolClient> {
-        const client = await this.pool.connect();
+        const client = await this.connected();
         let ended: Error | undefined;
         const heard = (e: Error): void => {
             ended = e;
@@ -194,4 +237,30 @@ export class PostgresConnectionProvider implements ConnectionProvider {
         const result = await client.query(statement);
         Object.assign(client, { sessionId: result.rows[0].sid });
     }
+}
+
+/**
+ * The startup options each connection of the pool opens with: the module's session (see {@link PostgresSession}), JIT
+ * off, then the user's own, so a setting the user passes wins, as Postgres takes the last `-c` of a name.
+ */
+export function sessionOptions(graph: string, own: string | undefined): string {
+    const session = storeStatements('postgres', graph).session as PostgresSession | undefined;
+    return [session?.options, own].filter((it) => it && it.trim() !== '').join(' ');
+}
+
+/**
+ * Whether `e` is a refusal of a connection's startup options: a protocol violation (SQLSTATE 08P01) that names
+ * `options`, as PgBouncer's "unsupported startup parameter: options" and "unsupported startup parameter in options: …"
+ * do. Any other failure to connect is the connection's own.
+ */
+export function refusesOptions(e: unknown): boolean {
+    let cause: unknown = e;
+    for (let depth = 0; depth < 5 && cause; depth++) {
+        const it = cause as { code?: unknown; message?: unknown; cause?: unknown };
+        if (it.code === '08P01' && typeof it.message === 'string' && it.message.includes('options')) {
+            return true;
+        }
+        cause = it.cause;
+    }
+    return false;
 }

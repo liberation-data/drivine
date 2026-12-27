@@ -24,10 +24,14 @@ else
 fi
 # The statements each store answers, and, since store layout 2, the store's own: its DDL and reads (store.yaml), its stamps
 # and schema marker (marker.yaml), the fragments the object manager compiles (fragments.yaml), the schema plans (plans.yaml),
-# vector search (vector.yaml), and what the schema declarations give the planner (declarations.yaml).
+# vector search (vector.yaml), full-text search (search.yaml), and what the schema declarations give the planner
+# (declarations.yaml).
 cp "$tmp"/queries.yaml "$tmp"/writes.yaml "$tmp"/temporal.yaml "$tmp"/refusals.yaml "$tmp"/schema.yaml "$tmp"/host.yaml \
   "$tmp"/store.yaml "$tmp"/marker.yaml "$tmp"/fragments.yaml "$tmp"/plans.yaml "$tmp"/vector.yaml "$tmp"/declarations.yaml \
-  "$tmp"/README.md "$dir"/
+  "$tmp"/search.yaml "$tmp"/README.md "$dir"/
+# The corpus search.yaml's ranking writes.
+mkdir -p "$dir/search"
+cp "$tmp"/search/docs-corpus.json "$dir/search/"
 # The model file's format, which the model file generator writes to.
 mkdir -p "$dir/model"
 cp "$tmp"/model/schema.json "$tmp"/model/README.md "$dir/model/"

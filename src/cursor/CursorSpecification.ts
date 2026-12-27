@@ -10,14 +10,15 @@ export class CursorSpecification<T> extends QuerySpecification<T> {
     }
 
     finalizedCopy(language: QueryLanguage): CursorSpecification<T> {
-        return Object.freeze(
-            new CursorSpecification<T>()
-                .withStatement(toPlatformDefault(language, this.statement))
-                .batchSize(this.batch)
-                .skip(this._skip)
-                .limit(this._limit)
-                .bind(this.parameters)
-                .addPostProcessors(...this.postProcessors)
-        );
+        const copy = new CursorSpecification<T>()
+            .withStatement(toPlatformDefault(language, this.statement))
+            .batchSize(this.batch)
+            .skip(this._skip)
+            .limit(this._limit)
+            .bind(this.parameters)
+            .addPostProcessors(...this.postProcessors);
+        // Kept so a SQLite connection opens a cursor over a search as one that can't catch up is run (see SqliteConnection).
+        copy._searchCatchUp = this._searchCatchUp;
+        return Object.freeze(copy);
     }
 }
