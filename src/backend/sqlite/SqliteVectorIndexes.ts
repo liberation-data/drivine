@@ -66,7 +66,9 @@ export function vectorIndexRecords(catalog: string): string {
 
 /**
  * The vector indexes the rows of {@link vectorIndexRecords} give, as the module's request names them: one for the
- * record's name and one for each of its aliases, each with the record's side table where it names one. A record of no
+ * record's name and one for each of its aliases, each with the record's side table where it names one. A name is given
+ * once, so the side table the module reads is that of the index it finds by the name: a record's own name before another
+ * record's alias of it, else the first record's. A record of no
  * label, no property, or no whole number of dimensions, is none the compiler can search, and is left out, as drivine4j
  * leaves it out; so is one of a similarity the module doesn't know. A record that gives no similarity measures by cosine,
  * the schema API's default.
@@ -74,6 +76,8 @@ export function vectorIndexRecords(catalog: string): string {
 export function vectorIndexesOf(rows: ReadonlyArray<Record<string, SqliteValue>>): SqliteVectorIndexes {
     const indexes: GraphVectorIndex[] = [];
     const tables: Record<string, string> = {};
+    const own = new Set(rows.map((it) => it.name).filter((it): it is string => typeof it === 'string'));
+    const given = new Set<string>();
     for (const row of rows) {
         const index = searchable(row);
         if (!index) {
@@ -83,7 +87,8 @@ export function vectorIndexesOf(rows: ReadonlyArray<Record<string, SqliteValue>>
         if (!names.length) {
             indexes.push(index);
         }
-        for (const name of names) {
+        for (const name of names.filter((it) => !given.has(it) && (it === row.name || !own.has(it)))) {
+            given.add(name);
             indexes.push({ name, ...index });
             if (typeof row.table === 'string') {
                 tables[name] = row.table;

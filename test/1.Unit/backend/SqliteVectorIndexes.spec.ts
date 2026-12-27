@@ -1,6 +1,7 @@
 import {
     readVectorIndexes,
     searchesVectors,
+    SqliteVectorIndexes,
     sideTable,
     vectorIndexesOf,
     vectorIndexRecords
@@ -132,6 +133,24 @@ describe("A SQLite graph's vector indexes, for compiled queryNodes", () => {
             expect(vectorIndexesOf([record({ name: null })]).indexes).toEqual([
                 { label: 'Chunk', property: 'embedding', dimensions: 3, similarity: 'COSINE' }
             ]);
+        });
+
+        it("gives a name once, a record's own before another's alias, with that record's side table", () => {
+            // The module searches the first index of a name: its side table must be that index's, not another label's.
+            const { indexes, tables }: SqliteVectorIndexes = vectorIndexesOf([
+                record({ aliases: '["Place_embedding_vector","shared"]', table: 'g_v_Chunk' }),
+                record({ name: 'Place_embedding_vector', label: 'Place', aliases: '["shared"]', table: 'g_v_Place' })
+            ]);
+            expect(indexes.map((it) => [it.name, it.label])).toEqual([
+                ['Chunk_embedding_vector', 'Chunk'],
+                ['shared', 'Chunk'],
+                ['Place_embedding_vector', 'Place']
+            ]);
+            expect(tables).toEqual({
+                Chunk_embedding_vector: 'g_v_Chunk',
+                shared: 'g_v_Chunk',
+                Place_embedding_vector: 'g_v_Place'
+            });
         });
     });
 
