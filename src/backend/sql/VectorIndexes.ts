@@ -68,7 +68,7 @@ export function searchesVectors(cypher: string): boolean {
  * `similarity` and `aliases` as its details hold them, none where the details aren't a JSON object.
  */
 export function recordOf(row: VectorIndexRow): VectorIndexRecord {
-    const read = json(row.details);
+    const read = json(row.details, exactSize);
     const details: Record<string, unknown> =
         typeof read === 'object' && read !== null && !Array.isArray(read) ? (read as Record<string, unknown>) : {};
     return {
@@ -131,21 +131,50 @@ export function vectorIndexesOf(rows: ReadonlyArray<VectorIndexRecord>, graph: s
 }
 
 /**
- * A record's size, a whole number written as a number or its text (`8`, `"8"`, `"8.0"`), as drivine4j reads it;
- * undefined for anything else, and for one past a 32-bit integer's range.
+ * A record's size, a whole number written as a number or its text (`8`, `"8"`, `"8.0"`, `"8E0"`), read exactly, as
+ * drivine4j reads it: undefined for anything else, for one only a double rounds to a whole one
+ * (`"8.0000000000000000001"`), and for one past a 32-bit integer's range.
  */
 export function wholeSize(value: CatalogValue): number | undefined {
-    let number: number;
-    if (typeof value === 'number') {
-        number = value;
-    } else if (typeof value === 'bigint') {
-        number = Number(value);
-    } else if (typeof value === 'string' && /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(value.trim())) {
-        number = Number(value.trim());
-    } else {
+    if (typeof value === 'number' || typeof value === 'bigint') {
+        const number = Number(value);
+        return Number.isInteger(number) && inIntRange(number) ? number : undefined;
+    }
+    return typeof value === 'string' ? exactWhole(value.trim()) : undefined;
+}
+
+/** The whole number the decimal `text` writes, exactly: undefined where it isn't one, or is past 32 bits. */
+function exactWhole(text: string): number | undefined {
+    const written = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+    if (!written || (written[2] + (written[3] ?? '')).length === 0) {
         return undefined;
     }
-    return Number.isInteger(number) && number >= -2147483648 && number <= 2147483647 ? number : undefined;
+    const [, sign, whole, fraction = '', exponent = '0'] = written;
+    const digits = (whole + fraction).replace(/^0+/, '');
+    if (digits === '') {
+        return 0;
+    }
+    // The digits' value is digits × 10^shift: whole only where every digit past the point is 0.
+    const shift = Number(exponent) - fraction.length;
+    if (shift < 0 && !/^0*$/.test(digits.slice(shift))) {
+        return undefined;
+    }
+    const kept = shift < 0 ? digits.slice(0, shift) : digits + '0'.repeat(Math.min(shift, 11));
+    const number = kept.length > 10 ? Infinity : Number(`${sign}${kept || '0'}`);
+    return inIntRange(number) ? number : undefined;
+}
+
+/** Whether `number` is in a 32-bit integer's range. */
+function inIntRange(number: number): boolean {
+    return number >= -2147483648 && number <= 2147483647;
+}
+
+/**
+ * A details' `dimensions`, where it is a number, as the text the JSON writes it in, so that wholeSize reads it exactly;
+ * any other value as JSON.parse reads it.
+ */
+function exactSize(key: string, value: unknown, context?: { source?: string }): unknown {
+    return key === 'dimensions' && typeof value === 'number' && context?.source !== undefined ? context.source : value;
 }
 
 /** The record's own name, where it isn't blank. */
@@ -228,13 +257,19 @@ function shownJson(value: CatalogValue): string {
     }
 }
 
-/** A JSON value, given as its text or as a driver has read it, read; undefined where the text isn't JSON. */
-function json(value: CatalogValue): unknown {
+/**
+ * A JSON value, given as its text or as a driver has read it, read, through `reviver` where given; undefined where the
+ * text isn't JSON.
+ */
+function json(
+    value: CatalogValue,
+    reviver?: (key: string, value: unknown, context?: { source?: string }) => unknown
+): unknown {
     if (typeof value !== 'string') {
         return value;
     }
     try {
-        return JSON.parse(value);
+        return JSON.parse(value, reviver as Parameters<typeof JSON.parse>[1]);
     } catch {
         return undefined;
     }

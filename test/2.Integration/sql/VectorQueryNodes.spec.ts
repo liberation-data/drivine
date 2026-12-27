@@ -131,15 +131,15 @@ describe.each(sqlStores())('db.index.vector.queryNodes compiled on $name (#980)'
             : `UPDATE ${g.name}_schema SET details = json_set(details, '$.aliases', json('${aliases}')) ` +
               `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`;
 
-    /** The SQL that records `similarity`, JSON, as the similarity of the vector index of `label` in `g`'s catalog. */
-    const measured = (g: Graph, label: string, similarity: string): string =>
+    /** The SQL that records `value`, JSON, as the `key` of the details of the vector index of `label` in `g`'s catalog. */
+    const detailed = (g: Graph, label: string, key: string, value: string): string =>
         store.type === DatabaseType.POSTGRES
-            ? `UPDATE ${g.name}_schema SET details = jsonb_set(details, '{similarity}', '${similarity}'::jsonb) ` +
+            ? `UPDATE ${g.name}_schema SET details = jsonb_set(details, '{${key}}', '${value}'::jsonb) ` +
               `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`
             : store.type === DatabaseType.ORACLE
-            ? `UPDATE ${g.name}_schema SET details = JSON_MERGEPATCH(details, '{"similarity": ${similarity}}') ` +
+            ? `UPDATE ${g.name}_schema SET details = JSON_MERGEPATCH(details, '{"${key}": ${value}}') ` +
               `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`
-            : `UPDATE ${g.name}_schema SET details = json_set(details, '$.similarity', json('${similarity}')) ` +
+            : `UPDATE ${g.name}_schema SET details = json_set(details, '$.${key}', json('${value}')) ` +
               `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`;
 
     /** The SQL that takes the similarity out of the details of `g`'s record of the vector index of `label`. */
@@ -276,14 +276,45 @@ describe.each(sqlStores())('db.index.vector.queryNodes compiled on $name (#980)'
         await g.gom.indexes.ensure(vectorIndex('Chunk', 'embedding', 3));
         await g.gom.indexes.ensure(vectorIndex('Place', 'embedding', 3));
         await g.cypher(CHUNKS);
-        await g.sql(measured(g, 'Chunk', '["COSINE"]'));
-        await g.sql(measured(g, 'Place', '{"name": "COSINE"}'));
+        await g.sql(detailed(g, 'Chunk', 'similarity', '["COSINE"]'));
+        await g.sql(detailed(g, 'Place', 'similarity', '{"name": "COSINE"}'));
         await expect(g.search("'Chunk_embedding_vector'")).rejects.toThrow(
             "The index 'Chunk_embedding_vector' does not exist"
         );
         await expect(g.search("'Place_embedding_vector'")).rejects.toThrow(
             "The index 'Place_embedding_vector' does not exist"
         );
+    });
+
+    it("should refuse an index whose record's similarity is empty text, as one not made, not measured by cosine", async () => {
+        const g = await graph();
+        await g.gom.indexes.ensure(vectorIndex('Chunk', 'embedding', 3));
+        await g.gom.indexes.ensure(vectorIndex('Other', 'embedding', 3));
+        await g.cypher(CHUNKS);
+        await g.sql(detailed(g, 'Chunk', 'similarity', '""'));
+        await expect(g.search("'Chunk_embedding_vector'")).rejects.toThrow(
+            "The index 'Chunk_embedding_vector' does not exist"
+        );
+        expect((await g.search("'Other_embedding_vector'", 1)).map(([id]) => id)).toEqual(['o']);
+    });
+
+    it("should refuse an index whose record's size is true, or a number only a double rounds to a whole one", async () => {
+        // Each store writes the details' number as its text, read exactly, as drivine4j reads it.
+        const g = await graph();
+        await g.gom.indexes.ensure(vectorIndex('Chunk', 'embedding', 3));
+        await g.gom.indexes.ensure(vectorIndex('Place', 'embedding', 3));
+        await g.gom.indexes.ensure(vectorIndex('Other', 'embedding', 3));
+        await g.cypher(CHUNKS);
+        await g.sql(detailed(g, 'Chunk', 'dimensions', 'true'));
+        await g.sql(detailed(g, 'Place', 'dimensions', '3.0000000000000000001'));
+        await g.sql(detailed(g, 'Other', 'dimensions', '3.0'));
+        await expect(g.search("'Chunk_embedding_vector'", 2, '[1.0]')).rejects.toThrow(
+            "The index 'Chunk_embedding_vector' does not exist"
+        );
+        await expect(g.search("'Place_embedding_vector'")).rejects.toThrow(
+            "The index 'Place_embedding_vector' does not exist"
+        );
+        expect((await g.search("'Other_embedding_vector'", 1)).map(([id]) => id)).toEqual(['o']);
     });
 
     it('should search an index whose record has no similarity by cosine', async () => {

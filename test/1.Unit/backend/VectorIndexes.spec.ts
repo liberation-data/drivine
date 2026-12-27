@@ -127,6 +127,12 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             expect(wholeSize('')).toBeUndefined();
             expect(wholeSize(null)).toBeUndefined();
             expect(wholeSize('2147483648')).toBeUndefined();
+            expect(wholeSize('-2147483648')).toBe(-2147483648);
+            expect(wholeSize('8E0')).toBe(8);
+            expect(wholeSize('.8E1')).toBe(8);
+            expect(wholeSize('8.0000000000000000001')).toBeUndefined();
+            expect(wholeSize('1E1000000000')).toBeUndefined();
+            expect(wholeSize('0E1000000000')).toBe(0);
             expect(of([record('Chunk', { dimensions: '8.0' })]).indexes.map((it) => it.dimensions)).toEqual([8]);
         });
 
@@ -308,10 +314,45 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             ['"1.5"', '{"dimensions":"1.5"}', undefined],
             ['true', '{"dimensions":true}', undefined],
             ['[3]', '{"dimensions":[3]}', undefined],
+            // As Postgres's details::text and Oracle's JSON_SERIALIZE write a number, read exactly, as drivine4j reads it:
+            // one only a double rounds to a whole one is none.
+            ['3E0', '{"dimensions":3E0}', 3],
+            ['3.0E+000', '{"dimensions":3.0E+000}', 3],
+            ['30E-1', '{"dimensions":30E-1}', 3],
+            ['3.0000000000000000001', '{"dimensions":3.0000000000000000001}', undefined],
+            ['"3.0000000000000000001"', '{"dimensions":"3.0000000000000000001"}', undefined],
+            ['2147483647.0000000001', '{"dimensions":2147483647.0000000001}', undefined],
+            ['1E400', '{"dimensions":1E400}', undefined],
+            ['" 3 "', '{"dimensions":" 3 "}', 3],
+            ['1e2', '{"dimensions":1e2}', 100],
+            ['"1e2"', '{"dimensions":"1e2"}', 100],
+            ['1', '{"dimensions":1}', 1],
+            ['0', '{"dimensions":0}', undefined],
+            ['-3', '{"dimensions":-3}', undefined],
+            ['"-3"', '{"dimensions":"-3"}', undefined],
             ['not there', '{}', undefined]
         ])('reads dimensions of %s as a whole size, or none', (_, details, dimensions) => {
             expect(given(details)[0]?.dimensions).toEqual(dimensions);
         });
+
+        it.each([['0'], ['-3'], ['"-3"']])(
+            "leaves out a record whose dimensions are %s, which still holds its name, so another's alias of it is not given",
+            (dimensions) => {
+                const found = of(
+                    [
+                        { name: 'none_vec', label: 'N', properties: '["e"]', details: `{"dimensions":${dimensions}}` },
+                        {
+                            name: 'good_vec',
+                            label: 'G',
+                            properties: '["e"]',
+                            details: '{"dimensions":3,"aliases":["none_vec","g2"]}'
+                        }
+                    ],
+                    `size${Date.now()}`
+                );
+                expect(names(found)).toEqual(['good_vec', 'g2']);
+            }
+        );
 
         it.each([
             ['a list', '{"dimensions":3,"aliases":["a1"," ","",2,null,"a2"]}', ['chunk_vec', 'a1', 'a2']],
