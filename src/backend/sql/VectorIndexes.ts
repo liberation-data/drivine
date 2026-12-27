@@ -173,7 +173,7 @@ function inIntRange(number: number): boolean {
  * A details' `dimensions`, where it is a number, as the text the JSON writes it in, so that wholeSize reads it exactly;
  * any other value as JSON.parse reads it.
  */
-function exactSize(key: string, value: unknown, context?: { source?: string }): unknown {
+export function exactSize(key: string, value: unknown, context?: { source?: string }): unknown {
     return key === 'dimensions' && typeof value === 'number' && context?.source !== undefined ? context.source : value;
 }
 

@@ -1,6 +1,7 @@
 import { PoolClient } from 'pg';
 import {
     CatalogQuery,
+    exactSize,
     ORACLE_CATALOG_MADE,
     oracleVectorIndexRecords,
     POSTGRES_CATALOG_MADE,
@@ -333,6 +334,16 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             ['not there', '{}', undefined]
         ])('reads dimensions of %s as a whole size, or none', (_, details, dimensions) => {
             expect(given(details)[0]?.dimensions).toEqual(dimensions);
+        });
+
+        it('falls back to the parsed number where the runtime gives its reviver no source text, never throwing', () => {
+            // An older browser's JSON.parse hands the reviver two arguments: a whole number is then taken as it parsed.
+            expect(exactSize('dimensions', 3)).toBe(3);
+            expect(exactSize('dimensions', 3, {})).toBe(3);
+            expect(exactSize('dimensions', 3, { source: '3.0' })).toBe('3.0');
+            expect(exactSize('similarity', 3, { source: '3' })).toBe(3);
+            expect(wholeSize(exactSize('dimensions', 3.5) as number)).toBeUndefined();
+            expect(wholeSize(exactSize('dimensions', 1e300) as number)).toBeUndefined();
         });
 
         it.each([['0'], ['-3'], ['"-3"']])(

@@ -215,7 +215,7 @@ Notes:
   connection; a graph with no catalog has no index to find. Of two records that answer to a name, a record's own name
   comes first, then the first by name. Each SQL store reads the records raw, their details as JSON text, which Drivine
   reads once, by the same rules on every store: a record of no similarity, or a null one, measures by cosine; a size
-  is a whole number above none, read exactly (`3`, `"3"` or `3.0`, not `3.0000000000000000001`); a record lists one
+  is a whole number above none, read exactly (`3`, `"3"` or `3.0`, not `3.0000000000000000001`; in a runtime whose `JSON.parse` gives its reviver no source text, such as an older browser, a number is read as a double, so a size of 3 and a digit-for-digit longer one are alike); a record lists one
   property; and its aliases are a list. A record of no such size, or whose similarity Drivine doesn't know, is left
   out, so that index is refused as not made; of a similarity, a warning is logged once. A record left out still holds its name,
   or unnamed its default one, so another record's alias of that name doesn't answer for it.
