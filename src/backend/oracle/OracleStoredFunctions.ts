@@ -91,9 +91,9 @@ export class OracleStoredFunctions {
 
     /**
      * Whether `connection` may call the function the graph `graph` works out `+`, `-`, `*` and `/` of a temporal value
-     * read from the store by, and the function of a list's text, `<graph>_list_text`, which the one flag gates
-     * (drivine-cypher-spec#346), as {@link nullsEqual} asks of its own: asked of apart, as a store made by a version
-     * before them has the others.
+     * read from the store by, and the functions of a list's text, `<graph>_list_text`, and of a map's key in it,
+     * `<graph>_key_text`, which the one flag gates (drivine-cypher-spec#346, #966), as {@link nullsEqual} asks of its
+     * own: asked of apart, as a store made by a version before them has the others.
      *
      * @param database the database and the user the session is of, which with the graph keys what is remembered
      * @throws where calling it fails for any reason but there being no function it may call
@@ -134,6 +134,31 @@ export class OracleStoredFunctions {
         );
     }
 
+    /**
+     * Whether `connection` may call the graph `graph`'s functions of casing, `<graph>_lower`, `<graph>_lower_short`,
+     * `<graph>_upper` and `<graph>_upper_short`, which compiled `toLower()` and `toUpper()` call with the compiler flag
+     * `casingStored` (drivine-cypher-spec#919), as {@link nullsEqual} asks of its own. A store made before them, or by a
+     * user who may not make a function, has none: a statement is then compiled with the casing written out, which gives the
+     * same text; a filter of the query DSL is rendered so too, and the object manager's statements that lower a copy, the
+     * write block and the fill of the copies, are run as written a second time with the lowering written out
+     * (`CasingInline`). drivine4j's `OracleStoredFunctions.casing`.
+     *
+     * @param database the database and the user the session is of, which with the graph keys what is remembered
+     * @throws where calling them fails for any reason but there being no function it may call
+     */
+    static async casing(connection: Executes, database: string, graph: string): Promise<boolean> {
+        return this.asked(
+            connection,
+            database,
+            graph,
+            casingNames(graph),
+            probe(graph, 'casingStored'),
+            'Until the graph is ensured by such a user, toLower() and toUpper() write the casing out where they are ' +
+                'read, the same text, which Oracle may take past PGA_AGGREGATE_LIMIT to parse (ORA-04036) where a ' +
+                'statement groups and orders by one, and the lowercased copies are lowered by that SQL written out.'
+        );
+    }
+
     /** Asks again, of every session, whether it may call the functions of `graph`: it has just been ensured. */
     static ensured(graph: string): void {
         for (const key of [...this.absent.keys()]) {
@@ -145,8 +170,8 @@ export class OracleStoredFunctions {
 
     /**
      * The functions of the flag of temporal arithmetic that the session `database` was last found unable to call on
-     * `graph`, each called alone: `<graph>_temporal_arith`, `<graph>_list_text` or both (drivine-cypher-spec#346); the
-     * arithmetic function where none was found, or none of them failed alone.
+     * `graph`, each called alone: any of `<graph>_temporal_arith`, `<graph>_key_text` and `<graph>_list_text`
+     * (drivine-cypher-spec#346, #966); the arithmetic function where none was found, or none of them failed alone.
      */
     static temporalArithmeticMissing(database: string, graph: string): string[] {
         return this.lacking.get(`${graph}_temporal_arith|${database}|${graph}`) ?? [`${graph}_temporal_arith`];
@@ -239,6 +264,22 @@ export class OracleStoredFunctions {
         }
         return false;
     }
+}
+
+/**
+ * The graph `graph`'s functions of casing, which the compiler flag `casingStored` gates, by their names: the module's
+ * functions of that flag (`storedFunctions.functions`), as a warning names them, any of which may be missing,
+ * `g_lower, g_lower_short, g_upper or g_upper_short`, as drivine4j names them.
+ */
+export function casingNames(graph: string): string {
+    const names = casingFunctions(graph);
+    return names.length <= 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+}
+
+/** The graph `graph`'s functions of casing, each by its name, in the module's order: see {@link casingNames}. */
+export function casingFunctions(graph: string): string[] {
+    const names = Object.keys(storeStatements('oracle', graph).storedFunctions?.functions?.casingStored ?? {});
+    return names.length ? names : [`${graph}_lower`];
 }
 
 /** The module's statement that finds whether a session may call the functions the compiler flag `flag` names. */

@@ -129,7 +129,8 @@ describe.each(allStores().filter((it) => SCORED.includes(it.type)))('BM25 full-t
             ...Object.entries(FRUITS).map(([id, body]) => Object.assign(new Bm25Fruit(), { id, body })),
             ...Object.entries(BOOKS).map(([id, body]) => Object.assign(new Bm25Book(), { id, body }))
         ]);
-        // Neo4j searches through its index only; the SQL stores search without one, and Postgres compares the two below.
+        // Neo4j searches through its index only; the SQL stores search without one, and Postgres and SQLite compare the
+        // two below.
         if (engine.type === DatabaseType.NEO4J) {
             for (const spec of specs) {
                 await gom.indexes.ensure(spec);
@@ -258,7 +259,8 @@ describe.each(allStores().filter((it) => SCORED.includes(it.type)))('BM25 full-t
         expect(hits.every((it) => it.score > 0)).toBe(true);
     });
 
-    if (engine.type === DatabaseType.POSTGRES) {
+    // Postgres narrows by its trigram index; SQLite reads its FTS5 table (liberation-data/drivine-cypher-spec#834).
+    if (engine.type === DatabaseType.POSTGRES || engine.type === DatabaseType.SQLITE) {
         it('should score each node alike narrowed by the index and without it', async () => {
             const queries = [
                 'graph soup',

@@ -33,6 +33,11 @@ export interface RenderedQuery {
      * needn't test them again, and testing them on their own would have the store read the label instead (Oracle).
      */
     labelsTested?: string[];
+    /**
+     * Whether its terms call the graph's functions of casing, which `toLower()` and `toUpper()` call on Oracle
+     * (drivine-cypher-spec#919): rendered with `casingStored` false, where the session may not call them, they don't.
+     */
+    callsStoredCasing?: boolean;
 }
 
 /** A part of a query's Cypher, with the values it binds by their names in it (`_q0`, …). */
@@ -380,11 +385,11 @@ export class QueryRenderer {
                 const tested = `${expression} IN ${this.bind(test.value.map(packed))}`;
                 return test.operator === 'NOT_IN' ? `NOT ${tested}` : tested;
             }
+            // The value is bound as given and lowered by the store, as the property is, so both are lowered alike: by
+            // the engine's toLower(), or on SQLite the module's drivine_lower (#991, liberation-data/drivine4j#1021).
             case 'CONTAINS_IGNORE_CASE':
             case 'EQ_IGNORE_CASE':
-                return `toLower(${expression}) ${test.operator === 'EQ_IGNORE_CASE' ? '=' : 'CONTAINS'} ${this.bind(
-                    String(test.value).toLowerCase()
-                )}`;
+                return this.binary(test.operator, `toLower(${expression})`, test.value, packed);
             case 'HAS_ITEM':
                 return `${this.bind(packed(test.value))} IN ${expression}`;
             case 'IS_NULL':
@@ -397,8 +402,8 @@ export class QueryRenderer {
     }
 
     /**
-     * A comparison written between the property and its value. A lowercased copy is compared with the value as the
-     * engine lowercases it: see LowerCopies.
+     * A comparison written between the property and its value. A lowercased copy, or a property lowercased by an
+     * ignore-case comparison, is compared with the value as the engine lowercases it: see LowerCopies.
      */
     private binary(operator: Operator, expression: string, value: unknown, packed: (it: unknown) => unknown): string {
         const lowered = LOWERED[operator];
@@ -426,8 +431,16 @@ export class QueryRenderer {
     }
 }
 
-/** The comparisons with a lowercased copy, each written between the copy and the value lowercased. */
-const LOWERED: Partial<Record<Operator, string>> = { EQ_LOWERED: '=', CONTAINS_LOWERED: 'CONTAINS' };
+/**
+ * The comparisons with the value lowercased by the store: with a lowercased copy, or with the property lowercased in the
+ * statement, each written between the two.
+ */
+const LOWERED: Partial<Record<Operator, string>> = {
+    EQ_LOWERED: '=',
+    CONTAINS_LOWERED: 'CONTAINS',
+    EQ_IGNORE_CASE: '=',
+    CONTAINS_IGNORE_CASE: 'CONTAINS'
+};
 
 /** The operators written between the property and its value. */
 const BINARY: Partial<Record<Operator, string>> = {

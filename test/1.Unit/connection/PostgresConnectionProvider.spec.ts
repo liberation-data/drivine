@@ -1,6 +1,10 @@
 import { DatabaseType } from '@/connection/DatabaseType';
 import { PostgresConnection } from '@/connection/postgres/PostgresConnection';
-import { PostgresConnectionProvider } from '@/connection/postgres/PostgresConnectionProvider';
+import {
+    PostgresConnectionProvider,
+    refusesOptions,
+    sessionOptions
+} from '@/connection/postgres/PostgresConnectionProvider';
 import { DrivineLogger } from '@/logger';
 import { EventEmitter } from 'events';
 import * as StoreLayout from '@/backend/sql/StoreLayout';
@@ -324,12 +328,194 @@ describe('PostgresConnectionProvider', () => {
         it("should hear an idle session's end, which the pool says of it", () => {
             const warn = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
             const provider = new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, {}, 'pg_idle');
-            const pool = (provider as any).pool as EventEmitter;
-            expect(() =>
-                pool.emit('error', new Error('terminating connection due to administrator command'))
-            ).not.toThrow();
+            // Both pools: the one with Drivine's startup options, and the one without them (#957).
+            for (const pool of [(provider as any).pool, (provider as any).withoutOptions] as EventEmitter[]) {
+                expect(() =>
+                    pool.emit('error', new Error('terminating connection due to administrator command'))
+                ).not.toThrow();
+            }
+            expect(warn).toHaveBeenCalledTimes(2);
             expect(warn).toHaveBeenCalledWith(expect.stringContaining('administrator command'));
             warn.mockRestore();
         });
+    });
+});
+
+/**
+ * Each connection of the pool opens with the module's session, JIT off (drivine-cypher-spec#697, #957), and then the
+ * user's own startup options, so a setting the user passes wins.
+ */
+describe('sessionOptions', () => {
+    it("should open with the module's session alone where the user passes no options", () => {
+        expect(sessionOptions('drivine', undefined)).toEqual('-c jit_above_cost=-1');
+        expect(sessionOptions('drivine', '  ')).toEqual('-c jit_above_cost=-1');
+    });
+
+    it("should put the user's own options after the module's, so the user's setting of a name wins", () => {
+        expect(sessionOptions('drivine', '-c jit_above_cost=500 -c statement_timeout=0')).toEqual(
+            '-c jit_above_cost=-1 -c jit_above_cost=500 -c statement_timeout=0'
+        );
+    });
+
+    it("should be the module's Postgres session", () => {
+        expect(storeStatements('postgres', 'drivine').session).toEqual({
+            options: '-c jit_above_cost=-1',
+            statements: ['SET jit_above_cost = -1']
+        });
+    });
+});
+
+/** The options the provider's pool opens each connection with, as `pg` reads them from the pool's config. */
+describe("PostgresConnectionProvider's pool", () => {
+    const poolOptions = (options?: string): string =>
+        (
+            (new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, { options }, 'pg_pool') as any).pool
+                .options as {
+                options: string;
+            }
+        ).options;
+
+    const withPgOptions = (value: string | undefined, run: () => void): void => {
+        const before = process.env.PGOPTIONS;
+        if (value === undefined) {
+            delete process.env.PGOPTIONS;
+        } else {
+            process.env.PGOPTIONS = value;
+        }
+        try {
+            run();
+        } finally {
+            if (before === undefined) {
+                delete process.env.PGOPTIONS;
+            } else {
+                process.env.PGOPTIONS = before;
+            }
+        }
+    };
+
+    it("should open with the module's session, then the user's own options", () => {
+        withPgOptions(undefined, () => {
+            expect(poolOptions()).toEqual('-c jit_above_cost=-1');
+            expect(poolOptions('-c statement_timeout=5')).toEqual('-c jit_above_cost=-1 -c statement_timeout=5');
+        });
+    });
+
+    /**
+     * `pg` reads PGOPTIONS only where the config gives no options, so the module's would hide it: the provider takes it
+     * as the user's own, as `pg` would, and a ConnectionProviderBuilder, which passes no options, keeps it.
+     */
+    it("should keep PGOPTIONS where the user passes no options, and the user's options over it", () => {
+        withPgOptions('-c search_path=other', () => {
+            expect(poolOptions()).toEqual('-c jit_above_cost=-1 -c search_path=other');
+            expect(poolOptions('')).toEqual('-c jit_above_cost=-1 -c search_path=other');
+            expect(poolOptions('-c statement_timeout=5')).toEqual('-c jit_above_cost=-1 -c statement_timeout=5');
+        });
+    });
+
+    it("should refuse a graph name that can't name the graph's tables, before it builds a pool", () => {
+        expect(() => new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, {}, 'not a name')).toThrow(/graph/i);
+    });
+});
+
+/**
+ * Where the server, or PgBouncer before it, refuses Drivine's startup options (08P01, "unsupported startup parameter"),
+ * the pool logs it once and opens each connection without them from then on, as drivine4j's PostgresStartupDataSource
+ * does. Any other failure to connect is thrown, and the options are tried again.
+ */
+describe("PostgresConnectionProvider's startup options refused", () => {
+    const refusal = (): Error =>
+        Object.assign(new Error('unsupported startup parameter in options: jit_above_cost'), { code: '08P01' });
+
+    type Refused = { provider: PostgresConnectionProvider; withOptions: jest.Mock; without: jest.Mock };
+
+    /** A provider whose pool with Drivine's options fails as `failures` say, in turn, and whose plain pool connects. */
+    const provider = (...failures: Array<Error | undefined>): Refused => {
+        const it = new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, {}, 'pg_refused');
+        const withOptions = jest.fn(async () => {
+            const failure = failures.shift();
+            return failure ? Promise.reject(failure) : Promise.resolve(pooledClient({ release: jest.fn() }));
+        });
+        const without = jest.fn(async () => Promise.resolve(pooledClient({ release: jest.fn() })));
+        Object.assign(it, { pool: { connect: withOptions }, withoutOptions: { connect: without } });
+        return { provider: it, withOptions, without };
+    };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it("should open each connection with Drivine's options where they are taken", async () => {
+        const { provider: it, withOptions, without }: Refused = provider();
+        await (it as any).checkout();
+        await (it as any).checkout();
+        expect([withOptions.mock.calls.length, without.mock.calls.length]).toEqual([2, 0]);
+    });
+
+    it('should open each connection without them once refused, and log the refusal once', async () => {
+        const warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        const { provider: it, withOptions, without }: Refused = provider(refusal());
+        await (it as any).checkout();
+        await (it as any).checkout();
+        await (it as any).checkout();
+        expect([withOptions.mock.calls.length, without.mock.calls.length]).toEqual([1, 3]);
+        const refusals = warned.mock.calls.filter(([message]) => String(message).includes('refuses startup options'));
+        expect(refusals).toHaveLength(1);
+        expect(String(refusals[0]![0])).toContain('ALTER ROLE <user> SET jit_above_cost = -1');
+    });
+
+    it('should throw another failure to connect, and open the next connection with the options again', async () => {
+        const down = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
+        const { provider: it, withOptions, without }: Refused = provider(down);
+        await expect((it as any).checkout()).rejects.toBe(down);
+        await (it as any).checkout();
+        expect([withOptions.mock.calls.length, without.mock.calls.length]).toEqual([2, 0]);
+    });
+
+    it('should take only a protocol violation that names options for a refusal of them', () => {
+        expect(refusesOptions(refusal())).toBe(true);
+        expect(
+            refusesOptions(Object.assign(new Error('unsupported startup parameter: options'), { code: '08P01' }))
+        ).toBe(true);
+        expect(refusesOptions(Object.assign(new Error('wrapped'), { cause: refusal() }))).toBe(true);
+        expect(refusesOptions(Object.assign(new Error('invalid message length'), { code: '08P01' }))).toBe(false);
+        expect(
+            refusesOptions(Object.assign(new Error('unsupported startup parameter: options'), { code: '28P01' }))
+        ).toBe(false);
+        expect(refusesOptions(undefined)).toBe(false);
+    });
+
+    it('should end both pools', async () => {
+        const it = new PostgresConnectionProvider('PG', DatabaseType.POSTGRES, {}, 'pg_refused') as any;
+        await it.end();
+        expect([it.pool.ended, it.withoutOptions.ended]).toEqual([true, true]);
+    });
+
+    it('should fall back once for several connections refused together, and lose none', async () => {
+        const warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        const { provider: it, withOptions, without }: Refused = provider(refusal(), refusal(), refusal());
+        const clients = await Promise.all([0, 1, 2].map(() => (it as any).checkout()));
+        expect(clients.every((client) => client !== undefined)).toBe(true);
+        expect([withOptions.mock.calls.length, without.mock.calls.length]).toEqual([3, 3]);
+        expect(
+            warned.mock.calls.filter(([message]) => String(message).includes('refuses startup options'))
+        ).toHaveLength(1);
+    });
+
+    it("should throw a refusal of the user's own options, from the pool without Drivine's", async () => {
+        jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        const { provider: it, without }: Refused = provider(refusal());
+        without.mockImplementationOnce(async () => Promise.reject(refusal()));
+        await expect((it as any).checkout()).rejects.toMatchObject({ code: '08P01' });
+    });
+
+    it("should open the plain pool with the user's own options alone", () => {
+        const it = new PostgresConnectionProvider(
+            'PG',
+            DatabaseType.POSTGRES,
+            { options: '-c statement_timeout=0' },
+            'pg_refused'
+        ) as any;
+        expect([it.pool.options.options, it.withoutOptions.options.options]).toEqual([
+            '-c jit_above_cost=-1 -c statement_timeout=0',
+            '-c statement_timeout=0'
+        ]);
     });
 });

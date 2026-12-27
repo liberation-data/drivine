@@ -145,19 +145,30 @@ describe('Whether a session may call the graph function', () => {
 
     it("names the functions of temporal arithmetic's flag that fail alone, and the arithmetic one where none does", async () => {
         // A store an earlier version made has the arithmetic function and not the list's text one
-        // (drivine-cypher-spec#346): the probe calls both, then each alone.
+        // (drivine-cypher-spec#346), nor the key's text one it calls (#966): the probe calls all three, then each alone,
+        // in the module's order: the arithmetic, the key's text, the list's text.
         const g = graph();
+        expect(Object.keys(storeStatements('oracle', g).storedFunctions!.functions!.temporalArithmeticStored)).toEqual([
+            `${g}_temporal_arith`,
+            `${g}_key_text`,
+            `${g}_list_text`
+        ]);
         const warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
         try {
-            const asked = session(904, 'found', 904, 942, 'found', 'found');
+            const asked = session(904, 'found', 904, 904, 942, 'found', 'found', 'found');
             expect(await OracleStoredFunctions.temporalArithmetic(asked, 'db|me', g)).toBe(false);
-            expect(asked.execute).toHaveBeenCalledTimes(3);
-            expect(OracleStoredFunctions.temporalArithmeticMissing('db|me', g)).toEqual([`${g}_list_text`]);
-            expect(warned).toHaveBeenCalledWith(expect.stringContaining(`has no function ${g}_list_text, which`));
-            // Asked again, the probe fails and neither alone does: the arithmetic function is named, not the last found.
+            expect(asked.execute).toHaveBeenCalledTimes(4);
+            expect(OracleStoredFunctions.temporalArithmeticMissing('db|me', g)).toEqual([
+                `${g}_key_text`,
+                `${g}_list_text`
+            ]);
+            expect(warned).toHaveBeenCalledWith(
+                expect.stringContaining(`has no function ${g}_key_text and ${g}_list_text, which`)
+            );
+            // Asked again, the probe fails and none alone does: the arithmetic function is named, not the last found.
             now += OracleStoredFunctions.ABSENT_FOR_MS;
             expect(await OracleStoredFunctions.temporalArithmetic(asked, 'db|me', g)).toBe(false);
-            expect(asked.execute).toHaveBeenCalledTimes(6);
+            expect(asked.execute).toHaveBeenCalledTimes(8);
             expect(OracleStoredFunctions.temporalArithmeticMissing('db|me', g)).toEqual([`${g}_temporal_arith`]);
         } finally {
             warned.mockRestore();
@@ -194,5 +205,48 @@ describe('Whether a session may call the graph function', () => {
         expect(await OracleStoredFunctions.nullsEqual(asked, 'db|me', g)).toBe(true);
         expect(await OracleStoredFunctions.era(asked, 'db|me', g)).toBe(true);
         expect(asked.execute).toHaveBeenCalledTimes(6);
+    });
+});
+
+describe("Whether a session may call the graph's functions of casing (drivine-cypher-spec#919)", () => {
+    let graphs = 0;
+    const graph = (): string => `casing_${++graphs}_${Date.now()}`;
+
+    it("asks by the module's probe of casingStored, which calls each of the four, and remembers a yes", async () => {
+        const g = graph();
+        const probed = probe(g, 'casingStored');
+        for (const name of [`${g}_lower`, `${g}_lower_short`, `${g}_upper`, `${g}_upper_short`]) {
+            expect(probed).toContain(`${name}(`);
+        }
+        const found = session('found');
+        expect(await OracleStoredFunctions.casing(found, 'db|me', g)).toBe(true);
+        expect(await OracleStoredFunctions.casing(found, 'db|me', g)).toBe(true);
+        expect(found.execute).toHaveBeenCalledTimes(1);
+        expect(found.execute).toHaveBeenCalledWith(probed);
+    });
+
+    it.each([904, 942, 1031, 6575])('takes ORA-%i as having none', async (code) => {
+        expect(await OracleStoredFunctions.casing(session(code), 'db|me', graph())).toBe(false);
+    });
+
+    it('warns once of a store without them, by their names', async () => {
+        const g = graph();
+        const warned = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+        try {
+            const asked = session(904, 904);
+            expect(await OracleStoredFunctions.casing(asked, 'db|me', g)).toBe(false);
+            expect(await OracleStoredFunctions.casing(session(904), 'db|you', g)).toBe(false);
+            expect(await OracleStoredFunctions.casing(asked, 'db|me', g)).toBe(false);
+            expect(asked.execute).toHaveBeenCalledTimes(1);
+            const warnings = warned.mock.calls.map(([text]) => String(text)).filter((it) => it.includes(`${g}_lower`));
+            // Once for each session's user, as every function's warning is.
+            expect(warnings).toHaveLength(2);
+            expect(warnings[0]).toContain(
+                `has no function ${g}_lower, ${g}_lower_short, ${g}_upper or ${g}_upper_short, which the graph is made with`
+            );
+            expect(warnings[0]).toContain('toLower() and toUpper() write the casing out');
+        } finally {
+            warned.mockRestore();
+        }
     });
 });

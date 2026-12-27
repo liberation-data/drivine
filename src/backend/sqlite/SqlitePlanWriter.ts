@@ -7,6 +7,7 @@ import { LowerCopies } from '@/model/LowerCopies';
 import { Stamps } from '@/model/Stamps';
 import { Stopped } from '@/backend/sqlite/PlanStopped';
 import { SqliteStatements } from '@/backend/sqlite/SqliteStatements';
+import { hostLower } from '@/connection/sqlite/SqliteHostFunctions';
 
 /** In a patch step's entry: a value written differed from the node's. */
 const CHANGED = '1';
@@ -692,7 +693,8 @@ function setAndUnset(o: Record<string, any>, step: Record<string, any>): void {
 
 /**
  * `o` with the lowercased copy of each property `keys` names, from what `o` holds, and without the copy of one that
- * holds nothing: see LowerCopies. It is lowercased as `drivine_lower` lowercases what a lookup compares the copy with.
+ * holds nothing: see LowerCopies. It is lowercased by `drivine_lower` itself, the module's, which lowercases what a
+ * lookup compares the copy with.
  */
 function lowered(o: Record<string, any>, keys: unknown): Record<string, any> {
     const names = strings(keys);
@@ -706,7 +708,7 @@ function lowered(o: Record<string, any>, keys: unknown): Record<string, any> {
         if (value == null) {
             delete copied[LowerCopies.of(userKey(key))];
         } else {
-            copied[LowerCopies.of(userKey(key))] = asText(value).toLowerCase();
+            copied[LowerCopies.of(userKey(key))] = hostLower(asText(value));
         }
     }
     return copied;

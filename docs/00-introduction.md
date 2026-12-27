@@ -1,24 +1,23 @@
 **Docs: [drivine.org](https://drivine.org/ts/)**, for TypeScript, Python, and Kotlin & Java.
 
-Drivine is a graph database client for Node.js and TypeScript, with a [NestJS](https://nestjs.com/) module, and no need
-for one: see [Without Nest](03-quick-start.md#3-without-nest). It supports **Neo4j**, **Memgraph**, **FalkorDB**, **Oracle** (SQL/PGQ)
-and **Postgres** as graph stores, plus Amazon Neptune through the low-level API. It gives you two ways to work with a
-graph:
+Drivine is a graph database client for **TypeScript, Python, and the JVM (Java & Kotlin)** — three
+libraries that share one storage format, so a graph written from any of them is read, stamped and
+checked alike by the others.
 
-1. **PersistenceManager**: a low-level API where you write the queries yourself. This is the classic Drivine approach.
-2. **Object manager** (`StatelessGraphObjectManager`): a high-level API that maps decorated classes, with a typed
-   query DSL whose references come from the classes themselves.
+These are the TypeScript docs: `@liberation-data/drivine` for Node.js, used with
+[NestJS](https://nestjs.com/) or [without Nest](03-quick-start.md#3-without-nest).
 
-A Cypher statement runs on every store, the SQL ones too: on Postgres, Oracle and SQLite, Drivine compiles it to SQL. See
+Drivine supports **Neo4j**, **Memgraph**, **FalkorDB**, **Oracle** (SQL/PGQ), **Postgres** and **SQLite**.
+You can connect to multiple databases in the same application.
+
+1. Use the **object manager** (`StatelessGraphObjectManager`) to map nodes and relationships to decorated
+   classes and write type-safe queries using their properties.
+2. Use **PersistenceManager** to write your own queries. This API also supports Amazon Neptune.
+
+On Postgres, Oracle and SQLite, Drivine translates Cypher into SQL. See
 [Cypher on a relational database](04-cypher-on-a-relational-database.md#cypher-on-a-relational-database).
 
-> **On Python or the JVM?** [drivine-python](https://github.com/liberation-data/drivine-python) (`pip install drivine`)
-> is Drivine's Python twin, async first with a sync API. [drivine4j](https://github.com/liberation-data/drivine4j)
-> (`org.drivine:drivine4j`) is its Java and Kotlin twin, the graph client for [Embabel](https://hub.embabel.com), with
-> Spring Boot support and a code-generated DSL. The three share a storage format: a store written from any of them is
-> read, stamped and checked alike by the others.
-
-Its design goals:
-
-* Support multiple graph databases, simultaneously if you wish.
-* **Scale to hundreds and thousands of transactions per second, without compromising architectural integrity.**
+> **Using Python or the JVM?** [drivine-python](https://github.com/liberation-data/drivine-python) (`pip install drivine`)
+> provides async and sync APIs. [drivine4j](https://github.com/liberation-data/drivine4j) (`org.drivine:drivine4j`)
+> supports Java, Kotlin and Spring Boot and powers [Embabel](https://hub.embabel.com)’s graph integration.
+> All three libraries share a storage format and support optimistic locking across languages.

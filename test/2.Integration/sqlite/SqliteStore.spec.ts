@@ -396,6 +396,16 @@ describe('a SQLite store', () => {
             expect((await gom.load(Ticket, 't1'))!.openedAt).toEqual('2026-11-02T10:30:00.123Z');
         });
 
+        it("should find a name ignoring case by the module's drivine_lower on both sides, not JavaScript's lowering (#991)", async () => {
+            // U+A7CE, which JavaScript's Unicode lowers and the module's drivine_lower leaves as it is.
+            expect('\uA7CE'.toLowerCase()).not.toEqual('\uA7CE');
+            await gom.save(Object.assign(new Cafe(), { id: 'c1', name: '\uA7CEx Café' }));
+            const found = async (where: (q: any) => any): Promise<string[]> =>
+                (await gom.loadAll(Cafe, (q) => ({ where: where(q) }))).map((it) => it.id);
+            expect(await found((q) => q.name.eqIgnoreCase('\uA7CEX CAFÉ'))).toEqual(['c1']);
+            expect(await found((q) => q.name.containsIgnoreCase('\uA7CEX'))).toEqual(['c1']);
+        });
+
         // The DSL's filters, seeks and orders are the module's fragments (drivine-cypher-spec#235), which compare a
         // date by the tag layout 2 holds it as (#771).
         it('should compare, seek and patch a boolean and a date as a save stores them', async () => {
@@ -952,7 +962,7 @@ describe('a SQLite store', () => {
             ).rejects.toThrow(/UNIQUE constraint failed/);
         });
 
-        it('should record a vector and a full-text index, which a search reads every node for', async () => {
+        it("should record a vector index, which a search reads every node for, and make a full-text index's FTS5 table", async () => {
             await gom.indexes.ensure(vectorIndex('Doc', 'embedding', 3));
             await gom.indexes.ensure(fullTextIndex('Doc', 'body'));
             const listed = [...(await gom.indexes.list('VECTOR')), ...(await gom.indexes.list('FULLTEXT'))];
@@ -1095,9 +1105,10 @@ describe('a SQLite store', () => {
                 expect(
                     await cypher(`${nan} RETURN [p IN [p], p IN [p, null], 1 IN [p, null], 1 IN [p], p IN [1.0, null]]`)
                 ).toEqual([[false, null, null, false, null]]);
+                // NaN compared with a number is false, as in Neo4j, not null.
                 expect(
                     await cypher(`${nan} RETURN [[p] = [p], [[p]] = [[p]], [p] IN [[p]], p = p, p <> p, p < 1, p > 1]`)
-                ).toEqual([[false, false, false, false, true, null, null]]);
+                ).toEqual([[false, false, false, false, true, false, false]]);
             });
 
             it("should tell a map of a user's own keyed as SQLite writes NaN from NaN, as layout 2 holds its key escaped", async () => {

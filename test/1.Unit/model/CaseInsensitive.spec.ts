@@ -38,7 +38,18 @@ import {
     uniquenessConstraint
 } from '@liberation-data/drivine';
 import { DrivineLogger } from '@/logger/DrivineLogger';
-import { loweredEntry } from '@/schema/LowerCopyCatalog';
+import {
+    currentCopy,
+    LOWERING,
+    LOWERING_STAMP,
+    loweredEntry,
+    LowerCopyStatements,
+    RecordedCopy
+} from '@/schema/LowerCopyCatalog';
+import { oracleLowering } from '@/backend/StoreStatements';
+import { casingFunctions } from '@/backend/oracle/OracleStoredFunctions';
+import { called } from '@/backend/oracle/OracleFragments';
+import { SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { planningOn } from '../schema/Planning';
 import { loweredQuery, loweredWhere } from '@/dsl/LowerCopyLookups';
 
@@ -64,6 +75,13 @@ class CiMember {
 class CiDollar {
     @NodeId() id: string;
     @CaseInsensitive() @GraphProperty('$mail') mail?: string;
+}
+
+/** No field keeps a copy. */
+@NodeFragment({ labels: ['CiNoCopy'] })
+class CiNoCopy {
+    @NodeId() id: string;
+    name?: string;
 }
 
 @GraphView()
@@ -246,11 +264,48 @@ describe('@CaseInsensitive', () => {
 
         it("should have Oracle's block read and write the copy as a CLOB, so a text past 32 KB has its copy too", () => {
             const text = new OracleBackend(new OracleGraph()).save(account, object, {}, false, registry).text;
-            expect(text).toContain('        v CLOB;\n');
-            expect(text).toContain('THEN v := LOWER(o.get_clob(k)); END IF;');
+            expect(text).toContain('        t CLOB;\n        v CLOB;\n');
+            expect(text).toContain('THEN\n                t := o.get_clob(k);\n');
             // Oracle keeps an empty text as null, so an empty property has no copy.
             expect(text).toContain('IF v IS NULL OR LENGTH(v) = 0 THEN');
             expect(text).not.toContain('VARCHAR2(32767)');
+        });
+
+        it("should have Oracle's block lower each copy by the store's <graph>_lower, and carry a form that writes it out", () => {
+            // drivine-cypher-spec#953: never Oracle's own LOWER; the module's loweredInto over the property read first.
+            const oracle = new OracleBackend(new OracleGraph());
+            const save = oracle.save(account, object, {}, false, registry);
+            expect(oracleLowering('drivine', 't', true, 'v')).toEqual('v := drivine_lower(t);');
+            expect(save.text).toContain('t := o.get_clob(k);\n                v := drivine_lower(t);\n');
+            expect(save.text).not.toContain('LOWER(o.get_clob');
+            // Written a second time with casingStored false (drivine-cypher-spec#919), for a session that may not call the
+            // graph's functions of casing: the lowering written out, a query of it into the variable, and nothing else of
+            // the block changed.
+            const lowering = oracleLowering('drivine', 't', false, 'v');
+            expect(lowering).toMatch(/^SELECT [^]* INTO v FROM DUAL;$/);
+            const inline = save.casingInline!;
+            expect(inline.graph).toEqual('drivine');
+            expect(inline.text()).toEqual(save.text.replace('v := drivine_lower(t);', lowering));
+            expect(inline.text()).not.toContain('drivine_lower');
+            // The specification carries it to the connection, which runs the form its session may.
+            const spec = save.spec();
+            expect(spec._casingInline).toBe(inline);
+            expect(spec.finalizedCopy('SQL').casingWrittenOut().statement.text).toEqual(inline.text());
+            // A patch's block, and patchAll's, carry it too, the patch's with what its fragments note taken out as from the
+            // first form; a block that writes no copy carries none.
+            const patch = oracle.patchOne(account.model as any, '1 = 1');
+            expect(patch.casingInline!.text()).toEqual(patch.text.replace('v := drivine_lower(t);', lowering));
+            const many = oracle.patchMany(account.model as any);
+            expect(many.casingInline!.text()).toEqual(many.text.replace('v := drivine_lower(t);', lowering));
+            const plain: TargetModel = { kind: 'NODE_FRAGMENT', model: registry.fragment(CiDollar) };
+            expect(
+                oracle.save(plain, Object.assign(new CiDollar(), { id: 'd1' }), {}, false, registry).casingInline
+            ).toBeDefined();
+            expect(oracle.patchOne(registry.fragment(CiNoCopy)).casingInline).toBeUndefined();
+            // Postgres's write function lowers by the store's own <graph>_lowered: one form.
+            expect(
+                new PostgresBackend(new PostgresGraph()).save(account, object, {}, false, registry).casingInline
+            ).toBeUndefined();
         });
     });
 
@@ -278,7 +333,7 @@ describe('@CaseInsensitive', () => {
                 new Set(['email'])
             );
             expect(rendered.where).toEqual(
-                '(n.`__drivine.lower.email` = toLower($_q0) OR toLower(n.name) = $_q1) AND NOT (toLower(n.email) = $_q2)'
+                '(n.`__drivine.lower.email` = toLower($_q0) OR toLower(n.name) = toLower($_q1)) AND NOT (toLower(n.email) = toLower($_q2))'
             );
         });
 
@@ -288,13 +343,19 @@ describe('@CaseInsensitive', () => {
                 view
             );
             expect(rendered.where).toContain('n.`__drivine.lower.email` = toLower($_q0)');
-            expect(rendered.where).toContain('WHERE toLower(_x0.email) = $_q1');
+            expect(rendered.where).toContain('WHERE toLower(_x0.email) = toLower($_q1)');
         });
 
         it('should leave the query as it is until the copies are filled in', () => {
             const fn = (q: any): any => ({ where: q.email.eqIgnoreCase('A') });
             expect(loweredQuery(fn, account, new Set())).toBe(fn);
-            expect(render(fn, account, new Set()).where).toEqual('toLower(n.email) = $_q0');
+            expect(render(fn, account, new Set()).where).toEqual('toLower(n.email) = toLower($_q0)');
+            // The value is bound as given, and lowered by the store as the property is (#991).
+            const unfilled = render((q: any) => ({ where: q.email.eqIgnoreCase('Ada@X.com') }), account, new Set());
+            expect(unfilled.bindings).toEqual({ _q0: 'Ada@X.com' });
+            const contains = render((q: any) => ({ where: q.email.containsIgnoreCase('ADA') }), account, new Set());
+            expect(contains.where).toEqual('toLower(n.email) CONTAINS toLower($_q0)');
+            expect(contains.bindings).toEqual({ _q0: 'ADA' });
         });
 
         it("should rewrite a patch's condition too", () => {
@@ -308,9 +369,12 @@ describe('@CaseInsensitive', () => {
         it("should lowercase the value in the store on Oracle and Postgres, and read Oracle's copy through its index", () => {
             const fn = (q: any): any => ({ where: q.email.eqIgnoreCase('A') });
             const oracle = new OracleBackend(new OracleGraph());
-            // Oracle's is the module's fragment over the row `n_`: the copy compared with the value lowered.
+            // Oracle's is the module's fragment over the row `n_`: the copy compared with the value lowered, by the
+            // graph's functions of casing (drivine-cypher-spec#919), which the statement notes for the connection.
             const plain = oracle.renderQuery(loweredQuery(fn, account, filled), account);
             expect(plain.where).toContain(`n_.props, '$."__drivine.lower.email"`);
+            expect(plain.where).toContain('drivine_lower_short(');
+            expect(plain.callsStoredCasing).toBe(true);
             expect(plain.where).not.toContain(`'$[*]?(@ == "CiAccount")'`);
             expect(plain.labelsTested).toEqual([]);
             // Through the labelled index over the copy, which the module's equality reads; each branch of its term, past
@@ -323,8 +387,43 @@ describe('@CaseInsensitive', () => {
             expect(indexed.labelsTested).toEqual(['CiAccount']);
             // Postgres's is the module's fragment over the row `n_`: the copy compared, as JSON, with the value lowered.
             const postgres = new PostgresBackend(new PostgresGraph());
-            expect(postgres.renderQuery(loweredQuery(fn, account, filled), account).where).toContain(
-                `(n_.props -> '__drivine.lower.email') = to_jsonb(lower(`
+            // Lowered as compiled toLower() lowers it, Java's casing around Postgres's own lower (drivine-cypher-spec#953).
+            const lowered = postgres.renderQuery(loweredQuery(fn, account, filled), account).where!;
+            expect(lowered).toContain(`(n_.props -> '__drivine.lower.email') = to_jsonb(CASE WHEN `);
+            expect(lowered).toContain(`THEN (SELECT lower(`);
+        });
+
+        it("should write Oracle's casing out where the session may not call the graph's functions of casing, and not note them", () => {
+            // drivine-cypher-spec#919: the module's fragments compiled with casingStored false, as it holds them to their
+            // terms before the functions; the same statement but for the lowering.
+            const oracle = new OracleBackend(new OracleGraph());
+            const names = casingFunctions('drivine');
+            for (const fn of [
+                (q: any): any => ({ where: q.email.eqIgnoreCase('Ann@X.com') }),
+                (q: any): any => ({ where: q.email.containsIgnoreCase('NN@') })
+            ]) {
+                for (const copies of [filled, new Set<string>()]) {
+                    const stored = oracle.renderQuery(loweredQuery(fn, account, copies), account);
+                    expect(stored.callsStoredCasing).toBe(true);
+                    expect(called(stored.where!, 'drivine').calls).toMatchObject({ casing: true });
+                    const inline = oracle.renderQuery(loweredQuery(fn, account, copies), account, [], false);
+                    expect(inline.callsStoredCasing).toBe(false);
+                    expect(names.filter((it) => inline.where!.includes(`${it}(`))).toEqual([]);
+                    expect(inline.where).toContain('LOWER(');
+                    expect(inline.where).not.toContain('/*drivine:calls');
+                    expect(inline.bindings).toEqual(stored.bindings);
+                }
+                const where = oracle.renderWhere(
+                    loweredWhere((q: any) => fn(q).where, account, filled),
+                    account,
+                    false
+                );
+                expect(where.callsStoredCasing).toBe(false);
+                expect(names.filter((it) => where.where.includes(`${it}(`))).toEqual([]);
+            }
+            // A lookup that calls none says so.
+            expect(oracle.renderQuery((q: any) => ({ where: q.name.eq('Ann') }), account).callsStoredCasing).toBe(
+                false
             );
         });
     });
@@ -429,8 +528,11 @@ describe('@CaseInsensitive', () => {
             expect(loweredEntry('Account', 'email')).toEqual('["Account","email"]');
             expect(loweredEntry('A"c', 'e\\m')).toEqual('["A\\"c","e\\\\m"]');
             expect(CYPHER_LOWER_COPIES.entries([{ e: '["Account","email"]' }, 'not json', '["x"]'])).toEqual([
-                ['Account', 'email']
+                { label: 'Account', property: 'email' }
             ]);
+            // The graph engines' record holds no lowering, and every record counts.
+            expect(CYPHER_LOWER_COPIES.stamped).toBeFalsy();
+            expect(currentCopy(CYPHER_LOWER_COPIES, { label: 'Account', property: 'email' })).toBe(true);
         });
 
         it('should fill in batch by batch until one writes fewer, then record, and know it at once', async () => {
@@ -514,18 +616,47 @@ describe('@CaseInsensitive', () => {
         });
 
         it("should have Oracle's fill read the property and its copy as CLOBs, so a text past 4,000 bytes has its copy too", () => {
-            const fill = schemaGrammarFor(DatabaseType.ORACLE, new OracleGraph()).lowerCopies!.fill(
-                'CiAccount',
-                'email',
-                10_000
+            const copies = schemaGrammarFor(DatabaseType.ORACLE, new OracleGraph()).lowerCopies!;
+            const fill = copies.fill('CiAccount', 'email', 10_000);
+            // Lowered by the store's drivine_lower, never by Oracle's own LOWER (drivine-cypher-spec#953).
+            expect(fill).toContain(
+                `SET n.props = JSON_TRANSFORM(n.props, SET '$."__drivine.lower.email"' = drivine_lower(JSON_VALUE(n.props, '$.email' RETURNING CLOB)) REMOVE ON NULL)`
             );
             expect(fill).toContain(
-                `SET n.props = JSON_TRANSFORM(n.props, SET '$."__drivine.lower.email"' = LOWER(JSON_VALUE(n.props, '$.email' RETURNING CLOB)) REMOVE ON NULL)`
-            );
-            expect(fill).toContain(
-                `AND DBMS_LOB.COMPARE(JSON_VALUE(n.props, '$."__drivine.lower.email"' RETURNING CLOB) || ' ', LOWER(JSON_VALUE(n.props, '$.email' RETURNING CLOB)) || ' ') <> 0`
+                `AND DBMS_LOB.COMPARE(JSON_VALUE(n.props, '$."__drivine.lower.email"' RETURNING CLOB) || ' ', drivine_lower(JSON_VALUE(n.props, '$.email' RETURNING CLOB)) || ' ') <> 0`
             );
             expect(fill).toContain('AND ROWNUM <= 10000');
+            expect(fill).not.toContain('LOWER(');
+            // Written twice (drivine-cypher-spec#919): casingStored's form calls drivine_lower, the module's lowering, and
+            // the form a session runs where it may not call the graph's functions of casing writes it out, as the module
+            // writes it with the flag false; nothing else of the fill differs.
+            const value = `JSON_VALUE(n.props, '$.email' RETURNING CLOB)`;
+            expect(fill).toContain(oracleLowering('drivine', value, true));
+            const inline = copies.fillCasingInline!('CiAccount', 'email', 10_000);
+            expect(inline.graph).toEqual('drivine');
+            expect(inline.text()).toEqual(
+                fill.split(oracleLowering('drivine', value, true)).join(oracleLowering('drivine', value, false))
+            );
+            expect(inline.text()).not.toContain('drivine_lower');
+            // Postgres's and SQLite's fills call no function of casing, and have one form.
+            expect(
+                schemaGrammarFor(DatabaseType.POSTGRES, new PostgresGraph()).lowerCopies!.fillCasingInline
+            ).toBeUndefined();
+        });
+
+        it('should run the form of the fill the session may, given both, as the connection finds when it runs', async () => {
+            const copies = schemaGrammarFor(DatabaseType.ORACLE, new OracleGraph()).lowerCopies!;
+            const given: [string, any][] = [];
+            const run = async (statement: string, _bindings?: Record<string, any>, inline?: any): Promise<any[]> => {
+                given.push([statement, inline]);
+                return Promise.resolve(statement === copies.read ? [] : [{ written: 0 }]);
+            };
+            await new LowerCopyCatalog(run, copies, async () => Promise.resolve()).fillIn('CiAccount', ['email'], true);
+            const [fill, inline] = given[0];
+            expect(fill).toEqual(copies.fill('CiAccount', 'email', 10_000));
+            expect(inline.text()).toEqual(copies.fillCasingInline!('CiAccount', 'email', 10_000).text());
+            // The record is one form.
+            expect(given[1][1]).toBeUndefined();
         });
 
         it("should have each SQL store's fill read a $-named property where the node holds it, and name its copy for the user's name", () => {
@@ -533,11 +664,18 @@ describe('@CaseInsensitive', () => {
                 schemaGrammarFor(type, graph).lowerCopies!.fill('CiDollar', '$mail', 100);
             const oracle = fill(DatabaseType.ORACLE, new OracleGraph());
             expect(oracle).toContain(
-                `SET '$."__drivine.lower.$mail"' = LOWER(JSON_VALUE(n.props, '$."$$mail"' RETURNING CLOB))`
+                `SET '$."__drivine.lower.$mail"' = drivine_lower(JSON_VALUE(n.props, '$."$$mail"' RETURNING CLOB))`
             );
+            expect(oracle).toContain(
+                `DBMS_LOB.COMPARE(JSON_VALUE(n.props, '$."__drivine.lower.$mail"' RETURNING CLOB) || ' ', drivine_lower(JSON_VALUE(n.props, '$."$$mail"' RETURNING CLOB)) || ' ') <> 0`
+            );
+            // Lowered by the store's drivine_lower, compiled toLower()'s lowering, never Postgres's own lower (#953).
             const postgres = fill(DatabaseType.POSTGRES, new PostgresGraph());
-            expect(postgres).toContain(`jsonb_build_object('__drivine.lower.$mail', lower(n.props ->> '$$mail'))`);
-            expect(postgres).toContain(`IS DISTINCT FROM lower((m.props ->> '$$mail'))`);
+            expect(postgres).toContain(
+                `jsonb_build_object('__drivine.lower.$mail', drivine_lower(n.props ->> '$$mail'))`
+            );
+            expect(postgres).toContain(`IS DISTINCT FROM drivine_lower((m.props ->> '$$mail'))`);
+            expect(postgres).not.toMatch(/[^_]lower\(/);
         });
 
         it('should fill a $-named property in again on a SQL store though recorded, to heal its copy, and not on a graph engine', async () => {
@@ -566,8 +704,8 @@ describe('@CaseInsensitive', () => {
             };
             const postgres = schemaGrammarFor(DatabaseType.POSTGRES, new PostgresGraph()).lowerCopies!;
             const recorded = [
-                { label: 'CiDollar', properties: '["$mail"]' },
-                { label: 'CiDollar', properties: '["email"]' }
+                { label: 'CiDollar', properties: '["$mail"]', lowering: LOWERING },
+                { label: 'CiDollar', properties: '["email"]', lowering: LOWERING }
             ];
             // A heal that writes nothing, as on every ensure after the first, is logged at verbose, not INFO.
             const info = jest.spyOn(DrivineLogger.prototype, 'log').mockImplementation(() => undefined);
@@ -584,32 +722,126 @@ describe('@CaseInsensitive', () => {
                 await fills(CYPHER_LOWER_COPIES, [{ e: '["CiDollar","$mail"]' }, { e: '["CiDollar","email"]' }])
             ).toEqual(0);
             // The schema planner fills in only what the read leaves out: a $-named record is left out on a SQL store.
-            const read = async (statements: any, rows: any[]): Promise<[string, string][]> =>
+            const read = async (statements: any, rows: any[]): Promise<[string, string, string | null][]> =>
                 new LowerCopyCatalog(
                     async () => Promise.resolve(rows),
                     statements,
                     async () => Promise.resolve()
                 ).storedCopies();
-            expect(await read(postgres, recorded)).toEqual([['CiDollar', 'email']]);
+            expect(await read(postgres, recorded)).toEqual([['CiDollar', 'email', LOWERING]]);
             expect(
                 await read(CYPHER_LOWER_COPIES, [{ e: '["CiDollar","$mail"]' }, { e: '["CiDollar","email"]' }])
             ).toEqual([
-                ['CiDollar', '$mail'],
-                ['CiDollar', 'email']
+                ['CiDollar', '$mail', null],
+                ['CiDollar', 'email', null]
             ]);
         });
 
-        it("should keep a SQL store's record in its catalog, as drivine4j does", () => {
+        it("should keep a SQL store's record in its catalog with the lowering its copies were filled in by, as drivine4j does", () => {
+            // The module's LowerCopies.LOWERING, which host.yaml's drivine_lower case pins (see HostSpec).
+            expect(LOWERING_STAMP).toEqual(`{"lowering":"${LOWERING}"}`);
             const oracle = schemaGrammarFor(DatabaseType.ORACLE, new OracleGraph()).lowerCopies!;
-            expect(oracle.record('Account', 'email').statement).toContain(
+            expect(oracle.stamped).toBe(true);
+            const merged = oracle.record('Account', 'email').statement;
+            expect(merged).toContain(
                 "USING (SELECT 'LOWER_COPY' AS kind, 'Account' AS label, '[\"email\"]' AS properties FROM dual) k"
             );
+            expect(merged).toContain(`WHEN MATCHED THEN UPDATE SET c.details = '${LOWERING_STAMP}'`);
+            expect(merged).toContain(`VALUES (k.kind, k.label, k.properties, NULL, NULL, '${LOWERING_STAMP}')`);
+            expect(merged.indexOf('WHEN MATCHED')).toBeLessThan(merged.indexOf('WHEN NOT MATCHED'));
+            expect(oracle.read).toEqual(
+                `SELECT label AS "label", properties AS "properties", JSON_VALUE(details, '$.lowering') AS "lowering" ` +
+                    "FROM drivine_schema WHERE kind = 'LOWER_COPY'"
+            );
             const postgres = schemaGrammarFor(DatabaseType.POSTGRES, new PostgresGraph()).lowerCopies!;
+            expect(postgres.stamped).toBe(true);
             expect(postgres.record('Account', 'email').statement).toEqual(
                 'INSERT INTO drivine_schema (kind, label, properties, name, object_name, details) VALUES ' +
-                    "('LOWER_COPY', 'Account', '[\"email\"]', NULL, NULL, '{}') ON CONFLICT (kind, label, properties) DO NOTHING"
+                    `('LOWER_COPY', 'Account', '["email"]', NULL, NULL, '${LOWERING_STAMP}') ` +
+                    'ON CONFLICT (kind, label, properties) DO UPDATE SET details = excluded.details'
             );
-            expect(postgres.entries([{ label: 'Account', properties: '["email"]' }])).toEqual([['Account', 'email']]);
+            expect(postgres.read).toEqual(
+                `SELECT label AS "label", properties AS "properties", details ->> 'lowering' AS "lowering" ` +
+                    "FROM drivine_schema WHERE kind = 'LOWER_COPY'"
+            );
+            expect(
+                postgres.entries([
+                    { label: 'Account', properties: '["email"]', lowering: LOWERING },
+                    { label: 'Old', properties: '["email"]', lowering: null },
+                    { label: 'Other' }
+                ])
+            ).toEqual([
+                { label: 'Account', property: 'email', lowering: LOWERING },
+                { label: 'Old', property: 'email', lowering: null }
+            ]);
+            const sqlite = schemaGrammarFor(DatabaseType.SQLITE, new SqliteGraph()).lowerCopies!;
+            expect(sqlite.stamped).toBe(true);
+            expect(sqlite.record('Account', 'email').statement).toEqual(
+                'INSERT INTO drivine_schema (kind, label, properties, name, object_name, details) VALUES ' +
+                    `('LOWER_COPY', 'Account', '["email"]', NULL, NULL, json_object('lowering', '${LOWERING}')) ` +
+                    'ON CONFLICT (kind, label, properties) DO UPDATE SET details = excluded.details'
+            );
+            expect(sqlite.read).toEqual(
+                `SELECT label AS "label", properties AS "properties", json_extract(details, '$.lowering') AS "lowering" ` +
+                    "FROM drivine_schema WHERE kind = 'LOWER_COPY'"
+            );
+        });
+
+        /**
+         * A record written before the stamp, `{}`, or by another lowering, was lowered otherwise: JavaScript's, an older
+         * table's or the database's own `lower` (liberation-data/drivine-cypher-spec#960, #953). It counts as not filled
+         * in, for a lookup, for the planner and for a fill, and the fill stamps it again.
+         */
+        it('should take a SQL record with no lowering or another as not filled in, leave it out of what the planner reads, and fill it in and stamp it again', async () => {
+            for (const [type, graph] of [
+                [DatabaseType.POSTGRES, new PostgresGraph()],
+                [DatabaseType.ORACLE, new OracleGraph()],
+                [DatabaseType.SQLITE, new SqliteGraph()]
+            ] as const) {
+                const statements: LowerCopyStatements = schemaGrammarFor(type, graph as any).lowerCopies!;
+                const rows = [
+                    { label: 'Stale', properties: '["email"]', lowering: '0123456789abcdef' },
+                    { label: 'Unstamped', properties: '["email"]', lowering: null },
+                    { label: 'Current', properties: '["email"]', lowering: LOWERING }
+                ];
+                const labels = ['Stale', 'Unstamped', 'Current'];
+                const fills = new Map(labels.map((it) => [statements.fill(it, 'email', 10_000), it]));
+                const records = new Map(labels.map((it) => [statements.record(it, 'email').statement, it]));
+                const filled: string[] = [];
+                const recorded: string[] = [];
+                const run = async (statement: string): Promise<any[]> => {
+                    if (statement === statements.read) {
+                        return Promise.resolve(rows);
+                    }
+                    if (fills.has(statement)) {
+                        filled.push(fills.get(statement)!);
+                        return Promise.resolve([{ written: 0 }]);
+                    }
+                    if (records.has(statement)) {
+                        recorded.push(records.get(statement)!);
+                    }
+                    return Promise.resolve([]);
+                };
+                const catalog = new LowerCopyCatalog(run, statements, async () => Promise.resolve());
+
+                expect(await catalog.filledIn('Stale', 'email')).toBe(false);
+                expect(await catalog.filledIn('Unstamped', 'email')).toBe(false);
+                expect(await catalog.filledIn('Current', 'email')).toBe(true);
+                expect(await catalog.storedCopies()).toEqual([['Current', 'email', LOWERING]]);
+                expect(statements.entries(rows).map((it: RecordedCopy) => currentCopy(statements, it))).toEqual([
+                    false,
+                    false,
+                    true
+                ]);
+
+                for (const label of labels) {
+                    await catalog.fillIn(label, ['email'], false);
+                }
+                expect(filled).toEqual(['Stale', 'Unstamped']);
+                expect(recorded).toEqual(['Stale', 'Unstamped']);
+                // Recorded by this process with the current lowering, each is filled in now.
+                expect(await catalog.filledIn('Stale', 'email')).toBe(true);
+            }
         });
     });
 });

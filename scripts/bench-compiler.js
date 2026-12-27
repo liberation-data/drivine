@@ -25,7 +25,7 @@
  * numbers of #685, Drivine's own compiler (src/cypher/sql, since deleted) on an Apple M2 Max, for reference only:
  * they're of another machine and a compiler that is gone, so they are not enforced. Oracle's warm compile is over 1.5x
  * of them until liberation-data/drivine-cypher-spec#122. A regression of the warm compile or of a store's first compile
- * is caught by the nightly instead (scripts/bench-regression.js), against the previous night's numbers.
+ * is caught by the nightly instead (scripts/bench-regression.js), against the last night's numbers on the same CPU.
  *
  * The compiler is the installed dependency, unless DRIVINE_WASM_COMPILER names another: a candidate build, timed before
  * it is published. Given its `.tgz` (in drivine-cypher-spec's `compiler`, `./gradlew npmPackage`, then `npm pack` of
@@ -239,8 +239,10 @@ function main() {
     const { name, version } = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'));
     const spec = fs.readFileSync(path.join(SPEC, 'VERSION'), 'utf8').trim();
     const cpus = os.cpus();
+    // The CPU, as the nightly (scripts/bench-regression.js) compares like with like: in the machine too, as it was before.
+    const cpu = `${cpus[0]?.model} x${cpus.length}`;
     const machine =
-        `Node ${process.version}, ${os.platform()} ${os.release()} ${os.arch()}, ${cpus[0]?.model} x${cpus.length},` +
+        `Node ${process.version}, ${os.platform()} ${os.release()} ${os.arch()}, ${cpu},` +
         ` ${Math.round(os.totalmem() / 2 ** 30)} GiB`;
     const out = [];
     const say = (line = '') => {
@@ -353,7 +355,16 @@ function main() {
     );
 
     if (json) {
-        const numbers = { machine, compiler: { name, version }, spec, coldRuns, warmupRounds, rounds, stores: results };
+        const numbers = {
+            machine,
+            cpu,
+            compiler: { name, version },
+            spec,
+            coldRuns,
+            warmupRounds,
+            rounds,
+            stores: results
+        };
         fs.writeFileSync(json, `${JSON.stringify(numbers, null, 4)}\n`);
     }
     if (process.env.GITHUB_STEP_SUMMARY) {
