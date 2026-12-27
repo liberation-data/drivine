@@ -187,7 +187,7 @@ export class SqliteConnection implements Connection {
     private async compiled<T>(spec: QuerySpecification<T>): Promise<QuerySpecification<T>> {
         refuseCompiledCypherOn(this.sqlite);
         const vectors = searchesVectors(spec.statement.text)
-            ? await this.waitingOutLocks(() => readVectorIndexes(this.db, new SqliteGraph(this.graph).catalog))
+            ? await this.waitingOutLocks(() => readVectorIndexes(this.db, new SqliteGraph(this.graph).catalog, this.graph))
             : undefined;
         const compiled = compiledSpecification(
             spec,
