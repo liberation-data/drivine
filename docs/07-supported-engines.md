@@ -489,8 +489,12 @@ Notes:
   each node of the label that holds an embedding of the vector's size: the nodes the table holds by their packed
   embeddings, and each node queued since by its JSON, so it is right whatever the queue holds. It catches the table up
   first, as a full-text search does (below), and where it can't, it runs as it is, only slower; a cursor runs it as it
-  is. A vector of another size than the index's, or an index whose table is gone, measures every node's JSON. A vector
-  index an earlier version made, a record alone, is built in place at the next `ensure`, keeping its name. A full-text index is an FTS5 table of its label's nodes' words, with its vocabulary, and the
+  is. A vector of another size than the index's, or an index whose table is gone, measures every node's JSON. Compiled
+  Cypher's `CALL db.index.vector.queryNodes(name, k, vector)` finds the index by its name or an alias in the catalog,
+  as the catalog is when the statement runs, so an index made with Neo4j's DDL (`CREATE VECTOR INDEX chunk_cos …`) is
+  found by that name, and one not made, or dropped, is refused as Neo4j refuses it. It reads the index's table the same
+  way, catching nothing up. A vector index an earlier version made, a record alone, is built in place at the next
+  `ensure`, keeping its name. A full-text index is an FTS5 table of its label's nodes' words, with its vocabulary, and the
   label's count of nodes and total length, which `loadMatching` scores from by BM25, as Postgres does, and as it would
   score every node of the label, to the last bit. The node table's triggers only queue each node written, so a search
   first catches the table up with the queued nodes, then reads it, both in one snapshot of the file, in a transaction of

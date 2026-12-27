@@ -48,6 +48,30 @@ export interface SharedGraph {
      */
     listTextStored?: boolean;
     indexedProperties?: ReadonlyArray<readonly [string, string]>;
+    /**
+     * The graph's vector indexes, as its catalog records them, which `db.index.vector.queryNodes` finds by name: a SQL
+     * store keeps no index a statement can name, so the module refuses one it isn't given, as Neo4j refuses an index that
+     * doesn't exist (its README, "Vector search in the module"). Given only for a statement that may search one (see
+     * SqliteVectorIndexes), so every other request is as it was.
+     */
+    vectorIndexes?: ReadonlyArray<GraphVectorIndex>;
+    /**
+     * On SQLite, by each of {@link vectorIndexes}' names, the side table of packed embeddings its record names, which the
+     * search then reads (liberation-data/drivine-cypher-spec#834); an index left out is searched by each node's JSON.
+     */
+    vectorTables?: Readonly<Record<string, string>>;
+}
+
+/**
+ * A vector index of the graph as the module's request gives it (`graph.vectorIndexes`), found by `name`, or by
+ * `<label>_<property>_vector` where it has none.
+ */
+export interface GraphVectorIndex {
+    name?: string;
+    label: string;
+    property: string;
+    dimensions: number;
+    similarity: 'COSINE' | 'EUCLIDEAN';
 }
 
 /** The shared compiler's entry point: a request as JSON text in, the answer as JSON text out. */
@@ -508,10 +532,7 @@ interface SearchAnswer {
 /** The module's answer to a full-text or a vector request; its refusal, or its error, thrown. */
 function searchAnswer(request: Record<string, any> | string, what: string = 'full-text search'): SearchAnswer {
     const text = typeof request === 'string' ? request : JSON.stringify(request);
-    const answer = answerOf(compileFunction()(text)) as
-        | SearchAnswer
-        | { refusal: string }
-        | { error: string };
+    const answer = answerOf(compileFunction()(text)) as SearchAnswer | { refusal: string } | { error: string };
     if ('refusal' in answer) {
         throw new DrivineError(answer.refusal);
     }
@@ -521,8 +542,39 @@ function searchAnswer(request: Record<string, any> | string, what: string = 'ful
     return answer;
 }
 
-/** The graph as the request has it: Oracle's options only on Oracle, where they mean something. */
+/**
+ * The graph as the request has it: Oracle's options only on Oracle, where they mean something, and the vector indexes and
+ * their side tables where there are any (see vectorsJson).
+ */
 function graphJson(store: SharedStore, graph: SharedGraph): Record<string, any> {
+    return { ...storeGraphJson(store, graph), ...vectorsJson(graph) };
+}
+
+/**
+ * The graph's vector indexes, `[{name, label, property, dimensions, similarity}]`, and their side tables, each only where
+ * there are any, so a request for a statement that searches none is byte for byte as it was.
+ */
+function vectorsJson(graph: SharedGraph): Record<string, any> {
+    return {
+        ...(graph.vectorIndexes?.length
+            ? {
+                  vectorIndexes: graph.vectorIndexes.map((it) => ({
+                      ...(it.name !== undefined ? { name: it.name } : {}),
+                      label: it.label,
+                      property: it.property,
+                      dimensions: it.dimensions,
+                      similarity: it.similarity
+                  }))
+              }
+            : {}),
+        ...(graph.vectorTables && Object.keys(graph.vectorTables).length
+            ? { vectorTables: { ...graph.vectorTables } }
+            : {})
+    };
+}
+
+/** The graph as the request has it, but for its vector indexes (see graphJson). */
+function storeGraphJson(store: SharedStore, graph: SharedGraph): Record<string, any> {
     if (store !== 'oracle') {
         // Only where it is asked for, so a request without either is as it was.
         return store === 'postgres'

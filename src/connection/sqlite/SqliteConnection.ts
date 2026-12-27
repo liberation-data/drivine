@@ -9,6 +9,7 @@ import { DrivineLogger } from '@/logger';
 import { ensuringGraph, JSON_ROWS, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { SqliteSpecCompiler } from '@/connection/sqlite/SqliteSpecCompiler';
 import { SqliteCursor } from '@/connection/sqlite/SqliteCursor';
+import { readVectorIndexes, searchesVectors } from '@/backend/sqlite/SqliteVectorIndexes';
 import {
     refuseCompiledCypherOn,
     sqliteContended,
@@ -79,7 +80,7 @@ export class SqliteConnection implements Connection {
 
     async query<T>(spec: QuerySpecification<T>): Promise<any[]> {
         const given = spec.finalizedCopy('SQL');
-        const cypher = given.statement.language === 'CYPHER' ? this.compiled(given) : undefined;
+        const cypher = given.statement.language === 'CYPHER' ? await this.compiled(given) : undefined;
         const finalizedSpec = cypher ?? given;
         const ensuring = ensuringGraph(finalizedSpec.statement.text);
         if (ensuring) {
@@ -177,10 +178,25 @@ export class SqliteConnection implements Connection {
     /**
      * The Cypher statement of `spec` compiled to SQL over the graph's tables, as a specification of that SQL, which opens
      * with `/* drivine:json *\/`: each of its text values is JSON. Refused on a SQLite before 3.53.2.
+     *
+     * A statement that may search a vector index by name, `db.index.vector.queryNodes`, is compiled knowing the graph's
+     * vector indexes and their side tables, read from its catalog on this connection as they are now (see
+     * SqliteVectorIndexes); any other reads nothing. The compiled search reads each node queued since its side table was
+     * caught up by its JSON, so it runs as it is, needing no catch-up.
      */
-    private compiled<T>(spec: QuerySpecification<T>): QuerySpecification<T> {
+    private async compiled<T>(spec: QuerySpecification<T>): Promise<QuerySpecification<T>> {
         refuseCompiledCypherOn(this.sqlite);
-        const compiled = compiledSpecification(spec, new SharedCypherCompiler('sqlite', { name: this.graph })).spec;
+        const vectors = searchesVectors(spec.statement.text)
+            ? await this.waitingOutLocks(() => readVectorIndexes(this.db, new SqliteGraph(this.graph).catalog))
+            : undefined;
+        const compiled = compiledSpecification(
+            spec,
+            new SharedCypherCompiler('sqlite', {
+                name: this.graph,
+                vectorIndexes: vectors?.indexes,
+                vectorTables: vectors?.tables
+            })
+        ).spec;
         return Object.freeze(
             new QuerySpecification<T>()
                 .withStatement({ text: `${JSON_ROWS}\n${compiled.statement.text}`, language: 'SQL' })

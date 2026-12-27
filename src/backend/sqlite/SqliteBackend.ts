@@ -29,6 +29,7 @@ import { hasLabels, JSON_ROWS, nodeDocument, SqliteGraph, textOf } from '@/backe
 import { DSL_ROW, FragmentQueryRenderer } from '@/backend/sql/FragmentQueryRenderer';
 import { SqlFragments } from '@/cypher/SqlFragments';
 import { SqliteSearch } from '@/backend/sqlite/SqliteSearch';
+import { sideTable } from '@/backend/sqlite/SqliteVectorIndexes';
 import { SqliteViews } from '@/backend/sqlite/SqliteViews';
 import { sqliteContended } from '@/connection/sqlite/SqliteDriver';
 import { DrivineError } from '@/DrivineError';
@@ -202,16 +203,16 @@ export class SqliteBackend implements GraphBackend {
 
     /**
      * What the catalog records of the vector index on the label's property: the size it was made for, and its side table,
-     * the record's `object_name`, where the table and its queue are there (liberation-data/drivine-cypher-spec#834). A
+     * the record's `object_name`, where the table and its queue are there (see sideTable, which a compiled
+     * `db.index.vector.queryNodes` reads too; liberation-data/drivine-cypher-spec#834). A
      * record of an earlier form, the record alone, or one whose table was dropped by hand, names none, and the search
      * measures each node's JSON. No row where no index is recorded.
      */
     vectorIndex(label: string, property: string): VectorIndexLookup {
         return {
             statement: new PostgresStatement(
-                `SELECT CAST(c.details ->> '$.dimensions' AS INTEGER) AS "dimensions", CASE WHEN c.object_name IS NOT NULL ` +
-                    `AND (SELECT COUNT(*) FROM sqlite_master m WHERE m.type = 'table' AND m.name IN (c.object_name, ` +
-                    `c.object_name || '_q')) = 2 THEN c.object_name END AS "table" FROM ${this.graph.catalog} c ` +
+                `SELECT CAST(c.details ->> '$.dimensions' AS INTEGER) AS "dimensions", ${sideTable('c')} AS "table" ` +
+                    `FROM ${this.graph.catalog} c ` +
                     `WHERE c.kind = $kind AND c.label = $label AND c.properties = $properties`,
                 { kind: CATALOG_KINDS.VECTOR, label, properties: catalogProperties([property]) }
             ),

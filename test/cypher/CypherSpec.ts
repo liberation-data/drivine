@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { parse } from 'yaml';
 import { CypherFloat, cypherFloat } from '@/cypher/CypherFloat';
+import type { GraphVectorIndex } from '@/cypher/SharedCypherCompiler';
 
 /**
  * A file of the Cypher spec, in `test/cypher`: the statements each store runs, and what each gives. The three Drivine
@@ -12,7 +13,34 @@ export interface CypherSpec {
     label?: string;
     /** The Cypher that writes the graph each case starts from. */
     graph?: string;
+    /** The indexes a runner makes, each under its `name`, before each case (vector.yaml). */
+    indexes?: SpecIndex[];
     cases: CypherCase[];
+}
+
+/** An index a spec file has a runner make, as store.yaml's DDL or the schema API ensures it. */
+export interface SpecIndex {
+    kind: string;
+    label: string;
+    properties: string[];
+    name: string;
+    options?: { dimensions?: bigint | number; similarity?: string };
+}
+
+/**
+ * The vector indexes of `spec`, as the module's request gives a graph's (`graph.vectorIndexes`), each under its name: as
+ * drivine4j's `CypherSpec.vectorIndexes()`.
+ */
+export function specVectorIndexes(spec: CypherSpec): GraphVectorIndex[] {
+    return (spec.indexes ?? [])
+        .filter((it) => it.kind === 'VECTOR_INDEX')
+        .map((it) => ({
+            name: it.name,
+            label: it.label,
+            property: it.properties[0],
+            dimensions: Number(it.options?.dimensions),
+            similarity: (it.options?.similarity ?? 'COSINE') as GraphVectorIndex['similarity']
+        }));
 }
 
 export interface CypherCase {
