@@ -677,7 +677,9 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
  */
 describe('a blank name or alias, as Kotlin finds it', () => {
     it('drops an alias of U+001F alone, and keeps one of U+FEFF, as the module reads them', () => {
-        const found = of([record('Chunk', { name: 'chunk_vec', aliases: ['\u001F', '\u001C\u001D', '\uFEFF', 'kept'] })]);
+        const found = of([
+            record('Chunk', { name: 'chunk_vec', aliases: ['\u001F', '\u001C\u001D', '\uFEFF', 'kept'] })
+        ]);
         expect(names(found).sort()).toEqual(['\uFEFF', 'chunk_vec', 'kept'].sort());
     });
 
