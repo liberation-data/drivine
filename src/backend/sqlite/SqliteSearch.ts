@@ -1,3 +1,4 @@
+import { FULL_TEXT_INDEX_LIMIT_CEILING } from '@/backend/CypherBackend';
 import { MatchingSearch, NearestSearch, searchedLabels } from '@/backend/GraphBackend';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { hasLabels, nodeDocument, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
@@ -116,6 +117,8 @@ export class SqliteSearch {
 /**
  * The module's request for a nearest search: the root's labels, as drivine4j's `rootLabels`, and a partition apart; `topK`
  * what comes back, and `searchK` what is measured where the caller widens the search (`k` then, and `limit` its `topK`).
+ * Each is at most the largest a Java int holds, as the module reads one, and as a full-text search's is: a search asked
+ * for more gives every node it finds all the same, where the module would refuse the number.
  */
 export function vectorRequest(target: TargetModel, search: NearestSearch): VectorRequest {
     if (search.dimensions === undefined) {
@@ -127,8 +130,8 @@ export function vectorRequest(target: TargetModel, search: NearestSearch): Vecto
         property: search.property,
         similarity: search.similarity,
         size: search.dimensions,
-        topK: search.limit ?? search.k,
-        ...(search.limit !== undefined ? { searchK: search.k } : {}),
+        topK: Math.min(search.limit ?? search.k, FULL_TEXT_INDEX_LIMIT_CEILING),
+        ...(search.limit !== undefined ? { searchK: Math.min(search.k, FULL_TEXT_INDEX_LIMIT_CEILING) } : {}),
         ...(search.partitionLabel !== undefined ? { partitionLabel: search.partitionLabel } : {}),
         ...(search.index !== undefined ? { index: search.index } : {})
     };
