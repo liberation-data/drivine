@@ -34,9 +34,36 @@ items and waits again. Under `WARN` it is logged so, naming the index and giving
 on; the item is reported as what was done (`CREATED`, `ALREADY_MATCHING` or `RECREATED`), the index is left as it is,
 to finish building or to stay failed, and it is waited for again on the next apply. An error reading the index's state
 (a connection lost) is thrown as it is. Where a constraint's index covers the properties already, Neo4j makes no other
-and there is nothing to wait for. `gom.indexes` throws either, unless given `withBuild({ timeout, mode })`. Neo4j's `CREATE CONSTRAINT`
+and there is nothing to wait for. `gom.indexes` waits 60 seconds, as drivine4j's index manager does, and throws either. Neo4j's `CREATE CONSTRAINT`
 returns once its index is built, so a constraint is not waited on; FalkorDB's is (see below), and so is the range index
 it needs first.
+
+On Postgres and Oracle, `ensure` builds an index so that writes to the graph go on while it is built: on Postgres a
+range, vector or full-text index is made `CREATE INDEX CONCURRENTLY`, and a uniqueness constraint's index
+`CREATE UNIQUE INDEX CONCURRENTLY`; on Oracle a range index is built `ONLINE`. On Oracle a uniqueness constraint's
+indexes block writes while they are built, as before, and so does the index a `recreate` builds beside the old one on
+both. Where the store can't build online (Oracle without Enterprise Edition, `ORA-00439`), the index is built by a
+statement that blocks writes, said once at `WARN`. A Postgres build cut short, or one the data refuses, leaves its index
+invalid; the next `ensure` drops it and builds it again
+([drivine-cypher-spec#381](https://github.com/liberation-data/drivine-cypher-spec/issues/381)).
+
+Ensures of one item at once on Postgres, as replicas booting together run them, take turns
+([drivine-cypher-spec#382](https://github.com/liberation-data/drivine-cypher-spec/issues/382)). Before it builds or
+drops an item's index, an `ensure` claims its turn, a `CLAIM:<kind>` row of the graph's schema table that no listing
+reads, and gives it up once done, made or failed. While another session holds the turn it waits, for 60 seconds at most,
+then reads the store again, finding the item where the other session made it, and ensures it without its turn where the
+wait ran out, said at `INFO`. A claim older than 60 seconds, with no online build under way on the node table, is taken
+over at once, as its session ended without giving it up. An `ensure` that finds another session's build of the index
+under way waits for it and reads how it ended, rather than take the index as made or drop it as invalid, so a constraint is never reported `CREATED` or `ALREADY_MATCHING` over an index that isn't there,
+is still being built, or enforces nothing. Postgres can cancel one of two online builds on the same table as a deadlock;
+that `ensure` waits until no build is under way there and runs again, up to 3 times. An online build waits for each
+transaction older than it, so a `REPEATABLE READ` or `SERIALIZABLE` transaction left open holds it up until it ends.
+
+Each statement an `ensure` runs is run once, on every store, as drivine4j runs it: Drivine doesn't run it again where
+the store turns it away for another session's (a deadlock, a lock another session holds, FalkorDB's write in progress).
+What comes next is the schema planner's, the same in every Drivine library: it takes turns with another session and
+waits out its build, as above, and otherwise throws the store's error
+([#830](https://github.com/liberation-data/drivine/issues/830)).
 
 `ensure` returns a result whose `status` is:
 
@@ -49,10 +76,10 @@ it needs first.
 | `BLOCKED_BY_INDEX` | Constraints only, on Neo4j: a plain range index over the same label and properties is in the way of it, and is named in `index`. Nothing changed: `ensure(spec, sampleSize, true)` drops the index and makes the constraint, whose own index serves the same lookups. A key held more than once keeps the index, as a `VIOLATION`. |
 | `RECREATED` | From `recreate(spec)`: the old item dropped and the new one made. |
 
-A sample size of 0, as in `ensure(spec, 0)`, skips reading the data first, and a constraint the data breaks then throws
-the engine's refusal. FalkorDB doesn't refuse one: it builds it in the background and marks the build failed. Drivine then
-drops the failed constraint, which enforces nothing, and reads the data: a key held more than once is a `VIOLATION`, as in
-drivine4j, with an empty sample at sample size 0. A build that fails with no key held more than once throws. Once the
+The data is read once the engine refuses the constraint: a key held more than once is a `VIOLATION`, as in drivine4j,
+and a refusal no repeated key bears out is thrown. A sample size of 0, as in `ensure(spec, 0)`, still reads it, and gives
+a `VIOLATION` with an empty sample. FalkorDB doesn't refuse one: it builds it in the background and marks the build
+failed. Drivine then drops the failed constraint, which enforces nothing, and reads the data alike. A build that fails with no key held more than once throws. Once the
 data is clean, `ensure` makes the constraint. A constraint FalkorDB already lists as failed, or still under
 construction (another process's build, or an earlier run's), is not taken as `ALREADY_MATCHING`: one under construction
 is waited on, and matches once built, and a failed one is dropped and made again. `drop(spec)` also removes a constraint
@@ -94,6 +121,9 @@ export class PropositionNode {
 export class MessageNode { /* … */ }
 ```
 
+A field may carry several of these, as `id` does: each is made. A subclass that decorates an inherited field again
+replaces all of its superclass's declarations on it.
+
 `@RangeIndex({ ignoreCase: true })` and `@Unique({ ignoreCase: true })` on a `@CaseInsensitive` field are made over the
 lowercased copy a save keeps of it, so they serve `eqIgnoreCase` and refuse two values that differ only in case.
 Ensuring one fills the copies in first. See [Lookups That Ignore Case](05-object-manager.md#lookups-that-ignore-case).
@@ -124,10 +154,39 @@ Without Nest, enforce the schema yourself before the application serves:
 await new SchemaManager(graphObjectManagers, { catalogs: [/* … */] }).enforce();
 ```
 
-Catalogs merge, identical declarations count once, and conflicting ones for the same kind, label and properties fail
+A catalog's `items` give each declaration once, its indexes before its constraints, as drivine4j's catalogs give them,
+so that each library plans the same schema from the same declarations. Catalogs merge, identical declarations count
+once, and conflicting ones for the same kind, label and properties fail
 startup. A catalog applies to every database that supports schema, unless you narrow it:
 `.forDefaultDatabase()`, `.forDatabase('users')` or `.forDatabases('a', 'b')`. A named target is strict: an unknown
 database, or one without schema support, fails startup.
+
+**A fragment's `@NodeId` gets a range index.** Each save, and each load by id, finds its node by the `@NodeId` property
+under the fragment's primary label, and with no index over it a store reads every node of the label. So `fromFragments`
+gives each fragment with a `@NodeId` a range index over that property, after the indexes it declares, unless an item
+declared serves it: a range index over that property alone, or a uniqueness constraint over it alone, neither ignoring
+case, from any fragment of the catalog, or any other catalog (or item given to `ensure`) the `SchemaManager` applies on
+that database. It is an item like any other, made by `enforce` and listed in the owner's marker. Once made, it stays when
+a `@Unique` is later declared on the id (reported as an orphan of its owner), and on Neo4j it is in the way of that
+constraint (`BLOCKED_BY_INDEX`): enforce once with `replaceBlockingIndex: true`, or drop the index first. drivine4j and
+drivine-python give the same index, so a store indexed by one is up to date for the others. To go without it:
+
+- one fragment: `@NodeFragment({ labels: ['Person'], nodeIdIndex: false })` (of that class alone: a subclass is given
+  the index unless it says so too);
+- one catalog: `SchemaCatalog.fromFragments(...).withoutNodeIdIndexes()`;
+- every catalog a manager is given: `schema: { catalogs, indexNodeIds: false }`.
+
+A fragment never read into a `SchemaCatalog` gets none. A fragment whose `@NodeId` no index serves, under any of its
+labels, is warned of once per database, at WARN (set `DRIVINE_LOG_LEVEL=WARN` to see it), naming the label, the property
+and the fix, and the database where there is more than one: after an `enforce` (or `recreateAll`), from what it lists of
+the store, or, where no `SchemaManager` with a catalog is built, 30 seconds after the fragment's first use, unless a
+range index or uniqueness constraint over the `@NodeId` alone, not ignoring case, under one of its labels, was ensured
+by hand through `indexes` or `constraints` by then. A fragment
+some catalog was read from (with `fromFragments`, its default index on or off), or under whose labels some catalog has
+an item, is checked on the databases those catalogs are for, and on each database it is saved, loaded, counted,
+searched, deleted, related (`edges`) or grouped (`groups`) through a manager of, itself or in a view that holds it, from
+its first use there; any other fragment is checked on every database. The check never reads the store in a save, and
+never fails one.
 
 A vector index in a catalog over a fragment field that has no `@VectorIndex` fails too, naming the class, the field and
 the spec. Without the decorator FalkorDB stores the field as a plain list, and `loadNearest` finds no index for the
@@ -145,8 +204,9 @@ the default from target ES2022). A spec for a label no fragment maps, and one gi
 | `recreateOnDrift` | Destructive: replace an item whose shape drifted. |
 | `recreateOnStartup` | Destructive: drop and make every declared item on every startup. |
 | `replaceBlockingIndex` | Destructive: drop a plain index in the way of a uniqueness constraint (Neo4j) and make the constraint in its place. |
-| `violationSampleSize` | How many keys held more than once a violation reports, and how many of each one's nodes; 0 skips the check, though on FalkorDB a failed build is still checked, and is then a violation with an empty sample. Defaults to 10. |
+| `violationSampleSize` | How many keys held more than once a violation reports, and how many of each one's nodes; 0 reports none, though the data is still read to confirm a violation, which then has an empty sample. Defaults to 10. |
 | `enabled` | `false` skips the startup run; `SchemaManager` can still be injected. |
+| `indexNodeIds` | `false` applies the catalogs without the range index each fragment's `@NodeId` is given by default, leaving only what is declared. Defaults to `true`. |
 
 `SchemaManager` is injectable, to change the schema as the application runs: `enforce()` is safe to call again, and
 `recreateAll()` drops and remakes every declared item.

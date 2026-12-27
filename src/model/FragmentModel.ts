@@ -30,6 +30,11 @@ export interface FragmentModel extends FieldMapping {
     nodeIdField?: string;
     /** The name the node id is stored under: the field, unless it has a @GraphProperty. */
     nodeIdProperty?: string;
+    /**
+     * The `@NodeId` field's declared type, as TypeScript records it (`design:type`), where it records one: an id given as
+     * text is read as it on every store (see NodeIds).
+     */
+    nodeIdType?: Function;
     /** The field holding the node's labels beyond the fragment's own, if any. */
     nodeLabels?: NodeLabelsModel;
     /** The full-text indexes the fragment declares with @FullTextIndex, each by its graph properties. */
@@ -49,4 +54,12 @@ export interface FragmentModel extends FieldMapping {
      * a lowercased copy: see LowerCopies.
      */
     lowerCopied: string[];
+}
+
+/** A fragment with a `@NodeId`: what a grouped read's path key ends at, as its groups are ordered by the node's id. */
+export type IdentifiedFragment = FragmentModel & { nodeIdProperty: string };
+
+/** Whether `model` has a `@NodeId`. */
+export function isIdentified(model: FragmentModel): model is IdentifiedFragment {
+    return !!model.nodeIdProperty;
 }

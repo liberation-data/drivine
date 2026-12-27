@@ -1,5 +1,7 @@
 import { Direction } from '@/annotation/Metadata';
 import { Stamps } from '@/model/Stamps';
+import { heldKey, writeLayout } from '@/cypher/ValueLayout';
+import { SharedStore } from '@/cypher/SharedCypherCompiler';
 
 /** What a statement that carries out a plan gives back. */
 export type WriteReturns =
@@ -70,9 +72,20 @@ export class WritePlan {
     /** How many nodes the steps have saved or found, which is the number the next is given. */
     private nodes = 0;
 
-    /** The steps, as they are bound. */
+    /** The steps, in the order they were added: see {@link text} for how they are bound. */
     get plan(): Record<string, any>[] {
         return this.steps;
+    }
+
+    /**
+     * The steps as JSON text, as `store`'s layout holds each value they write and each id they find a node by: written by
+     * the shared module's `write` for the store (see writeLayout), as drivine4j's `WritePlan.bindings` writes them, so a
+     * value saved is held as one `CREATE` made (drivine-cypher-spec#329). A float the store's JSON holds as no number,
+     * Postgres's NaN and infinities and SQLite's NaN, is refused by name, with the message a `CREATE` given one is refused
+     * with.
+     */
+    text(store: SharedStore): string {
+        return writeLayout(this.steps, store);
     }
 
     /** The shapes the steps name, as they are bound: each `{labels, key}`, in the order the plan numbers them. */
@@ -83,12 +96,15 @@ export class WritePlan {
     /** The number of the shape a node of the labels, found by the property `key`, has: one number for one shape. */
     shape(labels: string[], key: string): number {
         const found = this.shapes.findIndex(
-            (it) => it.key === key && it.labels.length === labels.length && it.labels.every((l, i) => l === labels[i])
+            (it) =>
+                it.key === heldKey(key) &&
+                it.labels.length === labels.length &&
+                it.labels.every((l, i) => l === labels[i])
         );
         if (found >= 0) {
             return found;
         }
-        this.shapes.push({ labels: [...labels], key });
+        this.shapes.push({ labels: [...labels], key: heldKey(key) });
         return this.shapes.length - 1;
     }
 
@@ -139,10 +155,14 @@ export class WritePlan {
         return node;
     }
 
-    /** The step that finds the node of `shape` whose stored id is `storedId`, which must be there. */
-    ref(shape: number, storedId: string): number {
+    /**
+     * The step that finds the node of `shape` whose id is `id`, keyed within the plan by the text `storedId`, which must
+     * be there: found by `id` as the node holds it, as the store's write function finds a node (drivine4j's
+     * `WritePlan.ref`). A null `id` finds no node: it is sent as JSON's null, as a step that finds a node carries its id.
+     */
+    ref(shape: number, storedId: string, id: unknown): number {
         const node = this.nodes++;
-        this.add('ref', { r: node, s: shape, k: storedId });
+        this.add('ref', { r: node, s: shape, k: storedId, id: id ?? null });
         return node;
     }
 
@@ -173,7 +193,8 @@ export class WritePlan {
     /**
      * The step that removes the relationships of `type` in `direction` from `from` to the nodes of `shape` whose stored
      * ids are `ids`, or with `keep` to every one but those. With `remove`, a node left with no relationship on the
-     * field's side goes too, unless its id is among `held`.
+     * field's side goes too, unless its id is among `held`. `ids` and `held` are plan keys (see storedKey), which the
+     * store's write compares with each target's id read back as one (the module's `planKey`).
      */
     unlink(
         from: number,
@@ -203,13 +224,14 @@ export class WritePlan {
     }
 
     /**
-     * The step that writes `set` to the node of `shape` whose stored id is `storedId`, and removes `unset` from it, if
-     * the node is there. It makes no node. The node is returned under `index`, with whether the step changed it. It
+     * The step that writes `set` to the node of `shape` whose id is `id`, keyed within the plan by the text `storedId`,
+     * and removes `unset` from it, if the node is there: found by `id` as the node holds it, a null `id` finding none. It makes no node. The node is returned under `index`, with whether the step changed it. It
      * writes the lowercased copy of each of `lower` on a node it changed, as a `node` step does.
      */
     patch(
         shape: number,
         storedId: string,
+        id: unknown,
         index: string,
         set: Record<string, any>,
         unset: string[],
@@ -218,6 +240,7 @@ export class WritePlan {
         this.add('patch', {
             s: shape,
             k: storedId,
+            id: id ?? null,
             i: index,
             fresh: Stamps.fresh(),
             set: nonEmpty(set),
@@ -230,9 +253,28 @@ export class WritePlan {
     private add(op: string, fields: Record<string, any>): void {
         this.steps.push({
             op,
-            ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
+            ...Object.fromEntries(
+                Object.entries(fields)
+                    .filter(([, value]) => value !== undefined)
+                    .map(([name, value]) => [name, held(name, value)])
+            )
         });
     }
+}
+
+/**
+ * A step's field as the store layout holds it (drivine-cypher-spec#161), as drivine4j's plan writes it: the names of the
+ * properties it keys, removes, clears or lowercases escaped as their keys are held. The values it writes and the id it
+ * finds a node by are written in the layout with the whole plan (see WritePlan.text), each map's keys escaped there.
+ */
+function held(name: string, value: any): any {
+    if (name === 'key') {
+        return heldKey(value as string);
+    }
+    if (name === 'unset' || name === 'lower' || name === 'clear') {
+        return (value as string[]).map(heldKey);
+    }
+    return value;
 }
 
 /** The direction as a step writes it. */

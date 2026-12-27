@@ -17,6 +17,8 @@ import {
     GraphView,
     inDrivineContext,
     key,
+    max,
+    min,
     ModelRegistry,
     NodeFragment,
     NodeId,
@@ -119,6 +121,11 @@ async function rows(pm: PersistenceManager, sql: string, bindings: Record<string
     return pm.query(new QuerySpecification(sql).bind(bindings));
 }
 
+/** The names of the tables and indexes the graph's statements make, in order of name. */
+function made(graph: SqliteGraph): string[] {
+    return graph.ddl.flatMap((it) => /IF NOT EXISTS (\w+)/.exec(it)?.[1] ?? []).sort();
+}
+
 describe('a SQLite store', () => {
     let pm: PersistenceManager;
     let gom: StatelessGraphObjectManager;
@@ -139,18 +146,12 @@ describe('a SQLite store', () => {
     });
 
     describe('its file', () => {
-        it("should make the graph's tables on the first connection, as drivine4j makes them", async () => {
+        it("should make the graph's tables on the first connection, as the shared module makes them", async () => {
             const tables = await rows(
                 pm,
                 `SELECT name, sql FROM sqlite_master WHERE name LIKE 'drivine%' ORDER BY name`
             );
-            expect(tables.map((it) => it.name)).toEqual([
-                'drivine_edge',
-                'drivine_edge_dst',
-                'drivine_edge_src',
-                'drivine_node',
-                'drivine_schema'
-            ]);
+            expect(tables.map((it) => it.name)).toEqual(made(new SqliteGraph()));
             expect(tables.find((it) => it.name === 'drivine_node').sql).toEqual(
                 new SqliteGraph().ddl[0].replace(' IF NOT EXISTS', '')
             );
@@ -164,7 +165,9 @@ describe('a SQLite store', () => {
             );
             expect(await rows(pm, `SELECT name FROM sqlite_master WHERE name = 'tickets_node'`)).toEqual([]);
             expect(await other.count(Ticket)).toBe(0);
-            expect((await rows(pm, `SELECT name FROM sqlite_master WHERE name LIKE 'tickets_%'`)).length).toBe(5);
+            expect((await rows(pm, `SELECT name FROM sqlite_master WHERE name LIKE 'tickets_%'`)).length).toBe(
+                made(new SqliteGraph('tickets')).length
+            );
         });
 
         it('should make the tables once when many connections first ask for them together', async () => {
@@ -172,8 +175,8 @@ describe('a SQLite store', () => {
             await Promise.all(
                 Array.from({ length: 8 }, async () => racing.query(new QuerySpecification('SELECT 1 AS one')))
             );
-            const made = new SqliteGraph('race');
-            expect((await rows(racing, made.made))[0].made).toBe(5);
+            const race = new SqliteGraph('race');
+            expect((await rows(racing, race.made))[0].made).toBe(race.ddl.length);
         });
 
         it('should open each connection writing ahead to a log and keeping foreign keys', async () => {
@@ -289,7 +292,7 @@ describe('a SQLite store', () => {
             expect((await gom.load(Ticket, 't1'))!.stamp).not.toEqual(stamp);
         });
 
-        it('should order groups by a key as Postgres orders jsonb: a text, a number, a boolean, and no value last', async () => {
+        it('should order groups by a key as Cypher orders it: a text, a boolean, a number, and no value last', async () => {
             for (const props of [
                 { title: 'b' },
                 { title: true },
@@ -313,9 +316,60 @@ describe('a SQLite store', () => {
                         orderBy: [['title', direction]]
                     })
                 ).map((it: any) => it.title);
-            // A boolean after a number, false before true, as jsonb orders them.
-            expect(await titles('asc')).toEqual(['a', 'b', 9, 10, false, true, undefined]);
-            expect(await titles('desc')).toEqual([undefined, true, false, 10, 9, 'b', 'a']);
+            // A boolean before a number, false before true, as Cypher orders them (drivine4j's SqliteSelect.groups).
+            expect(await titles('asc')).toEqual(['a', 'b', false, true, 9, 10, undefined]);
+            expect(await titles('desc')).toEqual([undefined, 10, 9, true, false, 'b', 'a']);
+        });
+
+        it('should order groups by a date key by its moment, and give a least and greatest text and date as text', async () => {
+            // A date as the tag a save writes, its text first: by its text, `.5Z` would sort before `Z`, and the offset
+            // last.
+            const tags = [
+                ['2024-01-01T00:00:00.5Z', '10000020240101000000500000000064800'],
+                ['2024-01-01T00:00:00Z', '10000020240101000000000000000064800'],
+                ['2024-01-01T01:00:00+02:00', '10000020231231230000000000000072000']
+            ];
+            for (const [i, [v, sorted]] of tags.entries()) {
+                await pm.execute(
+                    new QuerySpecification(
+                        `INSERT INTO drivine_node (labels, props) VALUES ('["SqliteStore","Moment"]', $props)`
+                    ).bind({ props: JSON.stringify({ id: `m${i}`, at: { $t: 'datetime', v, s: sorted } }) })
+                );
+            }
+            const ids = async (direction: 'asc' | 'desc'): Promise<unknown[]> =>
+                (
+                    await gom.groups.load(Moment, {
+                        keys: { at: key('at') },
+                        aggregates: { id: min('id') },
+                        orderBy: [['at', direction]]
+                    })
+                ).map((it: any) => it.id);
+            expect(await ids('asc')).toEqual(['m2', 'm1', 'm0']);
+            expect(await ids('desc')).toEqual(['m0', 'm1', 'm2']);
+            await gom.saveAll([
+                ticket('t1', { priority: 1, title: 'pear', openedAt: new Date('2026-03-01T00:00:00.000Z') }),
+                ticket('t2', { priority: 1, title: 'apple', openedAt: new Date('2026-01-01T00:00:00.000Z') }),
+                ticket('t3', { priority: 1, title: 'quince', openedAt: new Date('2026-02-01T00:00:00.000Z') })
+            ]);
+            expect(
+                await gom.groups.load(Ticket, {
+                    keys: { priority: key('priority') },
+                    aggregates: {
+                        first: min('title'),
+                        last: max('title'),
+                        earliest: min('openedAt'),
+                        latest: max('openedAt')
+                    }
+                })
+            ).toEqual([
+                {
+                    priority: 1,
+                    first: 'apple',
+                    last: 'quince',
+                    earliest: '2026-01-01T00:00:00Z',
+                    latest: '2026-03-01T00:00:00Z'
+                }
+            ]);
         });
 
         it('should find a node by a whole number id, which node:sqlite binds as a real', async () => {
@@ -325,17 +379,36 @@ describe('a SQLite store', () => {
             expect(await gom.count(Seat)).toBe(0);
         });
 
-        it('should store a moment as ISO text', async () => {
+        it('should store a moment as its tag, as the module writes it in store layout 2', async () => {
             const openedAt = new Date('2026-11-02T10:30:00.123Z');
             await gom.save(ticket('t1', { openedAt }));
             const [row] = await rows(
                 pm,
-                `SELECT props ->> 'openedAt' AS at FROM drivine_node WHERE props ->> 'id' = 't1'`
+                `SELECT props -> 'openedAt' AS at FROM drivine_node WHERE props ->> 'id' = 't1'`
             );
-            expect(row.at).toEqual('2026-11-02T10:30:00.123Z');
+            expect(JSON.parse(row.at)).toEqual({
+                $t: 'datetime',
+                v: '2026-11-02T10:30:00.123Z',
+                s: '10000020261102103000123000000064800'
+            });
+            // Read back as its text, as a save of a moment was before layout 2: TypeScript records no type of the field,
+            // so it isn't known to be a Date (#807).
+            expect((await gom.load(Ticket, 't1'))!.openedAt).toEqual('2026-11-02T10:30:00.123Z');
         });
 
-        it('should compare, seek and patch a boolean and a date as a save stores them: as JSON text', async () => {
+        it("should find a name ignoring case by the module's drivine_lower on both sides, not JavaScript's lowering (#991)", async () => {
+            // U+A7CE, which JavaScript's Unicode lowers and the module's drivine_lower leaves as it is.
+            expect('\uA7CE'.toLowerCase()).not.toEqual('\uA7CE');
+            await gom.save(Object.assign(new Cafe(), { id: 'c1', name: '\uA7CEx Café' }));
+            const found = async (where: (q: any) => any): Promise<string[]> =>
+                (await gom.loadAll(Cafe, (q) => ({ where: where(q) }))).map((it) => it.id);
+            expect(await found((q) => q.name.eqIgnoreCase('\uA7CEX CAFÉ'))).toEqual(['c1']);
+            expect(await found((q) => q.name.containsIgnoreCase('\uA7CEX'))).toEqual(['c1']);
+        });
+
+        // The DSL's filters, seeks and orders are the module's fragments (drivine-cypher-spec#235), which compare a
+        // date by the tag layout 2 holds it as (#771).
+        it('should compare, seek and patch a boolean and a date as a save stores them', async () => {
             const first = new Date('2026-01-01T00:00:00.000Z');
             const second = new Date('2026-02-01T00:00:00.000Z');
             const moment = (id: string, fields: Partial<Moment>): Moment =>
@@ -380,8 +453,20 @@ describe('a SQLite store', () => {
             expect(await patched((q: any) => q.open.in([true]))).toBe(true);
             expect(await patched((q: any) => q.days.hasItem(first))).toBe(true);
             expect(await patched((q: any) => q.open.eq(false))).toBe(false);
-            expect(await patched('n.at = $when', { when: first })).toBe(true);
             expect(await patched('n.open = $open', { open: true })).toBe(true);
+        });
+
+        // Held: a raw where is SQL, not the query DSL, so the module's fragments don't write it. `n.at` reads the
+        // property's JSON, which layout 2 holds a date as the tag of, and the date is written in as its ISO text, so the
+        // two are never equal. The DSL's `q.at.eq(first)` above compares them; a raw where that compares a date needs
+        // a way of its own to read the tag.
+        it.failing('should compare a date in a raw where, n.at = $when, as a save stores it', async () => {
+            const first = new Date('2026-01-01T00:00:00.000Z');
+            await gom.save(Object.assign(new Moment(), { id: 'm1', at: first }));
+            expect(
+                (await gom.patch(Moment, 'm1', { set: { count: 3 }, where: 'n.at = $when', bindings: { when: first } }))
+                    .applied
+            ).toBe(true);
         });
 
         it('should mint the store identity once, as a node of the graph', async () => {
@@ -852,7 +937,7 @@ describe('a SQLite store', () => {
 
         it('should make a range index the planner reads a filter on the property and the label through', async () => {
             await gom.indexes.ensure(spec);
-            const name = new SqliteGraph().objectName('ix', ['SqliteStore', 'title']);
+            const name = new SqliteGraph().objectName('ix2', ['SqliteStore', 'title']);
             const statement = backendFor(DatabaseType.SQLITE).loadAllFragments(
                 new ModelRegistry().fragment(Ticket),
                 backendFor(DatabaseType.SQLITE).written("n.title = 'Crash'")
@@ -877,7 +962,7 @@ describe('a SQLite store', () => {
             ).rejects.toThrow(/UNIQUE constraint failed/);
         });
 
-        it('should record a vector and a full-text index, which a search reads every node for', async () => {
+        it("should record a vector index, which a search reads every node for, and make a full-text index's FTS5 table", async () => {
             await gom.indexes.ensure(vectorIndex('Doc', 'embedding', 3));
             await gom.indexes.ensure(fullTextIndex('Doc', 'body'));
             const listed = [...(await gom.indexes.list('VECTOR')), ...(await gom.indexes.list('FULLTEXT'))];
@@ -1020,21 +1105,23 @@ describe('a SQLite store', () => {
                 expect(
                     await cypher(`${nan} RETURN [p IN [p], p IN [p, null], 1 IN [p, null], 1 IN [p], p IN [1.0, null]]`)
                 ).toEqual([[false, null, null, false, null]]);
+                // NaN compared with a number is false, as in Neo4j, not null.
                 expect(
                     await cypher(`${nan} RETURN [[p] = [p], [[p]] = [[p]], [p] IN [[p]], p = p, p <> p, p < 1, p > 1]`)
-                ).toEqual([[false, false, false, false, true, null, null]]);
+                ).toEqual([[false, false, false, false, true, false, false]]);
             });
 
-            it('should take a map written exactly as SQLite writes NaN for NaN, as drivine4j does, and no other', async () => {
-                // SQLite's JSON holds NaN as this map, so a map a statement writes so is NaN too: only on SQLite.
+            it("should tell a map of a user's own keyed as SQLite writes NaN from NaN, as layout 2 holds its key escaped", async () => {
+                // SQLite's JSON holds NaN as {"$numberDouble": "NaN"}; a map a statement makes holds its key escaped, as
+                // $$numberDouble, so it is read back as the map it is, beside NaN worked out, as on the other stores.
                 expect(
                     await cypher(
-                        "RETURN [{`$numberDouble`: 'NaN'}, {`$numberDouble`: 'NaN', b: 1}, {`$numberDouble`: '2.0'}]"
+                        "RETURN [{`$numberDouble`: 'NaN'}, {`$numberDouble`: 'NaN', b: 1}, {`$numberDouble`: '2.0'}, 0.0 / 0.0]"
                     )
-                ).toEqual([[NaN, { $numberDouble: 'NaN', b: 1 }, { $numberDouble: '2.0' }]]);
-                expect(
-                    await cypher("WITH {`$numberDouble`: 'NaN'} AS m RETURN [m = m, [m] = [m], m + 1, m <> m]")
-                ).toEqual([[false, false, NaN, true]]);
+                ).toEqual([[{ $numberDouble: 'NaN' }, { $numberDouble: 'NaN', b: 1 }, { $numberDouble: '2.0' }, NaN]]);
+                expect(await cypher("WITH {`$numberDouble`: 'NaN'} AS m RETURN [m = m, [m] = [m], m <> m]")).toEqual([
+                    [true, true, false]
+                ]);
             });
 
             it('should read NaN as such in the rows of a statement of JSON rows where its text holds the map', async () => {

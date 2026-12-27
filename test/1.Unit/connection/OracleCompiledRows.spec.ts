@@ -1,3 +1,4 @@
+import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedProperties';
 import { OracleConnection } from '@/connection/oracle/OracleConnection';
 import { OracleResultMapper } from '@/connection/oracle/OracleResultMapper';
 import { QuerySpecification } from '@/query/QuerySpecification';
@@ -35,6 +36,10 @@ const EACH = { implicitResults: [[{ RESULT: 1 }, { RESULT: { a: [2, 'x'] } }, { 
  * name (liberation-data/drivine#673).
  */
 describe('The rows of a compiled Oracle write', () => {
+    // What the catalog lists of the graph's labelled indexes is read apart (see OracleIndexedProperties): none here.
+    beforeEach(() => jest.spyOn(OracleIndexedProperties, 'of').mockResolvedValue([]));
+    afterEach(() => jest.restoreAllMocks());
+
     it("should read 'one' as the items of the one row's rows:json", async () => {
         expect(await compiledAs(connection(session(ONE)), block('one'))).toEqual([1, { a: [2, 'x'] }, null]);
     });
@@ -127,5 +132,67 @@ describe('The rows of a compiled Oracle write', () => {
         const sql = new QuerySpecification('BEGIN NULL; END;');
         expect(await connection(session(ONE)).query(sql)).toEqual([[1, { a: [2, 'x'] }, null]]);
         expect(await connection(session(EACH)).query(sql)).toEqual([1, { a: [2, 'x'] }, null]);
+    });
+});
+
+/**
+ * The object manager's own statements' rows on Oracle, a JSON column the driver hands over parsed: read in the store
+ * layout, as on Postgres and SQLite, so a load gives a date back as its text and a key that begins with `$` as it was.
+ */
+describe("The object manager's own rows on Oracle", () => {
+    const own = (text: string): QuerySpecification<unknown> => new QuerySpecification(text).exactIntegers();
+    const tag = { $t: 'datetime', v: '2026-11-02T10:30:00.123Z', s: '10000020261102103000123000000064800' };
+
+    it('should read a tag as its text and an escaped key as it was, in a row and in an implicit result', async () => {
+        const props = { at: tag, $$k: { $$j: [tag, -0, 2.5] }, n: 1, s: '$5' };
+        const read = {
+            at: '2026-11-02T10:30:00.123Z',
+            $k: { $j: ['2026-11-02T10:30:00.123Z', -0, 2.5] },
+            n: 1,
+            s: '$5'
+        };
+        expect(
+            await connection(session({ rows: [{ result: { props, labels: ['T'] } }] })).query(own('SELECT 1'))
+        ).toEqual([{ props: read, labels: ['T'] }]);
+        const [row] = (await connection(session({ rows: [{ result: { props } }] })).query(own('SELECT 1'))) as any[];
+        expect(Object.is(row.props.$k.$j[1], -0)).toBe(true);
+        expect(
+            await connection(session({ implicitResults: [[{ 'result:json': JSON.stringify({ props }) }]] })).query(
+                own('BEGIN NULL; END;')
+            )
+        ).toEqual([{ props: { ...read, $k: { $j: ['2026-11-02T10:30:00.123Z', 0, 2.5] } } }]);
+    });
+
+    it('should read a <name>:json column of a row from its extended JSON text, as the held properties are', async () => {
+        const text = `{"at":${JSON.stringify(
+            tag
+        )},"f":{"$numberDouble":2},"d":{"$numberDouble":2.5},"x":{"$numberDouble":"Nan"},"big":9007199254740993,"$$k":{"$$numberDouble":1},"n":2}`;
+        const [held] = (await connection(session({ rows: [{ 'props:json': text }] })).query(own('SELECT 1'))) as any[];
+        // A whole number past 2^53 keeps its digits as a bigint, the precision #908 lost when the driver decoded it.
+        expect(held).toEqual({
+            at: '2026-11-02T10:30:00.123Z',
+            f: 2,
+            d: 2.5,
+            x: NaN,
+            big: BigInt('9007199254740993'),
+            $k: { $numberDouble: 1 },
+            n: 2
+        });
+        expect(await connection(session({ rows: [{ 'props:json': null }] })).query(own('SELECT 1'))).toEqual([null]);
+    });
+
+    it('should name a <name>:json column <name>, beside a column read as the object the driver gives', async () => {
+        // Two columns, so the row is kept as a record: the :json one named without its suffix, the other read as it is.
+        const rows = [{ 'props:json': '{"big":9007199254740993}', labels: ['T'] }];
+        expect(await connection(session({ rows })).query(own('SELECT 1'))).toEqual([
+            { props: { big: BigInt('9007199254740993') }, labels: ['T'] }
+        ]);
+    });
+
+    it("should hand back a user's own SQL as the driver gives it", async () => {
+        const rows = [{ result: { at: tag, $$k: 1 } }];
+        expect(await connection(session({ rows })).query(new QuerySpecification('SELECT 1'))).toEqual([
+            { at: tag, $$k: 1 }
+        ]);
     });
 });

@@ -9,18 +9,20 @@ import { DrivineLogger } from '@/logger';
 import { ensuringGraph, JSON_ROWS, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { SqliteSpecCompiler } from '@/connection/sqlite/SqliteSpecCompiler';
 import { SqliteCursor } from '@/connection/sqlite/SqliteCursor';
+import { readVectorIndexes, searchesVectors } from '@/backend/sqlite/SqliteVectorIndexes';
 import {
     refuseCompiledCypherOn,
+    sqliteContended,
     SqliteDatabase,
     SqliteValue,
     sqliteVersionOf,
     waitingOutLocks
 } from '@/connection/sqlite/SqliteDriver';
+import type { SearchCatchUp } from '@/backend/GraphStatement';
 import { compiledSpecification } from '@/cypher/CompiledSpecification';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
-import { NAN_KEY, NAN_TEXT, NAN_VALUE } from '@/connection/sqlite/SqliteCypherValues';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
-import { parseExactIntegers } from '@/utils/ExactIntegers';
+import { readLayout, readLayoutAfter } from '@/cypher/ValueLayout';
 
 /** How long a transaction may hold the file's write lock before its end is warned of: drivine4j's five seconds. */
 export const LONG_LOCK_MILLIS = 5_000;
@@ -41,6 +43,8 @@ export const LONG_LOCK_MILLIS = 5_000;
  * - The graph's `ensuring` text, many statements, makes the store when it is not all there (see SqliteGraph).
  * - A Cypher statement is refused on a SQLite before 3.53.2, where compiled Cypher is wrong or refused (see
  *   refuseCompiledCypherOn); plain SQL runs all the same.
+ * - A search that reads an index's side table, a full-text index's FTS5 table or a vector index's packed embeddings,
+ *   catches the table up first, its check, catch-up and read in one snapshot (see searched); a cursor reads without it.
  */
 export class SqliteConnection implements Connection {
     private readonly logger = new DrivineLogger(SqliteConnection.name);
@@ -76,7 +80,7 @@ export class SqliteConnection implements Connection {
 
     async query<T>(spec: QuerySpecification<T>): Promise<any[]> {
         const given = spec.finalizedCopy('SQL');
-        const cypher = given.statement.language === 'CYPHER' ? this.compiled(given) : undefined;
+        const cypher = given.statement.language === 'CYPHER' ? await this.compiled(given) : undefined;
         const finalizedSpec = cypher ?? given;
         const ensuring = ensuringGraph(finalizedSpec.statement.text);
         if (ensuring) {
@@ -85,9 +89,12 @@ export class SqliteConnection implements Connection {
         }
         const compiled = new SqliteSpecCompiler(finalizedSpec).compile();
         const hrStart = timerStart();
-        const rows = await this.waitingOutLocks(() =>
-            this.db.prepare(compiled.statement).all(...bound(compiled.parameters))
-        );
+        const catchUp = cypher ? undefined : finalizedSpec._searchCatchUp;
+        const rows = catchUp
+            ? await this.searched(compiled, catchUp, () =>
+                  catchUp.without ? new SqliteSpecCompiler(replanned(finalizedSpec)).compile() : compiled
+              )
+            : await this.waitingOutLocks(() => this.db.prepare(compiled.statement).all(...bound(compiled.parameters)));
         new StatementLogger(this.sessionId()).log(spec, hrStart);
         // Read into arrays of this realm: the driver's are its own, which a test's deep equality tells apart.
         // A whole number past 2^53 in a JSON row, compiled Cypher's or the object manager's own, is kept as a bigint (#741).
@@ -98,7 +105,12 @@ export class SqliteConnection implements Connection {
 
     async openCursor<T>(spec: CursorSpecification<T>): Promise<SqliteCursor<T>> {
         const finalizedSpec = spec.finalizedCopy('SQL');
-        const compiled = new SqliteSpecCompiler(finalizedSpec).compile();
+        // A cursor's statement isn't run by `searched`, which catches a side table up first: a full-text search that would
+        // read its FTS5 table is opened as the plan that reads no part of it, and a vector search as it is, each as a search
+        // that can't catch up is run, slower but never stale.
+        const compiled = new SqliteSpecCompiler(
+            finalizedSpec._searchCatchUp?.without ? replanned(finalizedSpec) : finalizedSpec
+        ).compile();
         const rows = this.db.prepare(compiled.statement).iterate(...bound(compiled.parameters));
         const json = compiled.statement.startsWith(JSON_ROWS);
         const cursor = new SqliteCursor<T>(
@@ -166,10 +178,25 @@ export class SqliteConnection implements Connection {
     /**
      * The Cypher statement of `spec` compiled to SQL over the graph's tables, as a specification of that SQL, which opens
      * with `/* drivine:json *\/`: each of its text values is JSON. Refused on a SQLite before 3.53.2.
+     *
+     * A statement that may search a vector index by name, `db.index.vector.queryNodes`, is compiled knowing the graph's
+     * vector indexes and their side tables, read from its catalog on this connection as they are now (see
+     * SqliteVectorIndexes); any other reads nothing. The compiled search reads each node queued since its side table was
+     * caught up by its JSON, so it runs as it is, needing no catch-up.
      */
-    private compiled<T>(spec: QuerySpecification<T>): QuerySpecification<T> {
+    private async compiled<T>(spec: QuerySpecification<T>): Promise<QuerySpecification<T>> {
         refuseCompiledCypherOn(this.sqlite);
-        const compiled = compiledSpecification(spec, new SharedCypherCompiler('sqlite', { name: this.graph })).spec;
+        const vectors = searchesVectors(spec.statement.text)
+            ? await this.waitingOutLocks(() => readVectorIndexes(this.db, new SqliteGraph(this.graph).catalog))
+            : undefined;
+        const compiled = compiledSpecification(
+            spec,
+            new SharedCypherCompiler('sqlite', {
+                name: this.graph,
+                vectorIndexes: vectors?.indexes,
+                vectorTables: vectors?.tables
+            })
+        ).spec;
         return Object.freeze(
             new QuerySpecification<T>()
                 .withStatement({ text: `${JSON_ROWS}\n${compiled.statement.text}`, language: 'SQL' })
@@ -199,6 +226,94 @@ export class SqliteConnection implements Connection {
     }
 
     /**
+     * The rows of a search that reads an index's side table, a full-text index's FTS5 table or a vector index's packed
+     * embeddings, the table caught up first, as the shared module's plan asks (liberation-data/drivine-cypher-spec#834):
+     * `behind`, a read, says whether the node table's triggers have queued a node the table doesn't hold yet, and only
+     * then is the catch-up run, then the search. A statement that
+     * writes takes the file's write lock even where it writes nothing, so a catch-up run before every search would make
+     * each search a writer.
+     *
+     * All three read one snapshot of the file: they run in a transaction of the search's own, begun deferred before
+     * `behind` is read, or, within a caller's transaction, under a savepoint of the search's own. Run apart, `behind` and
+     * the search could read two states: a write landing between them that changes nothing a search reads still has a
+     * trigger take its node out of the side table (and, of an FTS5 table, move the label's figures), and the search would
+     * miss a node the write never changed. So a node written after `behind` read the file isn't found by this search, nor half read; the
+     * next one finds it.
+     *
+     * The catch-up asks for the write lock without waiting for it (see caughtUp). Where it can't write (see cannotWrite),
+     * it is undone and `without()` is run in its place in the same snapshot: a full-text search planned with no FTS5 table,
+     * which reads no part of the index, or a vector search as it is, which reads each node queued since by its JSON:
+     * slower, not stalled, and never stale. A caller's transaction goes on as it was.
+     * Where SQLite itself ended the transaction as the catch-up failed, the search's own is begun again and `without()`
+     * read in it, in one snapshot of its own; a caller's transaction SQLite ended is gone, and the
+     * failure is raised, so as not to hide that. Any other failure undoes the search's transaction or savepoint, and is
+     * raised. Inside a caller's transaction, which Drivine begins `IMMEDIATE`, only a connection that can't write or
+     * `SQLITE_LOCKED` can stop the catch-up.
+     */
+    private async searched(
+        compiled: { statement: string; parameters: Record<string, SqliteValue> | SqliteValue[] },
+        catchUp: SearchCatchUp,
+        without: () => { statement: string; parameters: Record<string, SqliteValue> | SqliteValue[] }
+    ): Promise<Record<string, SqliteValue>[]> {
+        const run = (it: typeof compiled): Record<string, SqliteValue>[] =>
+            this.db.prepare(it.statement).all(...bound(it.parameters));
+        if (this.inTransaction || this.db.isTransaction === true) {
+            this.db.exec(`SAVEPOINT ${SEARCH_SAVEPOINT}`);
+            try {
+                const rows = this.inOneSnapshot(catchUp, run, compiled, without, false);
+                this.db.exec(`RELEASE ${SEARCH_SAVEPOINT}`);
+                return rows;
+            } catch (e) {
+                // A failure SQLite rolls the whole transaction back for, as a full disk, leaves no savepoint to undo.
+                undone(this.db, SEARCH_SAVEPOINT);
+                throw e;
+            }
+        }
+        // Only the read of the snapshot, or its commit, waits for a lock, which a write-ahead log seldom has it do; each
+        // try is a transaction of its own, rolled back before the next.
+        return waitingOutLocks(() => {
+            this.db.exec('BEGIN DEFERRED');
+            try {
+                const rows = this.inOneSnapshot(catchUp, run, compiled, without, true);
+                this.db.exec('COMMIT');
+                return rows;
+            } catch (e) {
+                rolledBack(this.db);
+                throw e;
+            }
+        }, this.busyTimeoutMillis);
+    }
+
+    /** `searched`'s check, catch-up and search, in the transaction or savepoint it opened, its `own` or not. */
+    private inOneSnapshot<C>(
+        catchUp: SearchCatchUp,
+        run: (it: C) => Record<string, SqliteValue>[],
+        compiled: C,
+        without: () => C,
+        own: boolean
+    ): Record<string, SqliteValue>[] {
+        if (!Number(Object.values(this.db.prepare(catchUp.behind).get() ?? {})[0] ?? 0)) {
+            return run(compiled);
+        }
+        const failure = caughtUp(this.db, catchUp.statements);
+        if (failure === undefined) {
+            return run(compiled);
+        }
+        if (!cannotWrite(failure.cause) || (failure.ended && !own)) {
+            throw failure.cause;
+        }
+        if (failure.ended) {
+            // SQLite ended the search's own transaction: `without()` reads in a new one, which `searched` commits.
+            this.db.exec('BEGIN DEFERRED');
+        }
+        this.logger.debug(
+            `A search index's catch-up couldn't write (${(failure.cause as Error)?.message}); the search runs ` +
+                'without it.'
+        );
+        return run(without());
+    }
+
+    /**
      * Runs `statement`, again after a pause while SQLite turns it away because another connection holds the file's
      * lock, until the busy timeout has passed (see waitingOutLocks). Inside a transaction the lock is this connection's,
      * and nothing waits.
@@ -208,10 +323,118 @@ export class SqliteConnection implements Connection {
     }
 }
 
+/** The savepoint a search that reads an index's side table runs under in a caller's transaction (see searched). */
+const SEARCH_SAVEPOINT = 'drivine_fts_search';
+
+/** The savepoint a search index's catch-up runs under, so one turned away is undone (see caughtUp). */
+const CATCH_UP_SAVEPOINT = 'drivine_fts_catch_up';
+
+/** SQLite's primary result codes for a locked file, a locked table and a file the connection may not write. */
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+const SQLITE_READONLY = 8;
+
+/** A catch-up that failed: what failed it, and whether SQLite ended the transaction it ran in as it did. */
+interface CatchUpFailure {
+    cause: unknown;
+    ended: boolean;
+}
+
+/**
+ * `statements` run under a savepoint of their own, taking the write lock without waiting for it: a busy timeout of 0
+ * for the catch-up alone, as each of Drivine's connections has (it waits for a lock by trying again, see
+ * waitingOutLocks), set and put back where a caller's statement set another. Undone where a statement fails, and the
+ * failure given back; undefined where it caught the table up.
+ */
+function caughtUp(db: SqliteDatabase, statements: string[]): CatchUpFailure | undefined {
+    db.exec(`SAVEPOINT ${CATCH_UP_SAVEPOINT}`);
+    const timeout = Number(Object.values(db.prepare('PRAGMA busy_timeout').get() ?? {})[0] ?? 0);
+    try {
+        if (timeout !== 0) {
+            db.exec('PRAGMA busy_timeout = 0');
+        }
+        try {
+            statements.forEach((it) => db.prepare(it).run());
+        } finally {
+            if (timeout !== 0) {
+                db.exec(`PRAGMA busy_timeout = ${timeout}`);
+            }
+        }
+    } catch (cause) {
+        return { cause, ended: !undone(db, CATCH_UP_SAVEPOINT) };
+    }
+    db.exec(`RELEASE ${CATCH_UP_SAVEPOINT}`);
+    return undefined;
+}
+
+/**
+ * Whether a catch-up failed because it can't write: a connection that may not write the file (`SQLITE_READONLY`),
+ * another holding the file's lock or a table (`SQLITE_BUSY`, `SQLITE_LOCKED`), or a snapshot of the file that is no
+ * longer its latest (`SQLITE_BUSY_SNAPSHOT`, whose primary code is `SQLITE_BUSY`). Told by the error's extended code,
+ * whose low byte is the primary code, or by its message where it has lost its code.
+ */
+function cannotWrite(failure: any): boolean {
+    if (typeof failure?.errcode === 'number') {
+        const code = failure.errcode & 0xff;
+        return code === SQLITE_BUSY || code === SQLITE_LOCKED || code === SQLITE_READONLY;
+    }
+    return sqliteContended(failure) || /attempt to write a readonly database/.test(failure?.message ?? '');
+}
+
+/**
+ * What was done since `savepoint` began undone, and the savepoint ended, so the transaction it is in goes on. False where
+ * there is no such savepoint, as SQLite ended the transaction it was in.
+ */
+function undone(db: SqliteDatabase, savepoint: string): boolean {
+    if (db.isTransaction === false) {
+        return false;
+    }
+    try {
+        db.exec(`ROLLBACK TO ${savepoint}`);
+        db.exec(`RELEASE ${savepoint}`);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** Rolls back the transaction open on `db`, where SQLite hasn't already: the failure that ended it is the one to give. */
+function rolledBack(db: SqliteDatabase): void {
+    try {
+        db.exec('ROLLBACK');
+    } catch {
+        // No transaction is active: SQLite rolled it back itself.
+    }
+}
+
+/**
+ * The full-text search `spec` planned with no FTS5 table (its catch-up's `without`), with its values: the caller's and
+ * the view's, which the search planned again binds alike, and its own.
+ */
+function replanned<T>(spec: QuerySpecification<T>): QuerySpecification<T> {
+    const without = spec._searchCatchUp!.without!();
+    return new QuerySpecification<T>()
+        .withStatement({ text: without.text, language: 'SQL' })
+        .skip(spec._skip)
+        .limit(spec._limit)
+        .bind({ ...(spec.parameters as Record<string, any>), ...without.bindings })
+        .addPostProcessors(...spec.postProcessors);
+}
+
 /** The values a statement is run with: a list in turn, names as one map. */
 function bound(parameters: Record<string, SqliteValue> | SqliteValue[]): any[] {
     return Array.isArray(parameters) ? parameters : [parameters];
 }
+
+/**
+ * NaN as SQLite's JSON text writes it, where its JSON holds no NaN: the map drivine4j's statements given NaN write, and
+ * the one map that is NaN.
+ */
+const NAN_TEXT = '{"$numberDouble":"NaN"}';
+
+/** The key and the value of the map that is NaN: see {@link NAN_TEXT}. */
+const NAN_KEY = '$numberDouble';
+const NAN_VALUE = 'NaN';
 
 /**
  * A row whose text values are each JSON, as the values they are: NaN, which SQLite's JSON writes as {@link NAN_TEXT}, read
@@ -228,11 +451,12 @@ function jsonRow(row: Record<string, SqliteValue>): Record<string, any> {
  * The JSON `text` as the value it is, a whole number past 2^53 a `bigint` of its digits (see parseExactIntegers), as
  * compiled Cypher's and the object manager's own rows are (#735, #741), and each map of {@link NAN_TEXT} in it NaN where the text holds one. A text value
  * that holds those characters holds each quote escaped, so only a map holds them: the look is a cheap pass over a row
- * that holds no NaN, which most do, and {@link withNaN} takes only the exact map.
+ * that holds no NaN, which most do, and {@link withNaN} takes only the exact map. The column is read in the store layout
+ * (see readLayout).
  */
 function jsonValue(text: string): any {
-    const value = parseExactIntegers(text);
-    return text.includes(NAN_TEXT) ? withNaN(value) : value;
+    // NaN's map read on the column as SQLite wrote it, where a map of the user's with that key holds it escaped.
+    return text.includes(NAN_TEXT) ? readLayoutAfter(text, withNaN) : readLayout(text);
 }
 
 /** `value` with each map in it, at any depth, that is exactly NaN's, `{"$numberDouble": "NaN"}`, NaN. */

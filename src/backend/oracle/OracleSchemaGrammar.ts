@@ -1,9 +1,17 @@
+import { heldKey } from '@/cypher/ValueLayout';
 import { drivine4jStep, hasLabels, jsonKey, labelledValue, OracleGraph, sqlText } from '@/backend/oracle/OracleGraph';
 import { OracleSideTable } from '@/backend/oracle/OracleSideTable';
 import { aliasesJson, CATALOG_KINDS, catalogProperties, catalogRecord, withAliases } from '@/backend/sql/SqlCatalog';
 import { SchemaSpec } from '@/schema/SchemaCatalog';
 import { SchemaGrammar, SchemaItem } from '@/schema/SchemaGrammar';
-import { catalogEntries, LOWER_COPY_KIND, LowerCopyStatements } from '@/schema/LowerCopyCatalog';
+import {
+    catalogEntries,
+    LOWER_COPY_KIND,
+    LowerCopyStatements,
+    LOWERING_KEY,
+    LOWERING_STAMP
+} from '@/schema/LowerCopyCatalog';
+import { oracleLowering } from '@/backend/StoreStatements';
 import { LowerCopies } from '@/model/LowerCopies';
 import {
     FullTextIndexSpec,
@@ -103,8 +111,16 @@ END;`;
 }
 
 /**
- * Indexes and constraints on Oracle, made and recorded as drivine4j makes and records them, so a store's schema is one
- * whichever library made it. A property is a path into the JSON column `props`, so each index is over an expression:
+ * Indexes and constraints on Oracle as Drivine 5.0 made and recorded them, in store layout 1.
+ *
+ * No manager runs these statements now. Since layout 2 an index or a constraint is made, listed and dropped by the shared
+ * module's schema plan (SchemaPlan), with drivine4j's statements, byte for byte, over each property's class and key and
+ * under layout 2's names (`<graph>_ix2_…`, `<graph>_lx2_…`, `<graph>_uq2_…`); `OracleSchemaDdl.spec` holds them to
+ * `store.yaml`. The layout verdict drops what these made on a graph that holds no node of the application (#696). They
+ * are kept for the golden statements drivine-python checks against. What a manager still reads here is
+ * `labelledIndexes` and the lowercased copies' statements.
+ *
+ * As 5.0 made them, a property is a path into the JSON column `props`, so each index is over an expression:
  *
  * - a range index is two indexes. One reads the properties as text whatever the label, so two labels that index a
  *   property of one name share it. The other, the labelled index, reads the properties of the label's nodes and is
@@ -126,34 +142,56 @@ export class OracleSchemaGrammar implements SchemaGrammar {
 
     /**
      * The lowercased copies on Oracle, as drivine4j's `OracleLowerCopies` writes them: a property of the node's JSON,
-     * filled in by an update of the label's nodes that Oracle lowercases with `LOWER`, and removed where the property has
-     * no value, which an empty text is on Oracle; recorded as a row of the graph's catalog, of kind `LOWER_COPY`. The
-     * number of nodes written is handed back as a row, from a block of its own. The property and its copy are read as
-     * CLOBs, so a text past the 4,000 bytes `JSON_VALUE` reads by default has its copy too; each is compared with a space
-     * after it, which makes a missing copy, a null and an empty text alike.
+     * filled in by an update of the label's nodes that lowers it by the store's `<graph>_lower`, compiled `toLower()`'s
+     * lowering, never Oracle's own `LOWER`, which lowers `İ`, a final sigma and the letters later than its tables otherwise
+     * (liberation-data/drivine-cypher-spec#953), and removed where the property has no value, which an empty text is on
+     * Oracle; recorded as a row of the graph's catalog, of kind `LOWER_COPY`, with the lowering they were filled in by in
+     * its `details`, written over a record there already, so a copy filled in again for a stale or missing lowering holds
+     * the current one. A record written before the stamp, `{}`, reads a null lowering. The number of nodes written is
+     * handed back as a row, from a block of its own. The property and its copy are read as CLOBs, so a text past the 4,000
+     * bytes `JSON_VALUE` reads by default has its copy too; each is compared with a space after it, which makes a missing
+     * copy, a null and an empty text alike.
+     *
+     * The module writes the lowering (its `storeStatements` `lowering`, drivine4j's `OracleDdl.lowered`), and the fill is
+     * written twice: calling `<graph>_lower`, and with the lowering written out ({@link LowerCopyStatements.fillCasingInline}),
+     * which a session runs where it may not call the graph's functions of casing (drivine-cypher-spec#919).
      */
     get lowerCopies(): LowerCopyStatements {
         const graph = this.graph;
-        return {
-            fill(label: string, property: string, batch: number): string {
-                const path = `'$.${drivine4jStep(LowerCopies.of(property))}'`;
-                const value = `JSON_VALUE(n.props, '$.${drivine4jStep(property)}' RETURNING CLOB)`;
-                const copy = `JSON_VALUE(n.props, ${path} RETURNING CLOB)`;
-                return `DECLARE
+        const fill = (label: string, property: string, batch: number, casingStored: boolean): string => {
+            // The copy is named for the user's name, and the value read where the node holds it, $$mail for $mail
+            // (drivine-cypher-spec#355).
+            const path = `'$.${drivine4jStep(LowerCopies.of(property))}'`;
+            const value = `JSON_VALUE(n.props, '$.${drivine4jStep(heldKey(property))}' RETURNING CLOB)`;
+            const copy = `JSON_VALUE(n.props, ${path} RETURNING CLOB)`;
+            const lowered = oracleLowering(graph.name, value, casingStored);
+            return `DECLARE
     v_written NUMBER;
     v_result  SYS_REFCURSOR;
 BEGIN
     UPDATE ${graph.nodes} n
-    SET n.props = JSON_TRANSFORM(n.props, SET ${path} = LOWER(${value}) REMOVE ON NULL)
+    SET n.props = JSON_TRANSFORM(n.props, SET ${path} = ${lowered} REMOVE ON NULL)
     WHERE ${hasLabels('n', [label])}
-      AND DBMS_LOB.COMPARE(${copy} || ' ', LOWER(${value}) || ' ') <> 0
+      AND DBMS_LOB.COMPARE(${copy} || ' ', ${lowered} || ' ') <> 0
       AND ROWNUM <= ${batch};
     v_written := SQL%ROWCOUNT;
     OPEN v_result FOR SELECT v_written AS "written" FROM dual;
     DBMS_SQL.RETURN_RESULT(v_result);
 END;`;
+        };
+        return {
+            stamped: true,
+            fill(label: string, property: string, batch: number): string {
+                return fill(label, property, batch, true);
             },
-            /** Of two processes recording it at once, the second is refused on the catalog's key: taken as recorded. */
+            fillCasingInline(label: string, property: string, batch: number) {
+                return { graph: graph.name, text: () => fill(label, property, batch, false) };
+            },
+            /**
+             * Of two processes recording it at once, the second is refused on the catalog's key: taken as recorded. A
+             * record there already takes the lowering, so a copy filled in again for a stale or missing one holds the
+             * current one.
+             */
             record(label: string, property: string) {
                 return {
                     statement: `BEGIN
@@ -162,16 +200,17 @@ END;`;
         catalogProperties([property])
     )} AS properties FROM dual) k
     ON (c.kind = k.kind AND c.label = k.label AND c.properties = k.properties)
+    WHEN MATCHED THEN UPDATE SET c.details = ${sqlText(LOWERING_STAMP)}
     WHEN NOT MATCHED THEN INSERT (kind, label, properties, name, object_name, details)
-        VALUES (k.kind, k.label, k.properties, NULL, NULL, '{}');
+        VALUES (k.kind, k.label, k.properties, NULL, NULL, ${sqlText(LOWERING_STAMP)});
 EXCEPTION
     WHEN DUP_VAL_ON_INDEX THEN NULL;
 END;`
                 };
             },
-            read: `SELECT label AS "label", properties AS "properties" FROM ${graph.catalog} WHERE kind = ${sqlText(
-                LOWER_COPY_KIND
-            )}`,
+            read:
+                `SELECT label AS "label", properties AS "properties", JSON_VALUE(details, '$.${LOWERING_KEY}') ` +
+                `AS "${LOWERING_KEY}" FROM ${graph.catalog} WHERE kind = ${sqlText(LOWER_COPY_KIND)}`,
             entries: catalogEntries
         };
     }

@@ -39,13 +39,15 @@ describe('Full-text search from the shared module', () => {
         index,
         limit: 5
     });
+    const FTS5 = 'drivine_t2_Shelftitle_1a2b3c';
     const graphs = { postgres: new PostgresGraph(), oracle: new OracleGraph(), sqlite: new SqliteGraph() };
     const stores: [SharedStore, GraphBackend, SearchIndex | undefined][] = [
         ['postgres', new PostgresBackend(graphs.postgres), undefined],
         ['postgres', new PostgresBackend(graphs.postgres), { trigram: true }],
         ['oracle', new OracleBackend(graphs.oracle), undefined],
         ['oracle', new OracleBackend(graphs.oracle), { oracleText: 'drivine_t_Shelftitle_1a2b3c' }],
-        ['sqlite', new SqliteBackend(graphs.sqlite), undefined]
+        ['sqlite', new SqliteBackend(graphs.sqlite), undefined],
+        ['sqlite', new SqliteBackend(graphs.sqlite), { fts5: FTS5 }]
     ];
 
     it.each(stores)(
@@ -59,7 +61,11 @@ describe('Full-text search from the shared module', () => {
             });
             const statement = backend.matching(shelf, search('graph -relational', index));
             expect(statement.text).toContain(
-                `FROM (${planned.statement}) s JOIN ${graphs[store].nodes} n ON n.nid = s.nid`
+                // A hit is the row a read of the query DSL calls its root, which a filter of the DSL reads.
+                `FROM (${planned.statement}) s JOIN ${graphs[store].nodes} n_ ON ${
+                    // By the keys Oracle keeps there (OracleGraph's sameKey).
+                    store === 'oracle' ? '(n_.nid = s.nid + 0 AND s.nid = n_.nid + 0)' : 'n_.nid = s.nid'
+                }`
             );
             expect(statement.bindings).toEqual(planned.parameters);
             expect(Object.keys(statement.bindings).every((it) => /^_cy_ft[0-9]+$/.test(it))).toBe(true);
@@ -72,6 +78,34 @@ describe('Full-text search from the shared module', () => {
         expect(backend.matching(shelf, search('graph')).text).not.toContain(' LIKE ');
     });
 
+    it("should carry the FTS5 table's catch-up on SQLite only where the search reads the table, and the search without it", () => {
+        const backend = new SqliteBackend(graphs.sqlite);
+        const planned = fullTextSearch('sqlite', graphs.sqlite.name, {
+            labels: ['Shelf', 'Stocked'],
+            properties: ['title'],
+            query: 'graph',
+            index: { fts5: FTS5 }
+        });
+        expect(planned.statement).toContain(FTS5);
+        const statement = backend.matching(shelf, search('graph', { fts5: FTS5 }));
+        expect(statement.catchUp!.behind).toEqual(planned.behind);
+        expect(statement.catchUp!.statements).toEqual(planned.catchUp);
+        expect(planned.catchUp!.join('\n')).toContain('drivine_fts_words(');
+        // The specification carries it to the connection, which runs it (see SqliteConnection).
+        expect(statement.spec({ more: 1 }).finalizedCopy('SQL')._searchCatchUp).toBe(statement.catchUp);
+        // Planned again without the table, as a statement of the backend's: its rows read as JSON, its own parameters.
+        const without = statement.catchUp!.without!();
+        const bare = backend.matching(shelf, search('graph'));
+        expect(without.text).toEqual(bare.text);
+        expect(without.text).not.toContain(FTS5);
+        expect(without.bindings).toEqual(bare.bindings);
+        expect(without.catchUp).toBeUndefined();
+        expect(bare.catchUp).toBeUndefined();
+        expect(
+            fullTextSearch('sqlite', graphs.sqlite.name, { labels: ['Shelf'], properties: ['title'], query: 'graph' })
+        ).not.toHaveProperty('behind');
+    });
+
     it.each(stores)(
         'should throw the module’s refusal of a query with no word to look for on %s (%#)',
         (_, backend) => {
@@ -81,7 +115,7 @@ describe('Full-text search from the shared module', () => {
         }
     );
 
-    it.each([NEO4J_GRAMMAR, MEMGRAPH_GRAMMAR, FALKORDB_GRAMMAR])(
+    it.each([NEO4J_GRAMMAR, MEMGRAPH_GRAMMAR])(
         'should give the query to the index as it is on $engine, bound, ahead of the filters',
         (grammar) => {
             const statement = new CypherBackend(grammar).matching(shelf, search('-only'));
@@ -93,6 +127,28 @@ describe('Full-text search from the shared module', () => {
             );
         }
     );
+
+    it('should give FalkorDB the query in RediSearch’s syntax, bound, as the module writes it (liberation-data/drivine4j#666)', () => {
+        const backend = new CypherBackend(FALKORDB_GRAMMAR);
+        // Each term quoted, so it is matched word for word and not stemmed; the positive part in parentheses, then each
+        // excluded term.
+        expect(backend.matching(shelf, search('graph -relational')).bindings).toEqual({
+            _cy_ft1: '("graph") -"relational"'
+        });
+        // Scoring terms ORed, and all of them together ORed too, weighted, so a node that holds each ranks first.
+        expect(backend.matching(shelf, search('graph store')).bindings).toEqual({
+            _cy_ft1: '(("graph" "store") => { $weight: 10.0; } | "graph" | "store")'
+        });
+        const statement = backend.matching(shelf, search('kiw*'));
+        expect(statement.bindings).toEqual({ _cy_ft1: '(kiw*)' });
+        expect(statement.text.indexOf('$_cy_ft1')).toBeLessThan(statement.text.indexOf('MATCH (n) WHERE'));
+    });
+
+    it('should throw the module’s refusal of a query with no word to look for on FalkorDB', () => {
+        expect(() => new CypherBackend(FALKORDB_GRAMMAR).matching(shelf, search('-only'))).toThrow(
+            new DrivineError("A full-text query needs a word to look for: '-only' has none.")
+        );
+    });
 
     it.each([NEO4J_GRAMMAR, MEMGRAPH_GRAMMAR, FALKORDB_GRAMMAR])(
         'should write the index limit on $engine as a whole number in the statement, never bound, however large',
@@ -124,7 +180,13 @@ describe('Full-text search from the shared module', () => {
         expect(oracle.found([])).toEqual({});
         expect(oracle.found(['drivine_t_Shelftitle_1a2b3c'])).toEqual({ oracleText: 'drivine_t_Shelftitle_1a2b3c' });
 
-        expect((new SqliteBackend(graphs.sqlite) as GraphBackend).fullTextIndex).toBeUndefined();
-        expect(fullTextIndexLookup('sqlite', graphs.sqlite.name, 'Shelf', ['title'])).toBeUndefined();
+        // SQLite's FTS5 table, where it, its vocabulary and its queue are there (liberation-data/drivine-cypher-spec#834).
+        const sqlite = new SqliteBackend(graphs.sqlite).fullTextIndex('Shelf', ['title']);
+        const sqliteLookup = fullTextIndexLookup('sqlite', graphs.sqlite.name, 'Shelf', ['title'])!;
+        expect(sqlite.statement.text).toEqual(sqliteLookup.statement);
+        expect(sqlite.statement.text).toContain(` FROM ${graphs.sqlite.catalog} `);
+        expect(sqlite.statement.bindings).toEqual(sqliteLookup.parameters);
+        expect(sqlite.found([])).toEqual({});
+        expect(sqlite.found([FTS5])).toEqual({ fts5: FTS5 });
     });
 });

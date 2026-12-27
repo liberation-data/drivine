@@ -6,8 +6,9 @@ import { PostgresResultMapper } from '@/connection/postgres/PostgresResultMapper
 import { SqliteConnection } from '@/connection/sqlite/SqliteConnection';
 import { openSqlite, SqliteDatabase, sqliteVersionOf, waitingOutLocks } from '@/connection/sqlite/SqliteDriver';
 import { SqliteFunctions } from '@/connection/sqlite/SqliteFunctions';
-import { SqliteGraph } from '@/backend/sqlite/SqliteGraph';
+import { REUSES_IDS, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
+import { judgeLayout, runOn } from '@/backend/sql/StoreLayout';
 import { QuerySpecification } from '@/query/QuerySpecification';
 
 /** How long a connection waits for a locked file by default: long enough for any one save to finish, as drivine4j's. */
@@ -73,9 +74,34 @@ export class SqliteConnectionProvider implements ConnectionProvider {
         this.ended = false;
         return this.firstConnection.ensured(
             this.connection(this.idle.pop() ?? (await this.open())),
-            async (it) => it.query(new QuerySpecification(new SqliteGraph(this.graphName).ensuring)),
+            async (it) => {
+                const graph = new SqliteGraph(this.graphName);
+                // A store whose ids could be reused is refused first, as the store's making refuses it, and then the
+                // graph's layout is judged, before anything is made in it.
+                if (
+                    Number(Object.values((await it.query(new QuerySpecification(graph.made)))[0] ?? {})[0]) !==
+                    REUSES_IDS
+                ) {
+                    await judgeLayout('sqlite', graph.name, graph.tablesMade, runOn(it));
+                }
+                return it.query(new QuerySpecification(graph.ensuring));
+            },
             async (it, failure) => it.release(failure)
         );
+    }
+
+    /**
+     * A connection that neither makes the graph's tables nor judges its store layout, as {@link connect} does first: what a
+     * store layout migration runs on, as the graph it migrates is one {@link connect} refuses (see StoreLayoutMigration).
+     */
+    async connectUnjudged(): Promise<Connection> {
+        this.ended = false;
+        return this.connection(this.idle.pop() ?? (await this.open()));
+    }
+
+    /** Makes the graph's tables on `connection` as a first connection makes them, without the layout's verdict. */
+    async prepareUnjudged(connection: Connection): Promise<void> {
+        await connection.query(new QuerySpecification(new SqliteGraph(this.graphName).ensuring));
     }
 
     /** Closes the idle connections, and each in use as it is given back. */

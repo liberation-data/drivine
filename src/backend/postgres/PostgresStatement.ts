@@ -1,4 +1,4 @@
-import { GraphStatement } from '@/backend/GraphStatement';
+import { SearchCatchUp, GraphStatement } from '@/backend/GraphStatement';
 import { QuerySpecification } from '@/query/QuerySpecification';
 
 /**
@@ -9,11 +9,34 @@ import { QuerySpecification } from '@/query/QuerySpecification';
 export class PostgresStatement extends GraphStatement {
     /** The statement, its rows read as a Postgres backend's are. */
     static of(statement: GraphStatement): PostgresStatement {
-        return new PostgresStatement(statement.text, statement.bindings);
+        return new PostgresStatement(statement.text, statement.bindings, undefined, statement.catchUp);
+    }
+
+    /**
+     * @param idKey what the id given as `$id` is bound as: see keyingId. Unset, it is bound as it is given.
+     * @param catchUp what a SQLite search runs first, where it reads an index's side table (see SearchCatchUp)
+     */
+    constructor(
+        text: string,
+        bindings: Record<string, any> = {},
+        private readonly idKey?: (id: unknown) => string,
+        catchUp?: SearchCatchUp
+    ) {
+        super(text, bindings, undefined, catchUp);
     }
 
     spec<T>(more: Record<string, any> = {}): QuerySpecification<T> {
-        return super.spec<T>(more).map(columnValue);
+        const given = this.idKey && more.id != null ? { ...more, id: this.idKey(more.id) } : more;
+        return super.spec<T>(given).map(columnValue);
+    }
+
+    /**
+     * This statement, which finds a node by the id bound as `$id`, binding the id it is given as `key` writes it: the JSON
+     * text the node holds its id as (see NodeIds), so a float id is found as it is held, not by the text the driver writes
+     * the number as (`1e-7`), and a temporal id by its tag. A null id is bound as it is, and finds no node.
+     */
+    keyingId(key: (id: unknown) => string): PostgresStatement {
+        return new PostgresStatement(this.text, this.bindings, key);
     }
 }
 

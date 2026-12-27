@@ -5,6 +5,8 @@ import {
     backendFor,
     DatabaseType,
     Direction,
+    DrivineError,
+    GraphProperty,
     hop,
     key,
     max,
@@ -44,6 +46,23 @@ class Message {
 @NodeFragment({ labels: ['GroupTest', 'User'] })
 class User {
     @NodeId() id: string;
+    username?: string;
+}
+
+/**
+ * A dated item: `due` is declared a Date where TypeScript records it, and `undeclared` where it doesn't.
+ */
+@NodeFragment({ labels: ['GroupTest', 'DatedItem'] })
+class DatedItem {
+    @NodeId() id: string;
+    shelf?: string;
+    @GraphProperty('due_at') due?: Date;
+    undeclared?: Date;
+}
+
+/** The seeded users, read by a class with no @NodeId: a path key can't order its groups by them (#786). */
+@NodeFragment({ labels: ['GroupTest', 'User'] })
+class Owner {
     username?: string;
 }
 
@@ -203,6 +222,41 @@ describe.each([...graphEngines(), ...sqlStores()])('groups on $type', (engine) =
         ]);
     });
 
+    it('should give a least and a greatest of a property declared a Date as a Date, the instant a load gives (#785)', async () => {
+        const dates = [
+            new Date('2026-03-01T00:00:01.000Z'),
+            new Date('2026-01-01T00:00:00.000Z'),
+            new Date('2026-02-01T00:00:00.000Z')
+        ];
+        // Saved on every store, Neo4j and Memgraph among them, whose driver sent a Date as an empty map (#810).
+        await gom.saveAll(
+            [...dates.map((due, i) => ({ id: `d${i}`, due, undeclared: due })), { id: 'd3' }].map((it) =>
+                Object.assign(new DatedItem(), { shelf: 'one', ...it })
+            )
+        );
+        const [group] = await gom.groups.load(DatedItem, (q: any) => ({
+            keys: { shelf: key(q.shelf) },
+            aggregates: {
+                soonest: min(q.due),
+                last: max('due_at'),
+                none: min(q.due, q.id.eq('d3')),
+                undeclared: min(q.undeclared)
+            }
+        }));
+        expect(group.soonest).toBeInstanceOf(Date);
+        expect(group.soonest).toEqual(new Date('2026-01-01T00:00:00.000Z'));
+        expect(group.last).toEqual(new Date('2026-03-01T00:00:01.000Z'));
+        expect(group.none).toBeUndefined();
+        // A load gives the declared Date on every store, of the same instant (#807).
+        const [soonest, last] = [(await gom.load(DatedItem, 'd1'))!.due, (await gom.load(DatedItem, 'd0'))!.due];
+        expect(soonest).toBeInstanceOf(Date);
+        expect(group.soonest).toEqual(soonest);
+        expect(group.last).toEqual(last);
+        // A property TypeScript records no type of is given as the store gives it: a Date on a graph engine whose
+        // driver reads one, the module's text on a SQL store.
+        expect(new Date(group.undeclared as any)).toEqual(new Date('2026-01-01T00:00:00.000Z'));
+    });
+
     it('should group by a node reached through a path, counting each source once per group', async () => {
         const ranking = await gom.groups.load(Message, {
             keys: { user: pathKey(User, [hop('HAS_MESSAGE', Direction.INCOMING, 'ChatSession'), hop('OWNED_BY')]) },
@@ -215,6 +269,15 @@ describe.each([...graphEngines(), ...sqlStores()])('groups on $type', (engine) =
         ]);
         expect(ranking[0].user).toBeInstanceOf(User);
         expect(ranking[0].user.username).toEqual('Ada');
+    });
+
+    it('should refuse a path key whose node has no @NodeId, by name, as drivine4j does', async () => {
+        const read = gom.groups.load(Message, {
+            keys: { owner: pathKey(Owner, [hop('HAS_MESSAGE', Direction.INCOMING, 'ChatSession'), hop('OWNED_BY')]) },
+            aggregates: { messages: count() }
+        });
+        await expect(read).rejects.toThrow(DrivineError);
+        await expect(read).rejects.toThrow('Owner has no @NodeId field, which a path key is ordered by.');
     });
 
     it('should order, break ties by the keys, and page', async () => {

@@ -76,7 +76,8 @@ function postgresPlanner(store: SqlStore): Planner {
             }
         },
         probesIndex: (plan) =>
-            new RegExp(`Index Cond: \\(\\(props ->> '(id|${IMPORT_ID})'::text\\) = `).test(plan) &&
+            // Layout 2 compares the property's JSON (->), as its index is made over it.
+            new RegExp(`Index Cond: \\(\\(props ->>? '(id|${IMPORT_ID})'::text\\) = `).test(plan) &&
             !plan.includes(`Seq Scan on ${GRAPH}_node`),
         whereProbesIndex: true
     };
@@ -86,9 +87,8 @@ function oraclePlanner(store: SqlStore): Planner {
     const graph = GRAPH.toUpperCase();
     return {
         /**
-         * Compiled knowing the indexes the graph has, which a statement the connection runs is not yet
-         * (liberation-data/drivine4j#638): its rows are found as before, without the index, which the tests of rows here
-         * check stays so.
+         * Compiled knowing the indexes the graph has, as a statement the connection runs is (#753), and Odd's and
+         * Scaled's, which it has none of: the tests of rows here check its rows are found as without the index.
          */
         compiled: (cypher, parameters) =>
             new SharedCypherCompiler('oracle', {
@@ -164,7 +164,7 @@ describe.each(cypherSqlStores().filter((it) => it.type !== DatabaseType.SQLITE))
                 'CREATE (:Person {id: 7, k: -1}), (:Person {id: 8.0, k: -2}), (:Person {id: true, k: -3}), (:Person {id: [1, 2], k: -4})'
             );
             await query(
-                "CREATE (:Person {id: ['a', 'b'], k: -5}), (:Person {id: [], k: -6}), (:Person {id: [1], k: -7}), (:Person {id: [[1, 2]], k: -8})"
+                "CREATE (:Person {id: ['a', 'b'], k: -5}), (:Person {id: [], k: -6}), (:Person {id: [1], k: -7})"
             );
             await query(
                 'CREATE (:Person {id: 0.1, k: -9}), (:Person {id: 1.0e20, k: -10}), (:Person {id: -7, k: -11}), (:Person {id: 0, k: -12})'
@@ -185,8 +185,9 @@ describe.each(cypherSqlStores().filter((it) => it.type !== DatabaseType.SQLITE))
         });
 
         it("finds for a row's value of each kind the nodes it is equal to, as JSON compares them", async () => {
-            // 7.0 is 7, and 8 is 8.0, as in Cypher; a list, empty, of one item or of lists, is equal to the same list only, not
-            // to its item or to its items in another order; null and a missing key are equal to nothing.
+            // 7.0 is 7, and 8 is 8.0, as in Cypher; a list, empty or of one item, is equal to the same list only, not to its
+            // item or to its items in another order; null and a missing key are equal to nothing. No node holds a list of
+            // lists, which a write refuses as Neo4j does (liberation-data/drivine-cypher-spec#367), so that row finds none.
             const rows = [
                 { s: 'p5' },
                 { s: 7 },
@@ -205,7 +206,7 @@ describe.each(cypherSqlStores().filter((it) => it.type !== DatabaseType.SQLITE))
                 { s: [2, 1] },
                 { s: 1 }
             ];
-            const expected = [-8, -7, -6, -5, -4, -3, -2, -1, -1, 5];
+            const expected = [-7, -6, -5, -4, -3, -2, -1, -1, 5];
             expect(
                 await query('UNWIND $rows AS row MATCH (a:Person {id: row.s}) RETURN a.k ORDER BY a.k', { rows })
             ).toEqual(expected);
@@ -242,13 +243,13 @@ describe.each(cypherSqlStores().filter((it) => it.type !== DatabaseType.SQLITE))
         });
 
         it('finds for a text the statement works out, or an item of a list it writes, the node it is equal to though empty or long', async () => {
-            // Not an empty text worked out: on Oracle, a text function gives null for one, as SQL holds no empty text.
+            // An empty text worked out too: on Oracle a text function gives the empty text (drivine4j's #416).
             expect(
                 await query(
                     'UNWIND $rows AS row MATCH (a:Person {id: toString(row.s)}) RETURN a.k ORDER BY a.k',
-                    rowsOf(LONG, 'p5')
+                    rowsOf(LONG, '', 'p5')
                 )
-            ).toEqual([-15, 5]);
+            ).toEqual([-15, -13, 5]);
             expect(await query("UNWIND ['', 'p5'] AS s MATCH (a:Person {id: s}) RETURN a.k ORDER BY a.k")).toEqual([
                 -13, 5
             ]);
@@ -354,7 +355,7 @@ describe.each(cypherSqlStores().filter((it) => it.type !== DatabaseType.SQLITE))
             expect(
                 await query('UNWIND $rows AS row MERGE (a:Person {id: row.s}) RETURN a.k ORDER BY a.k', rows)
             ).toEqual([-13, -9, -4, -3, -2, -1, 3]);
-            expect(await query('MATCH (a:Person) RETURN count(a)')).toEqual([NODES + 15]);
+            expect(await query('MATCH (a:Person) RETURN count(a)')).toEqual([NODES + 14]);
         });
 
         it("finds a node at a relationship's end by a row's or a parameter's value", async () => {
@@ -470,8 +471,8 @@ describe.each(cypherSqlStores().filter((it) => it.type !== DatabaseType.SQLITE))
                 // Its reads, planned as a query: a write compiles to a procedure, which no EXPLAIN takes.
                 const plan = await planner.plan(planner.compiled(apocBatch(0, 20, 'RETURN start, finish'), {}));
                 expect(planner.probesIndex(plan) ? 'probes' : plan).toEqual('probes');
-                // Not on Oracle: the connection compiles with no index named (liberation-data/drivine4j#638), and a batch of 20
-                // took 231 s there over 2,000 nodes of the label (#636).
+                // Not on Oracle: a batch of 20 took 231 s there over 2,000 nodes of the label (#636), compiled with no index
+                // named, as the connection compiled it before #753.
                 if (store.type === DatabaseType.ORACLE) {
                     return;
                 }
@@ -490,8 +491,8 @@ describe.each(cypherSqlStores().filter((it) => it.type !== DatabaseType.SQLITE))
 
         it('finds, compiled knowing the indexes, the rows it finds compiled as the connection compiles it', async () => {
             // On Postgres the connection compiles as the planner does, and the tests above find its rows. On Oracle the
-            // connection names no index (liberation-data/drivine4j#638), so the labelled index's test is run here: no row
-            // it leaves out may be one the JSON comparison keeps, as `1` and `1.0`, or a double and a number, are.
+            // labelled index's test is run here against the statement compiled with no index named: no row it leaves out
+            // may be one the JSON comparison keeps, as `1` and `1.0`, or a double and a number, are.
             if (store.type !== DatabaseType.ORACLE) {
                 return;
             }

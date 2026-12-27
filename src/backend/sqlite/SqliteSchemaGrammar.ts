@@ -3,7 +3,13 @@ import { aliasesJson, CATALOG_KINDS, catalogProperties, catalogRecord, withAlias
 import { sqlText } from '@/backend/sql/SqlGraph';
 import { SchemaGrammar, SchemaItem } from '@/schema/SchemaGrammar';
 import { SchemaSpec } from '@/schema/SchemaCatalog';
-import { catalogEntries, LOWER_COPY_KIND, LowerCopyStatements } from '@/schema/LowerCopyCatalog';
+import {
+    catalogEntries,
+    LOWER_COPY_KIND,
+    LowerCopyStatements,
+    LOWERING,
+    LOWERING_KEY
+} from '@/schema/LowerCopyCatalog';
 import {
     FullTextIndexSpec,
     IndexSpec,
@@ -29,8 +35,9 @@ const UNIQUE = 'uq';
  * - a uniqueness constraint is that index made `UNIQUE`. A node without the property reads it as null, which a unique
  *   index does not hold, so it is not constrained, as on the graph engines.
  *
- * A vector index and a full-text index are recorded, so that a schema that declares one is applied, and nothing is made
- * for them yet: a search measures every node it may find (see SqliteSearch).
+ * This grammar records a vector index and a full-text index and makes nothing for either. The index managers don't
+ * create by it: the shared module's schema plan does (see SchemaPlan), and makes a full-text index's FTS5 table, its
+ * vocabulary, queue, figures and triggers (liberation-data/drivine-cypher-spec#834, see SqliteSearch).
  *
  * What Drivine made is recorded in the graph's catalog table, as on Oracle and Postgres, and read back from there. An
  * index a record names that is no longer there is not listed, so it is made again when asked for.
@@ -43,11 +50,14 @@ export class SqliteSchemaGrammar implements SchemaGrammar {
     /**
      * The lowercased copies on SQLite, as drivine4j's `SqliteLowerCopies` writes them: a property of the node's JSON,
      * filled in by `drivine_lower_copies`, which lowercases it as `drivine_lower` does; recorded as a row of the graph's
-     * catalog, of kind `LOWER_COPY`.
+     * catalog, of kind `LOWER_COPY`, with the lowering they were filled in by in its `details`, written over a record there
+     * already, so a copy filled in again for a stale or missing lowering holds the current one
+     * (liberation-data/drivine-cypher-spec#960). A record written before the stamp, `{}`, reads a null lowering.
      */
     get lowerCopies(): LowerCopyStatements {
         const graph = this.graph;
         return {
+            stamped: true,
             fill(label: string, property: string, batch: number): string {
                 return (
                     `SELECT drivine_lower_copies(${sqlText(graph.name)}, ${sqlText(label)}, ${sqlText(property)}, ` +
@@ -60,12 +70,13 @@ export class SqliteSchemaGrammar implements SchemaGrammar {
                         `INSERT INTO ${graph.catalog} (kind, label, properties, name, object_name, details) ` +
                         `VALUES (${sqlText(LOWER_COPY_KIND)}, ${sqlText(label)}, ${sqlText(
                             catalogProperties([property])
-                        )}, NULL, NULL, '{}') ON CONFLICT (kind, label, properties) DO NOTHING`
+                        )}, NULL, NULL, json_object(${sqlText(LOWERING_KEY)}, ${sqlText(LOWERING)})) ` +
+                        'ON CONFLICT (kind, label, properties) DO UPDATE SET details = excluded.details'
                 };
             },
-            read: `SELECT label AS "label", properties AS "properties" FROM ${graph.catalog} WHERE kind = ${sqlText(
-                LOWER_COPY_KIND
-            )}`,
+            read:
+                `SELECT label AS "label", properties AS "properties", json_extract(details, '$.${LOWERING_KEY}') ` +
+                `AS "${LOWERING_KEY}" FROM ${graph.catalog} WHERE kind = ${sqlText(LOWER_COPY_KIND)}`,
             entries: catalogEntries
         };
     }
@@ -129,7 +140,7 @@ export class SqliteSchemaGrammar implements SchemaGrammar {
         return this.forgotten(spec);
     }
 
-    /** Recorded and not made yet: a search reads every node of the label. */
+    /** Recorded only: the shared module's schema plan makes the FTS5 table (see SchemaPlan). */
     createFullText(spec: FullTextIndexSpec): string[] {
         return [this.recorded(spec, undefined)];
     }

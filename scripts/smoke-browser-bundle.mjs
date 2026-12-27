@@ -4,7 +4,7 @@
 // it back by compiled Cypher. Run in CI after check-browser-bundle.mjs.
 import { build } from 'esbuild';
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
-import { compile } from '@liberation-data/drivine-cypher-compiler';
+import * as compiler from '@liberation-data/drivine-cypher-compiler';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,7 +36,7 @@ const NODE_GLOBALS = [
 const Drivine = new Function(...NODE_GLOBALS, `${bundle.outputFiles[0].text}\nreturn Drivine;`)();
 
 Drivine.useSqliteDriver(Drivine.wasmSqliteDriver(await sqlite3InitModule()));
-Drivine.useCypherCompiler(compile);
+Drivine.useCypherCompiler(compiler);
 
 const provider = new Drivine.SqliteConnectionProvider('page', Drivine.DatabaseType.SQLITE, 'page.db', {
     graph: 'movies'
@@ -66,12 +66,34 @@ if (JSON.stringify(rows) !== JSON.stringify(expected)) {
     console.error(`The browser bundle read back ${JSON.stringify(rows)}, not ${JSON.stringify(expected)}.`);
     process.exit(1);
 }
-// A float a SQLite function gives back stays a float, and bytes are bound with no Buffer.
+// A float a SQLite function gives back stays a float, and bytes are bound with no Buffer, and read back as the list of
+// their signed values, as the store layout holds them (compiler 0.50.0).
 const kinds = await manager.query(
     cypher('RETURN toString(sqrt(4.0)) AS root, $bytes AS bytes', { bytes: new Uint8Array([1, 2]) })
 );
-if (JSON.stringify(kinds) !== JSON.stringify([['2.0', 'AQI=']])) {
-    console.error(`The browser bundle read back ${JSON.stringify(kinds)}, not [["2.0","AQI="]].`);
+if (JSON.stringify(kinds) !== JSON.stringify([['2.0', [1, 2]]])) {
+    console.error(`The browser bundle read back ${JSON.stringify(kinds)}, not [["2.0",[1,2]]].`);
+    process.exit(1);
+}
+// The shared compiler's own host functions, which SQL compiled on SQLite calls, run in the page through its hostCall.
+const host = await manager.query(
+    cypher("RETURN [1, 2] = [1, 2.0] AS same, 'Neo' =~ 'N.*' AS matched, toString(date('2024-02-28') + duration('P2D')) AS day")
+);
+if (JSON.stringify(host) !== JSON.stringify([[true, true, '2024-03-01']])) {
+    console.error(`The browser bundle read back ${JSON.stringify(host)}, not [[true,true,"2024-03-01"]].`);
+    process.exit(1);
+}
+// =~ reads its pattern as Java does, by the module's matcher, not the page's RegExp: \w is Unicode's, and && in a class
+// intersects (#560, #568).
+const java = await manager.query(cypher("RETURN 'café' =~ '\\\\w+' AS word, 'c' =~ '[a-z&&b]' AS intersected"));
+if (JSON.stringify(java) !== JSON.stringify([[true, false]])) {
+    console.error(`The browser bundle read back ${JSON.stringify(java)}, not [[true,false]].`);
+    process.exit(1);
+}
+// A duration of more hours than 32 bits of seconds hold, worked out by the module's functions (#896).
+const hours = await manager.query(cypher("RETURN duration('PT87659999H59M59S').hours AS h"));
+if (JSON.stringify(hours) !== JSON.stringify([87659999])) {
+    console.error(`The browser bundle read back ${JSON.stringify(hours)}, not [87659999].`);
     process.exit(1);
 }
 // A failed statement closes its connection, the only one open, and the provider ends: the graph outlives them, as a
@@ -107,6 +129,10 @@ function uses(Database, path) {
     db.function('kinds', { varargs: true, useBigIntArguments: true }, (...a) => a.map(kindOf).join(', '));
     db.function('give', {}, (k) => ({ null: null, none: undefined, big: 5n, bytes: new Uint8Array([7]) })[k]);
     db.function('same', { deterministic: true }, (a) => a);
+    db.function('chars', {}, (a) => [...a].map((c) => c.codePointAt(0)).join(' '));
+    const WHOLE = [0n, -1n, 2147483647n, 2147483648n, -2147483648n, -2147483649n, 9007199254740993n, -315575999999n,
+        2n ** 63n - 1n, -(2n ** 63n), 2n ** 63n, -(2n ** 63n) - 1n, 2n ** 64n, 2n ** 64n + 5n, -(2n ** 70n)];
+    db.function('wholeOf', {}, (i) => WHOLE[i]);
     db.exec('CREATE TABLE t(a, b); INSERT INTO t VALUES (1, 2), (3, 4)');
     db.exec('CREATE TABLE huge(n); INSERT INTO huge VALUES (9007199254740993)');
     db.exec('CREATE TABLE once(k UNIQUE)');
@@ -123,6 +149,10 @@ function uses(Database, path) {
         args: db.prepare('SELECT kind(1) AS a, exact(1) AS b, count(1, 2, 3) AS c, count() AS d').get(),
         kinds: db.prepare("SELECT kinds(NULL, 1, 1.5, 'x', x'', x'0102') AS k").get(),
         given: ['null', 'none', 'big', 'bytes'].map((k) => db.prepare(`SELECT quote(give('${k}')) AS q`).get()),
+        // A whole number keeps its kind and digits to 64 bits, and past them is refused, not wrapped (#896).
+        wholes: WHOLE.map((_, i) =>
+            tried(() => db.prepare(`SELECT typeof(wholeOf(${i})) AS t, CAST(wholeOf(${i}) AS TEXT) AS v, CAST(wholeOf(${i}) / 7 AS TEXT) AS d`).get())
+        ).map((it) => (typeof it === 'string' ? 'refused' : it)),
         // A deterministic function may index a table, which SQLite refuses another.
         deterministic: [
             tried(() => (db.exec('CREATE INDEX t_same ON t(same(a))'), 'ok')),
@@ -142,6 +172,12 @@ function uses(Database, path) {
         ],
         bigInts: big.get(),
         blobs: db.prepare("SELECT x'' AS e, x'0102' AS b").get(),
+        // A text is read whole: a byte-order mark it begins with, and a NUL inside it, are its characters, and bytes
+        // that aren't UTF-8 are read as node:sqlite reads them (#901).
+        texts: db.prepare("SELECT char(65279) || 'x' AS bom, 'a' || char(0) || 'b' AS nul, char(65279) AS alone, ? AS bound, CAST(x'ff41efbbbf' AS TEXT) AS bad").get('\uFEFFy'),
+        // A column's name too: a row is an object by its columns' names.
+        names: Object.keys(db.prepare('SELECT 1 AS "\uFEFFk", 2 AS "a\uFEFF"').get()).map((k) => [...k].map((c) => c.codePointAt(0))),
+        textArgs: db.prepare("SELECT chars(char(65279) || 'x') AS bom, chars('a' || char(0) || 'b') AS nul, chars(?) AS bound").get('\uFEFF\u0000z'),
         arity: tried(() => db.prepare('SELECT kind(1, 2)').get()),
         all: db.prepare('SELECT a FROM t ORDER BY a').all(),
         run: db.prepare('UPDATE t SET b = b + 1').run().changes,

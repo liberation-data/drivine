@@ -7,6 +7,10 @@ import { GraphViewModel } from '@/model/GraphViewModel';
 import { RelationshipFragmentModel } from '@/model/RelationshipFragmentModel';
 import { RelationshipModel, TargetModel } from '@/model/RelationshipModel';
 import { parseExactIntegers } from '@/utils/ExactIntegers';
+import { loadedDateOf, NO_NODE, recordIdAsLoaded } from '@/backend/sql/NodeIds';
+import { isTag, tagsHeldBy } from '@/cypher/ValueLayout';
+import { DrivineError } from '@/DrivineError';
+import { ObjectUtils } from '@/utils/ObjectUtils';
 
 /**
  * Keys a row's properties are never copied under: a property bag's entry or a field named `__proto__` would otherwise
@@ -49,6 +53,35 @@ const packedAsHeld = new WeakMap<object, Record<string, any>>();
  */
 export function packedTextOf(fragment: object): Record<string, any> | undefined {
     return packedAsHeld.get(fragment);
+}
+
+/**
+ * The fields of an object a load made whose property a SQL store held a temporal tag in (#811), each with its value as
+ * the load gave it, copied, and what the store held, as plain JSON (see ValueLayout's tagsHeldBy). The load gives a tag
+ * as its text where no field declares a `Date`, so a save of the text would write a string over the date; a save writes
+ * a field still as loaded as the store held it instead (see SaveStatementBuilder's propsOf). Kept for fragments and
+ * relationship fragments a load made from a SQL store's row, and only as long as the object is.
+ */
+const tagsAsLoaded = new WeakMap<object, Map<string, { value: any; held: any }>>();
+
+/**
+ * Internal: of each field of `object` whose property held a temporal tag when a load made it, the value the load gave
+ * it and what the store held (see tagsAsLoaded); undefined for an object no load from a SQL store made.
+ */
+export function heldTagsOf(object: object): Map<string, { value: any; held: any }> | undefined {
+    return tagsAsLoaded.get(object);
+}
+
+/**
+ * Internal: gives `copy`, a copy of `object` taken as a load gave it, what that load recorded of `object` (see
+ * heldTagsOf), so a save that looks to the copy as the object loaded finds the tags, and the id's (#815). The record
+ * holds the values as loaded, copied, so it is the copy's as it is the object's.
+ */
+export function keepLoadRecord(copy: object, object: object): void {
+    const record = tagsAsLoaded.get(object);
+    if (record) {
+        tagsAsLoaded.set(copy, record);
+    }
 }
 
 /**
@@ -201,6 +234,7 @@ export class GraphObjectMapper {
             source ?? {},
             fragment
         );
+        refuseIdOfAnotherKind(type, fragment, source);
         Object.assign(fields, bags);
         const byGraphName = new Map([...mapping.graphProperties].map(([field, name]) => [name, field]));
         for (const [name, value] of Object.entries(props)) {
@@ -219,10 +253,93 @@ export class GraphObjectMapper {
             fields[field] = mapping.jsonPacked.has(field) ? unpacked(value) : value;
         }
         wholeNumbersAsDeclared(type, mapping, fields);
+        datesAsDeclared(type, mapping, fields);
         const instance = plainToInstance(type as any, fields) as any;
         fragment?.propertyBags.forEach((bag) => (instance[bag.field] = instance[bag.field] ?? {}));
         loadCollections(type, mapping, instance, Object.keys(fields));
+        recordTagsAsLoaded(instance, source, props, fields, byGraphName, mapping, fragment?.nodeIdField);
         return instance;
+    }
+}
+
+/**
+ * The kind word of each type TypeScript records for a `@NodeId` field that a temporal tag can't load as: a concrete
+ * scalar. An id declared `any`, `unknown`, a union or an interface is recorded as `Object`, and one no decorator records
+ * isn't recorded at all: neither is refused, as the user didn't type it.
+ */
+const SCALAR_ID_KINDS = new Map<unknown, string>([
+    [String, 'string'],
+    [Number, 'number'],
+    [BigInt, 'bigint'],
+    [Boolean, 'boolean']
+]);
+
+/**
+ * Refuses a node whose `@NodeId` property a SQL store held as a temporal tag, where the class declares the id a
+ * non-temporal scalar (#813). The read gives the tag as its text, but a lookup by that text compares the id's kind as
+ * well, so it misses the node: a save of the loaded object would make a second node with the text id. An id declared a
+ * `Date` loads as one (#807), whose lookup binds a datetime's tag, and is not refused. Each read that maps a node comes
+ * here: a fragment, a view's root, related node and nested view, a relationship fragment's node and a path's node, by
+ * every load, search and update. The message is shared with drivine4j and drivine-python.
+ */
+function refuseIdOfAnotherKind(type: Function, fragment: FragmentModel | undefined, source: any): void {
+    const property = fragment?.nodeIdProperty;
+    const field = fragment?.nodeIdField;
+    if (!property || !field || source == null || typeof source !== 'object') {
+        return;
+    }
+    const held = tagsHeldBy(source)?.get(property);
+    if (!isTag(held) || declaredDate(type, fragment!, field)) {
+        return;
+    }
+    const declared = SCALAR_ID_KINDS.get(Reflect.getMetadata('design:type', type.prototype, field));
+    if (!declared) {
+        return;
+    }
+    const kind = held.$t;
+    throw new DrivineError(
+        `${type.name}'s @NodeId ${field} is declared a ${declared}, but the node whose id is '${source[property]}' ` +
+            `holds it as a ${kind}: declare ${field} as a ${kind} to load it.`
+    );
+}
+
+/**
+ * Records, of each field of `instance` loaded from a property of `source` in which the store held a temporal tag, the
+ * value the field was given, copied, so a change in place is a change, and what the store held (see tagsAsLoaded). A
+ * property a bag took is left out: a save writes a bag's entries as they are. The `@NodeId` field `idField`, loaded as
+ * a `Date`, has its value recorded too, so a lookup given that `Date` finds the node by the tag (see recordIdAsLoaded).
+ */
+function recordTagsAsLoaded(
+    instance: any,
+    source: Record<string, any> | undefined,
+    props: Record<string, any>,
+    fields: Record<string, any>,
+    byGraphName: Map<string, string>,
+    mapping: FieldMapping,
+    idField?: string
+): void {
+    const held = source != null && typeof source === 'object' ? tagsHeldBy(source) : undefined;
+    if (!held) {
+        return;
+    }
+    const kept = new Map<string, { value: any; held: any }>();
+    for (const [name, stored] of held) {
+        const field = byGraphName.get(name) ?? (mapping.graphProperties.has(name) ? undefined : name);
+        if (
+            field === undefined ||
+            !Object.prototype.hasOwnProperty.call(props, name) ||
+            !Object.prototype.hasOwnProperty.call(fields, field)
+        ) {
+            continue;
+        }
+        const loaded = { value: ObjectUtils.deepCopy(instance[field]), held: stored };
+        kept.set(field, loaded);
+        if (field === idField) {
+            recordIdAsLoaded(instance[field], loaded);
+        }
+    }
+    if (kept.size) {
+        tagsAsLoaded.set(instance, kept);
     }
 }
 
@@ -277,11 +394,49 @@ function wholeNumbersAsDeclared(type: Function, mapping: FieldMapping, fields: R
 }
 
 /**
+ * Each field declared a `Date` as one, on every store (#807): a SQL store, and FalkorDB, give one as its ISO 8601 text,
+ * where Neo4j's and Memgraph's drivers give a `Date`, which is left as it is ({@link asDate}). A field of a renamed
+ * property is the field's own name here, as the properties are by then. A field TypeScript records no type for, one
+ * neither decorated nor initialized, or one declared with a union, such as `Date | null`, is left as the store gives it.
+ */
+function datesAsDeclared(type: Function, mapping: FieldMapping, fields: Record<string, any>): void {
+    for (const field of Object.keys(fields)) {
+        if (fields[field] != null && declaredDate(type, mapping, field)) {
+            fields[field] = asDate(fields[field]);
+        }
+    }
+}
+
+/**
  * Whether the field is declared a bigint: as the model records it, or as TypeScript records it for a field only another
  * library's decorator marks, which the model doesn't know of (as {@link declaredSet}).
  */
 function declaredBigInt(type: Function, mapping: FieldMapping, field: string): boolean {
     return mapping.bigInts.has(field) || Reflect.getMetadata('design:type', type.prototype, field) === BigInt;
+}
+
+/**
+ * Internal: whether the field is declared a `Date`: as the model records it, or as TypeScript records it for a field only another
+ * library's decorator marks, which the model doesn't know of (as {@link declaredSet}).
+ */
+export function declaredDate(type: Function, mapping: FieldMapping, field: string): boolean {
+    return mapping.dates.has(field) || Reflect.getMetadata('design:type', type.prototype, field) === Date;
+}
+
+/**
+ * Internal: a value of a property declared a `Date` as a `Date`: ISO 8601 text, as a SQL store gives one (the module's
+ * canonical text, `2026-01-01T00:00:00Z`, at an offset, with nine digits of the second, or a year before 1 or past 9999,
+ * `-0044` and `+12345`, as Java writes them), as the instant it names ({@link loadedDateOf}): a time with no offset at
+ * UTC, and to the millisecond, as a `Date` holds it. A `Date` a graph engine's driver gave is as it is, and so is
+ * anything else: a text that isn't ISO 8601, which JavaScript's parser would guess a date of (`'5'`), and a day the
+ * month hasn't (`2026-02-30`).
+ */
+export function asDate(value: any): any {
+    if (typeof value !== 'string') {
+        return value;
+    }
+    const date = loadedDateOf(value);
+    return date === NO_NODE ? value : date;
 }
 
 /**

@@ -1,39 +1,31 @@
-import { jsonValue, path, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
-import { SqliteQueryRenderer } from '@/backend/sqlite/SqliteQueryRenderer';
+import { path, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { SqliteViews } from '@/backend/sqlite/SqliteViews';
-import { SqlGroups } from '@/backend/sql/SqlGroups';
+import { cypherOf, FragmentGroups } from '@/backend/sql/FragmentGroups';
 
 /**
- * A grouped read on SQLite (see SqlGroups): a property key held as its JSON text, and ordered as `jsonb` orders on
- * Postgres: a text before a number, each as the value it is, and a node with no value last ascending.
+ * A grouped read on SQLite (see FragmentGroups; drivine4j's `SqliteSelect.groups`): a sum or a mean adds a property's
+ * value as the store holds it where it is a number. A least or greatest value is read on the group's node that has it,
+ * joined back: its column is that node's `nid`.
  */
-export class SqliteGroups extends SqlGroups {
+export class SqliteGroups extends FragmentGroups {
+    protected readonly store = 'sqlite' as const;
+
     protected views(): SqliteViews {
         return new SqliteViews(this.graph as SqliteGraph);
     }
 
-    protected renderer(views: SqliteViews): SqliteQueryRenderer {
-        return new SqliteQueryRenderer(views);
+    /** The property's value as the store holds it (see keyColumn), where it is a number; null otherwise. */
+    protected aggregated(_views: SqliteViews, property: string): string {
+        const value = this.fragments.value(this.node(this.row), cypherOf(property));
+        return `(CASE WHEN json_type(${value}) IN ('integer', 'real') THEN ${value} ->> '$' END)`;
     }
 
-    protected keyColumn(property: string): string {
-        return jsonValue('n', property);
+    protected first(of: string, order: string, kept: string): string {
+        return `(json_group_array(${of} ORDER BY ${order}) FILTER (WHERE ${kept})) ->> '$[0]'`;
     }
 
     protected keyValue(column: string): string {
         return column;
-    }
-
-    /**
-     * A key orders by the kind of its JSON first, as `jsonb` orders on Postgres: a text before a number, a number
-     * before a boolean. Then by its value, as the SQL value it is.
-     */
-    protected keyOrder(column: string): string[] {
-        return [
-            `CASE json_type(${column}) WHEN 'null' THEN 0 WHEN 'text' THEN 1 WHEN 'integer' THEN 2 WHEN 'real' THEN 2 ` +
-                `WHEN 'false' THEN 3 WHEN 'true' THEN 3 WHEN 'array' THEN 4 WHEN 'object' THEN 5 END`,
-            `(${column} ->> '$')`
-        ];
     }
 
     /** A null last ascending and first descending, as Postgres places it: SQLite would place it first ascending. */

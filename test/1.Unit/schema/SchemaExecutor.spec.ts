@@ -110,10 +110,73 @@ describe('SchemaExecutor', () => {
                     })
             } as any;
             const run = new SchemaExecutor(provider).run('CREATE INDEX x ON y (z)');
-            await (expected === 2 ? expect(run).resolves.toEqual([]) : expect(run).rejects.toMatchObject({ rootCause: { code } }));
+            await (expected === 2
+                ? expect(run).resolves.toEqual([])
+                : expect(run).rejects.toMatchObject({ rootCause: { code } }));
             expect(runs).toEqual(expected);
         }
     });
+
+    it('should throw at once a Postgres deadlock of a statement the schema planner reads the failure of', async () => {
+        // The planner waits out a deadlock with another session's online build, and runs the ensure again
+        // (drivine-cypher-spec#382): run again here at once, the build would pass over the index it left invalid.
+        let runs = 0;
+        const provider = {
+            name: 'postgres',
+            type: DatabaseType.POSTGRES,
+            connect: async () =>
+                Promise.resolve({
+                    query: async () => {
+                        runs++;
+                        return Promise.reject(Object.assign(new Error('deadlock detected'), { code: '40P01' }));
+                    },
+                    release: async () => Promise.resolve()
+                })
+        } as any;
+        await expect(
+            new SchemaExecutor(provider).run('CREATE UNIQUE INDEX CONCURRENTLY x ON y (z)', {}, true)
+        ).rejects.toMatchObject({ rootCause: { code: '40P01' } });
+        expect(runs).toEqual(1);
+    });
+
+    // The library runs a failed action again only as the planner's `retry` says (drivine-cypher-spec's README), on every
+    // store, as drivine4j runs a `ONCE` statement: the planner reads its failure, and plans.yaml pins what it does (#830).
+    it.each([
+        ['ORACLE', DatabaseType.ORACLE, () => new Error('ORA-00060: deadlock detected while waiting for resource')],
+        ['ORACLE', DatabaseType.ORACLE, () => new Error('ORA-04020: deadlock detected while trying to lock object')],
+        ['ORACLE', DatabaseType.ORACLE, () => new Error('ORA-00054: resource busy and acquire with NOWAIT specified')],
+        [
+            'NEO4J',
+            DatabaseType.NEO4J,
+            () => new Neo4jError('Deadlock wait cycle.', 'Neo.TransientError.Transaction.DeadlockDetected')
+        ],
+        ['FALKORDB', DatabaseType.FALKORDB, () => new Error('another write is in progress')]
+    ] as const)(
+        'should run once a statement the schema planner reads the failure of on %s, turned away as contended',
+        async (_name, type, failure) => {
+            let runs = 0;
+            const provider = {
+                name: 'store',
+                type,
+                connect: async () =>
+                    Promise.resolve({
+                        query: async () => {
+                            runs++;
+                            return Promise.reject(failure());
+                        },
+                        release: async () => Promise.resolve()
+                    })
+            } as any;
+            await expect(new SchemaExecutor(provider).run('CREATE INDEX x', {}, true)).rejects.toMatchObject({
+                rootCause: { message: failure().message }
+            });
+            expect(runs).toEqual(1);
+            // Not marked so, it is run again, as a listing is.
+            runs = 0;
+            await expect(new SchemaExecutor(provider).run('CREATE INDEX x', {})).rejects.toBeDefined();
+            expect(runs).toBeGreaterThan(1);
+        }
+    );
 
     /** A provider whose first connection runs a graph's first-use block that fails with `message` each time. */
     const firstUseFailing = (message: string): { provider: ConnectionProvider; runs: () => number } => {
@@ -241,5 +304,54 @@ describe('SchemaExecutor', () => {
         await new SchemaExecutor(provider).run('CREATE INDEX x ON y (z)');
         await new SchemaExecutor(provider).run('CREATE UNIQUE INDEX x ON y (z)');
         expect(buildingIndex).not.toHaveBeenCalled();
+    });
+
+    describe("whether a session may call the Oracle graph's functions of casing (drivine-cypher-spec#919)", () => {
+        /** A provider of `type` whose connections answer the probe as `callable`, counting connections and releases. */
+        const asking = (
+            type: DatabaseType,
+            callable: boolean
+        ): { provider: ConnectionProvider; graphs: string[]; released: () => number } => {
+            const graphs: string[] = [];
+            let released = 0;
+            const provider = {
+                name: 'schema',
+                type,
+                connect: async () =>
+                    Promise.resolve({
+                        casingStored: async (graph: string) => {
+                            graphs.push(graph);
+                            return Promise.resolve(callable);
+                        },
+                        release: async () => {
+                            released++;
+                            return Promise.resolve();
+                        }
+                    } as unknown as Connection),
+                end: async () => Promise.resolve()
+            } as ConnectionProvider;
+            return { provider, graphs, released: () => released };
+        };
+
+        it("asks an Oracle connection of the graph's, after the store is prepared, and releases it", async () => {
+            for (const callable of [true, false]) {
+                const { provider, graphs, released }: ReturnType<typeof asking> = asking(DatabaseType.ORACLE, callable);
+                let prepared = 0;
+                const executor = new SchemaExecutor(provider, async () => {
+                    prepared++;
+                    return Promise.resolve();
+                });
+                expect(await executor.casingStored('g')).toBe(callable);
+                expect(graphs).toEqual(['g']);
+                expect(prepared).toEqual(1);
+                expect(released()).toEqual(1);
+            }
+        });
+
+        it('takes them as callable on any other store, asking nothing', async () => {
+            const { provider, graphs }: ReturnType<typeof asking> = asking(DatabaseType.POSTGRES, false);
+            expect(await new SchemaExecutor(provider).casingStored('g')).toBe(true);
+            expect(graphs).toEqual([]);
+        });
     });
 });

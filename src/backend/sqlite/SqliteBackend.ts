@@ -1,9 +1,20 @@
+import { ModuleStore, StampAndMarker } from '@/backend/StoreStatements';
 import { Direction } from '@/annotation/Metadata';
 import { MatchedNode } from '@/backend/EdgeStatements';
 import { FragmentGroup } from '@/backend/FragmentBatchStatement';
-import { CascadeDepthCheck, GraphBackend, MatchingSearch, NearestSearch, Page } from '@/backend/GraphBackend';
+import {
+    CascadeDepthCheck,
+    FullTextIndexLookup,
+    GraphBackend,
+    MatchingSearch,
+    NearestSearch,
+    Page,
+    VectorIndexLookup
+} from '@/backend/GraphBackend';
+import { CATALOG_KINDS, catalogProperties } from '@/backend/sql/SqlCatalog';
+import { fullTextIndexLookup } from '@/cypher/SharedCypherCompiler';
 import { GraphStatement } from '@/backend/GraphStatement';
-import { PostgresSaveBuilder, storedKey } from '@/backend/postgres/PostgresSaveBuilder';
+import { PostgresSaveBuilder } from '@/backend/postgres/PostgresSaveBuilder';
 import { PostgresStatement } from '@/backend/postgres/PostgresStatement';
 import { PostgresWrites } from '@/backend/postgres/PostgresWrites';
 import { SaveStatement } from '@/backend/SaveStatement';
@@ -11,18 +22,14 @@ import { CascadeBeyond } from '@/backend/CascadeTargets';
 import { beyondCount, keptTargets } from '@/backend/sql/SqlCascades';
 import { CypherShorthand } from '@/backend/sql/CypherShorthand';
 import { sqlText } from '@/backend/sql/SqlGraph';
+import { hasId } from '@/backend/sql/NodeIds';
+import { writeLayout } from '@/cypher/ValueLayout';
 import { SqliteGroups } from '@/backend/sqlite/SqliteGroups';
-import {
-    hasLabels,
-    JSON_ROWS,
-    labelArray,
-    nodeDocument,
-    numberOf,
-    SqliteGraph,
-    textOf
-} from '@/backend/sqlite/SqliteGraph';
-import { SqliteQueryRenderer } from '@/backend/sqlite/SqliteQueryRenderer';
+import { hasLabels, JSON_ROWS, nodeDocument, SqliteGraph, textOf } from '@/backend/sqlite/SqliteGraph';
+import { DSL_ROW, FragmentQueryRenderer } from '@/backend/sql/FragmentQueryRenderer';
+import { SqlFragments } from '@/cypher/SqlFragments';
 import { SqliteSearch } from '@/backend/sqlite/SqliteSearch';
+import { sideTable } from '@/backend/sqlite/SqliteVectorIndexes';
 import { SqliteViews } from '@/backend/sqlite/SqliteViews';
 import { sqliteContended } from '@/connection/sqlite/SqliteDriver';
 import { DrivineError } from '@/DrivineError';
@@ -32,29 +39,25 @@ import { CascadeType } from '@/manager/CascadeType';
 import { GroupQuery } from '@/manager/Groups';
 import { RelateMode } from '@/manager/NodeRef';
 import { SaveOptions } from '@/manager/SaveOptions';
-import { FragmentModel } from '@/model/FragmentModel';
+import { FragmentModel, IdentifiedFragment } from '@/model/FragmentModel';
 import { GraphViewModel } from '@/model/GraphViewModel';
 import { ModelRegistry } from '@/model/ModelRegistry';
 import { TargetModel } from '@/model/RelationshipModel';
 import { Stamps } from '@/model/Stamps';
 
-/** The label of the node holding the store's identity: drivine4j's, so each library reads one identity. */
-const STORE_LABEL = 'DrivineStore';
+/** What a read of the query DSL calls its root's row (see DSL_ROW). A raw `where` is SQL over `n`, which `written` reads as it. */
+export const ROW_ALIAS = DSL_ROW;
 
-/** The label of the nodes recording what each schema owner applied: drivine4j's, so each reads one marker. */
-const SCHEMA_MARKER = '_DrivineSchema';
-
-/** The moment, in milliseconds since the epoch, as the graph engines' timestamp() gives it. */
-const NOW_MILLIS = `CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)`;
-
-/** What a statement over a fragment calls its node's row. A raw `where` is SQL over it. */
-export const ROW_ALIAS = 'n';
+/** What the statements that read a node by its id alone call its row. */
+const NODE_ROW = 'n';
 
 /**
  * Statements for SQLite, over the tables of a SqliteGraph: drivine4j's store, so a file written from the JVM, from
  * Node and from Python is one. A load returns the rows the graph engines do, `{props, labels}` for a fragment, as JSON
  * text the connection reads (see JSON_ROWS). A raw `where` is an SQL predicate over the node's row, `n` (its `labels`,
  * `props` and `stamp`), in which a property of the node may be written as Cypher writes it, `n.name` (see `written`).
+ * A filter, a seek and an order of the query DSL are the shared module's SQL (FragmentQueryRenderer), over the row
+ * `n_`.
  *
  * A save, a patch and a relationship are the plan Postgres's write function carries out, carried out by `drivine_write`,
  * a function each connection registers (see SqlitePlanWriter). A delete that counts selects what it deletes and hands
@@ -64,6 +67,17 @@ export const ROW_ALIAS = 'n';
  * statement, for a backend of another graph than the provider's: see `ensuring`.
  */
 export class SqliteBackend implements GraphBackend {
+    /** The store's stamp and schema marker, the shared module's statements. */
+    private readonly stampAndMarker = new StampAndMarker(
+        'sqlite',
+        this.graph.name,
+        (text, bindings) => new PostgresStatement(text, bindings)
+    );
+
+    get moduleStore(): { store: ModuleStore; graph?: string } {
+        return { store: 'sqlite', graph: this.graph.name };
+    }
+
     constructor(readonly graph: SqliteGraph = new SqliteGraph()) {}
 
     get ensuring(): string {
@@ -77,7 +91,7 @@ export class SqliteBackend implements GraphBackend {
     }
 
     loadFragment(model: FragmentModel): GraphStatement {
-        return this.loadAllFragments(model, this.idPredicate(model));
+        return this.byId(this.loadAllFragments(model, this.idPredicate(model)));
     }
 
     countFragments(model: FragmentModel, where?: string): GraphStatement {
@@ -96,12 +110,13 @@ export class SqliteBackend implements GraphBackend {
                 `SELECT ${views.document(model, ROW_ALIAS)} AS "result"`,
                 this.from(model.root, this.viewWhere(model, where, depth)),
                 ...this.page(page)
-            ].join('\n')
+            ].join('\n'),
+            views.fragments.parameters
         );
     }
 
     loadView(model: GraphViewModel, depth: Record<string, number> = {}): GraphStatement {
-        return this.loadAllViews(model, this.idPredicate(model.root), depth);
+        return this.byId(this.loadAllViews(model, this.idPredicate(model.root), depth));
     }
 
     countViews(model: GraphViewModel, where?: string, depth: Record<string, number> = {}): GraphStatement {
@@ -120,7 +135,7 @@ export class SqliteBackend implements GraphBackend {
         const root = target.kind === 'GRAPH_VIEW' ? target.model.root : target.model;
         const filter = this.deletedWhere(target, where);
         if (cascade === CascadeType.NONE) {
-            return this.deleting(root, filter);
+            return this.byId(this.deleting(root, filter));
         }
         if (target.kind !== 'GRAPH_VIEW') {
             throw new DrivineError(`A cascade follows a view's relationships. ${root.type.name} is a @NodeFragment.`);
@@ -146,18 +161,20 @@ export class SqliteBackend implements GraphBackend {
               `${orphans ? ' WHERE nid NOT IN (SELECT nid FROM cascade_kept)' : ''}`
             : 'SELECT nid FROM cascade_roots';
         // Every node deleted is counted, the roots and what the cascade took, as drivine4j counts them (#562).
-        return new PostgresStatement(
-            [
-                `WITH ${orphans ? 'RECURSIVE ' : ''}cascade_roots AS (SELECT ${ROW_ALIAS}.nid ${this.from(
-                    root,
-                    filter
-                )}),`,
-                ...targets,
-                `gone AS (${deleted})`,
-                `SELECT drivine_delete(${sqlText(
-                    this.graph.name
-                )}, (SELECT json_group_array(nid) FROM gone)) AS "deleted"`
-            ].join('\n')
+        return this.byId(
+            new PostgresStatement(
+                [
+                    `WITH ${orphans ? 'RECURSIVE ' : ''}cascade_roots AS (SELECT ${ROW_ALIAS}.nid ${this.from(
+                        root,
+                        filter
+                    )}),`,
+                    ...targets,
+                    `gone AS (${deleted})`,
+                    `SELECT drivine_delete(${sqlText(
+                        this.graph.name
+                    )}, (SELECT json_group_array(nid) FROM gone)) AS "deleted"`
+                ].join('\n')
+            )
         );
     }
 
@@ -171,7 +188,7 @@ export class SqliteBackend implements GraphBackend {
             view,
             field,
             maxDepth,
-            statement: new PostgresStatement(beyondCount(roots, within, nodes))
+            statement: this.byId(new PostgresStatement(beyondCount(roots, within, nodes)))
         }));
     }
 
@@ -182,6 +199,44 @@ export class SqliteBackend implements GraphBackend {
 
     nearest(target: TargetModel, search: NearestSearch): GraphStatement {
         return json(new SqliteSearch(this.graph).nearest(target, search));
+    }
+
+    /**
+     * What the catalog records of the vector index on the label's property: the size it was made for, and its side table,
+     * the record's `object_name`, where the table and its queue are there (see sideTable, which a compiled
+     * `db.index.vector.queryNodes` reads too; liberation-data/drivine-cypher-spec#834). A
+     * record of an earlier form, the record alone, or one whose table was dropped by hand, names none, and the search
+     * measures each node's JSON. No row where no index is recorded.
+     */
+    vectorIndex(label: string, property: string): VectorIndexLookup {
+        return {
+            statement: new PostgresStatement(
+                `SELECT CAST(c.details ->> '$.dimensions' AS INTEGER) AS "dimensions", ${sideTable('c')} AS "table" ` +
+                    `FROM ${this.graph.catalog} c ` +
+                    `WHERE c.kind = $kind AND c.label = $label AND c.properties = $properties`,
+                { kind: CATALOG_KINDS.VECTOR, label, properties: catalogProperties([property]) }
+            ),
+            found: (rows) =>
+                rows.length
+                    ? {
+                          ...(typeof rows[0].dimensions === 'number' ? { dimensions: rows[0].dimensions } : {}),
+                          ...(typeof rows[0].table === 'string' ? { table: rows[0].table } : {})
+                      }
+                    : undefined
+        };
+    }
+
+    /**
+     * The FTS5 table the full-text index was made as, by the shared module's lookup of the catalog: one row where it, its
+     * vocabulary and its queue are there, and none where it was made by an earlier version as a record alone, or dropped
+     * by hand, when the search reads every node of the label (liberation-data/drivine-cypher-spec#834).
+     */
+    fullTextIndex(label: string, properties: string[]): FullTextIndexLookup {
+        const lookup = fullTextIndexLookup('sqlite', this.graph.name, label, properties)!;
+        return {
+            statement: new PostgresStatement(lookup.statement, lookup.parameters),
+            found: (rows) => (rows.length ? { fts5: rows[0] } : {})
+        };
     }
 
     matching(target: TargetModel, search: MatchingSearch): GraphStatement {
@@ -199,28 +254,48 @@ export class SqliteBackend implements GraphBackend {
     }
 
     heldProperties(model: FragmentModel): GraphStatement {
-        return json([`SELECT ${ROW_ALIAS}.props AS "props"`, this.from(model, this.idPredicate(model))].join('\n'));
+        return this.byId(
+            json(
+                [
+                    `SELECT ${NODE_ROW}.props AS "props"`,
+                    this.from(model, this.idPredicate(model, NODE_ROW), NODE_ROW)
+                ].join('\n')
+            )
+        );
     }
 
     foundStamp(model: FragmentModel): GraphStatement {
-        return new PostgresStatement(
-            [
-                `SELECT COALESCE(${ROW_ALIAS}.stamp, '${Stamps.NEVER_STAMPED}') AS "found"`,
-                this.from(model, this.idPredicate(model))
-            ].join('\n')
+        return this.byId(
+            new PostgresStatement(
+                [
+                    `SELECT COALESCE(${NODE_ROW}.stamp, '${Stamps.NEVER_STAMPED}') AS "found"`,
+                    this.from(model, this.idPredicate(model, NODE_ROW), NODE_ROW)
+                ].join('\n')
+            )
         );
     }
 
     renderQuery<T>(fn: QueryFn<T>, target: TargetModel): RenderedQuery {
-        return SqliteQueryRenderer.render(fn, target, (depth) => new SqliteViews(this.graph, depth), ROW_ALIAS);
+        return FragmentQueryRenderer.render(
+            new SqlFragments('sqlite', { name: this.graph.name }),
+            fn,
+            target,
+            ROW_ALIAS
+        );
     }
 
-    written(predicate: string): string {
-        return new CypherShorthand(ROW_ALIAS, ROW_ALIAS, textOf).rewrite(predicate);
+    /** A raw `where`, over `n`, read over the row a read calls its root, `n_` (see CypherShorthand). */
+    written(predicate: string, bindings: Record<string, any> = {}): string {
+        return new CypherShorthand(NODE_ROW, ROW_ALIAS, textOf).rewrite(predicate, bindings);
     }
 
     renderWhere<T>(fn: WhereFn<T>, target: TargetModel): { where: string; bindings: Record<string, any> } {
-        return SqliteQueryRenderer.renderWhere(fn, target, new SqliteViews(this.graph), ROW_ALIAS);
+        return FragmentQueryRenderer.renderWhere(
+            new SqlFragments('sqlite', { name: this.graph.name }),
+            fn,
+            target,
+            ROW_ALIAS
+        );
     }
 
     patchOne(model: FragmentModel, where?: string): GraphStatement {
@@ -235,7 +310,11 @@ export class SqliteBackend implements GraphBackend {
         return new PostgresWrites(this.graph).fragmentBatch(groups, options);
     }
 
-    groups(model: FragmentModel, query: GroupQuery<any, any>, pathTargets: Map<string, FragmentModel>): GraphStatement {
+    groups(
+        model: FragmentModel,
+        query: GroupQuery<any, any>,
+        pathTargets: Map<string, IdentifiedFragment>
+    ): GraphStatement {
         return json(new SqliteGroups(this.graph).build(model, query, pathTargets));
     }
 
@@ -256,15 +335,18 @@ export class SqliteBackend implements GraphBackend {
                 ? '((e.src = a.nid AND x.nid = e.dst) OR (e.dst = a.nid AND x.nid = e.src))'
                 : 'e.src = a.nid AND x.nid = e.dst';
         const labels = [...new Set([...from.model.labels, ...(from.labels ?? [])])];
+        // The node it is from found by its id's JSON, as the index over the id is made (see NodeIds), bound by name: the
+        // comparison reads it more than once.
         return json(
             `SELECT ${nodeDocument('n')} AS "result" FROM ${this.graph.nodes} n WHERE n.nid IN (` +
                 `SELECT x.nid FROM ${this.graph.nodes} a JOIN ${this.graph.edges} e ON e.type = CAST($x_type AS TEXT) ` +
-                `JOIN ${this.graph.nodes} x ON ${join} WHERE ${hasLabels('a', labels)} AND ` +
-                `${textOf('a', from.model.nodeIdProperty)} = CAST($x_from AS TEXT) AND ${hasLabels(
-                    'x',
-                    target.labels
-                )})`,
-            { x_type: type, x_from: storedKey(from.id) }
+                `JOIN ${this.graph.nodes} x ON ${join} WHERE ${hasId(
+                    'sqlite',
+                    'a',
+                    from.model.nodeIdProperty,
+                    '$x_from'
+                )} AND ${hasLabels('a', labels)} AND ${hasLabels('x', target.labels)})`,
+            { x_type: type, x_from: idJson(from.id) }
         );
     }
 
@@ -287,66 +369,31 @@ export class SqliteBackend implements GraphBackend {
     }
 
     storeStamps(): GraphStatement {
-        return json(
-            `SELECT json_object('id', ${textOf('n', 'storeId')}, 'assignedAt', ${textOf('n', 'assignedAt')}) ` +
-                `AS "stamp" FROM ${this.graph.nodes} n WHERE ${hasLabels('n', [STORE_LABEL])} ` +
-                `ORDER BY ${textOf('n', 'assignedAt')}, ${textOf('n', 'storeId')}`
-        );
+        return this.stampAndMarker.storeStamps();
     }
 
-    /** Mints the stamp unless it is there; the uniqueness constraint on its key turns away a racing writer's. */
-    assignStoreStamp(): GraphStatement {
-        return new PostgresStatement(
-            `INSERT INTO ${this.graph.nodes} (labels, props) SELECT ${labelArray(STORE_LABEL)}, ` +
-                `json_object('key', CAST($key AS TEXT), 'storeId', CAST($storeId AS TEXT), ` +
-                `'assignedAt', CAST($assignedAt AS TEXT), 'engine', CAST($engine AS TEXT)) ` +
-                `WHERE NOT EXISTS (SELECT 1 FROM ${this.graph.nodes} n WHERE ${hasLabels('n', [STORE_LABEL])} ` +
-                `AND ${textOf('n', 'key')} = CAST($key AS TEXT))`
-        );
+    assignStoreStamp(storeId: string, assignedAt: string, engine: string): GraphStatement {
+        return this.stampAndMarker.assignStoreStamp(storeId, assignedAt, engine);
     }
 
     schemaMarker(property: 'version' | 'items'): GraphStatement {
-        return new PostgresStatement(
-            `SELECT ${textOf('n', property)} AS "value" FROM ${this.graph.nodes} n WHERE ${this.marker('n')} ` +
-                `ORDER BY ${this.newestFirst('n')} LIMIT 1`
-        );
+        return this.stampAndMarker.schemaMarker(property);
     }
 
     schemaScopes(): GraphStatement {
-        return new PostgresStatement(
-            `SELECT DISTINCT ${textOf('n', 'scope')} AS "scope" FROM ${this.graph.nodes} n WHERE ${hasLabels('n', [
-                SCHEMA_MARKER
-            ])}`
-        );
+        return this.stampAndMarker.schemaScopes()!;
     }
 
-    /** SQLite keeps an empty string apart from null, so an inventory is kept as it is, as drivine4j keeps it. */
     markerItems(stored: string | null | undefined): string[] | undefined {
-        return stored == null ? undefined : stored === '' ? [] : stored.split('\n');
+        return this.stampAndMarker.markerItems(stored);
     }
 
-    /**
-     * The newest marker of the scope is written, and one is made where there is none: the row is inserted with the
-     * `nid` of the marker found, or none, and a marker that is there is written instead, as drivine4j writes it. A merge
-     * patch leaves out what is null, so a version that is null removes the one the marker had.
-     */
-    recordSchemaMarker(): GraphStatement {
-        const written = `'version', CAST($version AS TEXT), 'items', CAST($items AS TEXT), 'appliedAt', ${NOW_MILLIS}`;
-        return new PostgresStatement(
-            `INSERT INTO ${this.graph.nodes} (nid, labels, props) ` +
-                `SELECT (SELECT m.nid FROM ${this.graph.nodes} m WHERE ${this.marker('m')} ` +
-                `ORDER BY ${this.newestFirst('m')} LIMIT 1), ${labelArray(SCHEMA_MARKER)}, ` +
-                `json_patch('{}', json_object('scope', CAST($scope AS TEXT), ${written})) WHERE 1 ` +
-                `ON CONFLICT (nid) DO UPDATE SET props = json_patch(props, json_object(${written}))`
-        );
+    recordSchemaMarker(scope: string, version: string | null, items: string): GraphStatement {
+        return this.stampAndMarker.recordSchemaMarker(scope, version, items);
     }
 
     pruneSchemaMarkers(): GraphStatement {
-        return new PostgresStatement(
-            `DELETE FROM ${this.graph.nodes} WHERE nid IN (SELECT nid FROM (SELECT n.nid, row_number() OVER (ORDER BY ` +
-                `${this.newestFirst('n')}) AS position FROM ${this.graph.nodes} n WHERE ${this.marker('n')}) ranked ` +
-                `WHERE position > 1)`
-        );
+        return this.stampAndMarker.pruneSchemaMarkers();
     }
 
     /**
@@ -362,16 +409,6 @@ export class SqliteBackend implements GraphBackend {
             cause = cause.rootCause ?? cause.cause;
         }
         return false;
-    }
-
-    /** The markers of the owner bound as `$scope`. */
-    private marker(alias: string): string {
-        return `${hasLabels(alias, [SCHEMA_MARKER])} AND ${textOf(alias, 'scope')} = CAST($scope AS TEXT)`;
-    }
-
-    /** The marker applied last first, then the one made later, so the marker read, written and kept are one. */
-    private newestFirst(alias: string): string {
-        return `${numberOf(alias, 'appliedAt')} DESC NULLS LAST, ${alias}.nid DESC`;
     }
 
     /** What the root a delete by `$id` takes meets: the id, `where`, and for a view the view's requirements. */
@@ -394,10 +431,10 @@ export class SqliteBackend implements GraphBackend {
         return parts.length ? parts.join(' AND ') : undefined;
     }
 
-    /** The nodes of the fragment's labels that meet `where`, as the row `n`. */
-    private from(model: FragmentModel, where?: string): string {
-        const tests = [hasLabels(ROW_ALIAS, model.labels), ...(where ? [`(${where})`] : [])];
-        return `FROM ${this.graph.nodes} ${ROW_ALIAS}\nWHERE ${tests.join(' AND ')}`;
+    /** The nodes of the fragment's labels that meet `where`, as the row `row`. */
+    private from(model: FragmentModel, where?: string, row: string = ROW_ALIAS): string {
+        const tests = [hasLabels(row, model.labels), ...(where ? [`(${where})`] : [])];
+        return `FROM ${this.graph.nodes} ${row}\nWHERE ${tests.join(' AND ')}`;
     }
 
     /**
@@ -411,15 +448,21 @@ export class SqliteBackend implements GraphBackend {
         );
     }
 
+    /** `statement`, which finds a node by `$id`, binding the id as the JSON text the node holds it as (see idJson). */
+    private byId(statement: GraphStatement): GraphStatement {
+        return PostgresStatement.of(statement).keyingId(idJson);
+    }
+
     /**
-     * The node whose id is `$id`, read as text, as a uniqueness constraint over the id holds it and as drivine4j finds a
-     * node: a number is its JSON text.
+     * The node whose id is `$id`, the JSON text the node holds it as, as `byId` binds it: the property's class and key
+     * compared with the id's, as the shared module writes the comparison, which the index over the id answers (see
+     * NodeIds). It reads `$id` more than once, which is bound by name.
      */
-    private idPredicate(model: FragmentModel): string {
+    private idPredicate(model: FragmentModel, row: string = ROW_ALIAS): string {
         if (!model.nodeIdProperty) {
             throw new DrivineError(`${model.type.name} has no @NodeId property, so it can't be found by id.`);
         }
-        return `${textOf(ROW_ALIAS, model.nodeIdProperty)} = CAST($id AS TEXT)`;
+        return hasId('sqlite', row, model.nodeIdProperty, '$id');
     }
 
     /** SQLite pages with `LIMIT … OFFSET …`, and an offset needs a limit before it: -1 for none. */
@@ -435,7 +478,22 @@ export class SqliteBackend implements GraphBackend {
 
 /** A statement whose text values are each JSON, so the connection reads them as the values they are: see JSON_ROWS. */
 function json(statement: string | GraphStatement, bindings?: Record<string, any>): PostgresStatement {
-    return typeof statement === 'string'
-        ? new PostgresStatement(`${JSON_ROWS}\n${statement}`, bindings)
-        : new PostgresStatement(`${JSON_ROWS}\n${statement.text}`, statement.bindings);
+    if (typeof statement === 'string') {
+        return new PostgresStatement(`${JSON_ROWS}\n${statement}`, bindings);
+    }
+    const catchUp = statement.catchUp;
+    return new PostgresStatement(
+        `${JSON_ROWS}\n${statement.text}`,
+        statement.bindings,
+        undefined,
+        catchUp && {
+            ...catchUp,
+            ...(catchUp.without ? { without: () => json(catchUp.without!()) } : {})
+        }
+    );
+}
+
+/** An id as the JSON text a node on SQLite holds it as, as a save writes it (see writeLayout): what finds the node. */
+function idJson(id: unknown): string {
+    return writeLayout(id, 'sqlite');
 }

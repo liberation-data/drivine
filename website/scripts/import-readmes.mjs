@@ -1,8 +1,8 @@
 /**
  * Turns the libraries' docs into the site's docs, so each library's docs/ folder stays the one source. A library's
- * docs/ holds its guide a file to each `##` section, `00-introduction.md` the text before the first; joined, with the
- * links between them made the README's own anchors again, they are the README the guide once was, and a library with
- * no docs/ yet has its README read instead. Each `##` section becomes a page of its library's topic
+ * docs/ holds its guide a file to each `##` section, or a file with a `#` title, which is read as one;
+ * `00-introduction.md` is the text before the first. Joined, they are the README the guide once was, and a library
+ * with no docs/ yet has its README read instead. Each `##` section becomes a page of its library's topic
  * (`src/content/docs/ts/`, `src/content/docs/py/`, `src/content/docs/jvm/`), and the text before the first `##`
  * its introduction. A long section becomes a group instead: its lead an overview, and each `###` a page of its own.
  * Headings move up to suit, links to the guide's own anchors are pointed at the page and heading that now hold them,
@@ -45,23 +45,47 @@ const SOURCES = [
     }
 ];
 
-/** A guide's files in docs/: `00-introduction.md`, then a file to each `##` section, in order. */
+/** A guide's files in docs/: `00-introduction.md`, then a file to each section, in order. */
 const GUIDE_FILE = /^\d\d-.+\.md$/;
 
 /**
- * The guide's files joined into the README they were split from: a single newline between files, and the links
- * between them, and to the repository's files, made as they were from the repository's root (`NN-slug.md#a` is `#a`,
- * `../x` is `x`). `names` are docs/'s files, and `read` gives one's text by its name. The result's `files` holds each
- * guide file's path in the repository, one to each section, the introduction first.
+ * The guide's files joined into the README they were split from: a single newline between files, each file a `##`
+ * section. `names` are docs/'s files, and `read` gives one's text by its name. The result's `files` holds each guide
+ * file's path in the repository, one to each section, the introduction first.
  */
 async function guide(name, names, read) {
     const files = names.filter((it) => GUIDE_FILE.test(it)).sort();
-    const markdown = (await Promise.all(files.map(read)))
-        .join('\n')
-        .replace(/\]\(\d\d-[^)\s#]+\.md#([^)\s]+)\)/g, '](#$1)')
-        .replace(/\]\(\.\.\/([^)\s]+)\)/g, ']($1)')
-        .replace(/(href|src)="\.\.\/([^"]+)"/g, '$1="$2"');
+    const texts = await Promise.all(files.map(read));
+    const markdown = texts.map((text) => chapter(text, names)).join('\n');
     return { markdown: `# ${name}\n\n${markdown}\n`, files: files.map((it) => `docs/${it}`) };
+}
+
+/**
+ * A guide file's text as a section of the README. One with a `#` title has every heading lowered a level, so it is
+ * still one `##` section. Its links, outside code, are made as from the repository's root: a guide file's is
+ * `#NN-slug.md`, or `#NN-slug.md#a` (importReadme finds its page), another docs/ file's is `docs/x.md`, and `../x` is
+ * `x`.
+ */
+function chapter(text, names) {
+    const entries = scan(text.split('\n'));
+    const titled = entries.some((it) => it.level === 1);
+    const link = (to) => {
+        const name = to.split('#')[0];
+        if (to.startsWith('../')) {
+            return to.slice(3);
+        }
+        if (GUIDE_FILE.test(name) && names.includes(name)) {
+            return `#${to}`;
+        }
+        return names.includes(name) ? `docs/${to}` : to;
+    };
+    return proseLines(entries, (line) =>
+        line
+            .replace(/\]\(([^)\s]+)/g, (_, to) => `](${link(to)}`)
+            .replace(/(href|src)="([^"]+)"/g, (_, attr, to) => `${attr}="${link(to)}"`)
+    )
+        .map((line, i) => (titled && entries[i].level ? `#${line}` : line))
+        .join('\n');
 }
 
 /** Whether these names, of docs/'s files, hold a guide. A docs/ of other notes, without one, doesn't count. */
@@ -128,6 +152,9 @@ const SKIPPED = /^(table of )?contents$/i;
 
 /** A section longer than this many lines becomes a group, a page to each of its `###` subsections. */
 const SPLIT_LINES = 300;
+
+/** A file that is an image, for a link whose `!` is on a line before. */
+const IMAGE = /\.(png|jpe?g|gif|svg|webp|avif)$/i;
 
 const FENCE = /^\s*(```|~~~)/;
 const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
@@ -204,24 +231,55 @@ function outsideCode(line, fn) {
     return fn(held).replace(/\u0000(\d+)\u0000/g, (_, i) => code[Number(i)]);
 }
 
+/** The scanned lines, with fn applied to what is not code. */
+function proseLines(entries, fn) {
+    let fenced = false;
+    return entries.map(({ line }) => {
+        if (FENCE.test(line)) {
+            fenced = !fenced;
+            return line;
+        }
+        return fenced ? line : outsideCode(line, fn);
+    });
+}
+
 async function importReadme(source) {
     const readmeAnchors = slugger();
     const pages = [];
     const sidebar = [];
     // Where each of the README's anchors is now: the page's path, and the heading's id on it (none for its title).
+    // Each is recorded as the README has it (`#oracle-1`), and as its own guide file has it (`#NN-slug.md#oracle`).
     const anchors = new Map();
     const { markdown, files } = await source.read();
     // The file each page is edited in: the docs/ file of its section, or the README.
     let file = 'README.md';
+    let fileAnchors = slugger();
+    const handMade = [];
+    const record = (text, at) => {
+        const inFile = `${posix.basename(file)}#${fileAnchors(text)}`;
+        const anchor = readmeAnchors(text);
+        for (const it of [inFile, anchor]) {
+            if (!anchors.has(it)) {
+                anchors.set(it, at);
+            }
+        }
+    };
 
     /** A page of the entries, its headings raised by `raise` levels, each anchor recorded against it. */
     const page = (path, title, entries, raise, extra = {}) => {
         const pageAnchors = slugger();
         const lines = entries.map((entry) => {
             if (!entry.level) {
+                // An anchor made by hand keeps its id. A heading's of the same name comes first.
+                outsideCode(entry.line, (part) => {
+                    for (const [, id] of part.matchAll(/<a id="([^"]+)">/g)) {
+                        handMade.push([`${posix.basename(file)}#${id}`, { path, id }], [id, { path, id }]);
+                    }
+                    return part;
+                });
                 return entry.line;
             }
-            anchors.set(readmeAnchors(entry.text), { path, id: pageAnchors(entry.text) });
+            record(entry.text, { path, id: pageAnchors(entry.text) });
             return `${'#'.repeat(Math.max(2, entry.level - raise))} ${entry.text}`;
         });
         pages.push({ path, title, lines, file, ...extra });
@@ -229,20 +287,32 @@ async function importReadme(source) {
 
     for (const [k, section] of sections(markdown).entries()) {
         file = files?.[k] ?? 'README.md';
+        if (files) {
+            fileAnchors = slugger();
+        }
+        // A guide file's own link, to the page its section starts on.
+        const start = (at) => {
+            if (!anchors.has(posix.basename(file))) {
+                anchors.set(posix.basename(file), at);
+            }
+        };
         if (section.title === null) {
+            start({ path: '', id: null });
             page('', source.name, section.entries, 1, { label: 'Introduction' });
             sidebar.push({ label: 'Introduction', slug: source.topic });
             continue;
         }
-        const anchor = readmeAnchors(section.title);
         if (SKIPPED.test(plain(section.title))) {
             continue;
         }
-        const path = segment(section.title);
+        // The page the section starts on, its first subsection's where it has no text before that.
+        const own = { path: segment(section.title), id: null };
+        record(section.title, own);
+        start(own);
+        const path = own.path;
         const title = plain(section.title);
         const splits = section.entries.flatMap((entry, i) => (entry.level === 3 ? [i] : []));
         if (section.entries.length <= SPLIT_LINES || splits.length < 2) {
-            anchors.set(anchor, { path, id: null });
             page(path, title, section.entries, 1);
             sidebar.push({ slug: `${source.topic}/${path}` });
             continue;
@@ -251,17 +321,16 @@ async function importReadme(source) {
         sidebar.push(group);
         const lead = section.entries.slice(0, splits[0]);
         if (lead.some((entry) => entry.line.trim() !== '')) {
-            anchors.set(anchor, { path, id: null });
             page(path, title, lead, 1, { label: 'Overview' });
             group.items.push({ label: 'Overview', slug: `${source.topic}/${path}` });
         }
         splits.forEach((start, n) => {
             const heading = section.entries[start];
             const sub = `${path}/${segment(heading.text)}`;
-            if (!anchors.has(anchor)) {
-                anchors.set(anchor, { path: sub, id: null });
+            if (n === 0 && group.items.length === 0) {
+                own.path = sub;
             }
-            anchors.set(readmeAnchors(heading.text), { path: sub, id: null });
+            record(heading.text, { path: sub, id: null });
             page(sub, plain(heading.text), section.entries.slice(start + 1, splits[n + 1]), 2);
             group.items.push({ slug: `${source.topic}/${sub}` });
         });
@@ -269,11 +338,20 @@ async function importReadme(source) {
 
     const blob = (path) => `https://github.com/${source.repo}/blob/${source.branch}/${path}`;
     const raw = (path) => `https://raw.githubusercontent.com/${source.repo}/${source.branch}/${path}`;
-    const target = (from, link, image) => {
+    for (const [anchor, at] of handMade) {
+        if (!anchors.has(anchor)) {
+            anchors.set(anchor, at);
+        }
+    }
+    /** Where a link of the page at `from` goes, `edited` being the file that page is edited in. */
+    const target = (edited, from, link, image) => {
         if (link.startsWith('#')) {
-            const at = anchors.get(link.slice(1));
+            const name = link.slice(1);
+            const [chapterFile] = name.split('#');
+            const at = anchors.get(`${posix.basename(edited)}#${name}`) ?? anchors.get(name) ?? anchors.get(chapterFile);
             if (!at) {
-                return link;
+                // A guide file with no page of its own, such as the contents.
+                return files?.includes(`docs/${chapterFile}`) ? blob(`docs/${name}`) : link;
             }
             const hash = at.id ? `#${at.id}` : '';
             if (at.path === from) {
@@ -289,22 +367,19 @@ async function importReadme(source) {
     };
 
     for (const [n, { path, title, label, lines, file: edited }] of pages.entries()) {
-        const body = scan(lines)
-            .map((entry, i, all) => {
-                const inFence = all.slice(0, i + 1).filter((it) => FENCE.test(it.line)).length % 2 === 1;
-                if (inFence || FENCE.test(entry.line)) {
-                    return entry.line;
-                }
-                return outsideCode(entry.line, (part) =>
-                    part
-                        .replace(/(!?)\[([^\]]*)\]\(([^)\s]+)([^)]*)\)/g, (_, bang, text, link, rest) => {
-                            return `${bang}[${text}](${target(path, link, bang === '!')}${rest})`;
-                        })
-                        .replace(/(href|src)="([^"]+)"/g, (_, attr, link) => {
-                            return `${attr}="${target(path, link, attr === 'src')}"`;
-                        })
-                );
-            })
+        const body = proseLines(scan(lines), (part) =>
+            part
+                // The end of a link, or of an image, whose text began on a line before.
+                .replace(/^([^[\]]*)\]\(([^)\s]+)([^)]*)\)/, (_, text, link, rest) => {
+                    return `${text}](${target(edited, path, link, IMAGE.test(link))}${rest})`;
+                })
+                .replace(/(!?)\[([^\]]*)\]\(([^)\s]+)([^)]*)\)/g, (_, bang, text, link, rest) => {
+                    return `${bang}[${text}](${target(edited, path, link, bang === '!')}${rest})`;
+                })
+                .replace(/(href|src)="([^"]+)"/g, (_, attr, link) => {
+                    return `${attr}="${target(edited, path, link, attr === 'src')}"`;
+                })
+        )
             .join('\n')
             .trim();
         const frontmatter = [

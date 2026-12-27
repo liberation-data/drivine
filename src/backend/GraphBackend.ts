@@ -1,4 +1,5 @@
-import { FragmentModel } from '@/model/FragmentModel';
+import type { ModuleStore } from '@/backend/StoreStatements';
+import { FragmentModel, IdentifiedFragment } from '@/model/FragmentModel';
 import { GraphViewModel } from '@/model/GraphViewModel';
 import { TargetModel } from '@/model/RelationshipModel';
 import { CascadeType } from '@/manager/CascadeType';
@@ -14,7 +15,7 @@ import { MatchedNode } from '@/backend/EdgeStatements';
 import { Direction } from '@/annotation/Metadata';
 import { RelateMode } from '@/manager/NodeRef';
 import { SchemaItem } from '@/schema/SchemaGrammar';
-import { SearchIndex } from '@/cypher/SharedCypherCompiler';
+import { SearchIndex, VectorIndex } from '@/cypher/SharedCypherCompiler';
 
 /**
  * Generates the statements the object manager runs. One backend per engine family: Cypher now, SQL/PGQ later.
@@ -41,6 +42,21 @@ export interface NearestSearch {
     table?: string;
     /** The size of the vector searched for: a store that measures only embeddings of one size reads only those. */
     dimensions?: number;
+    /** The partition whose index is searched, where the caller names one: `label` is then it. */
+    partitionLabel?: string;
+    /**
+     * What the store's catalog records of the vector index searched, where it keeps a record the shared module reads (see
+     * `vectorIndex`): on SQLite the size it was made for, and its side table where the record names one.
+     */
+    index?: VectorIndex;
+    /** The vector searched for, on a store that binds it under the name the shared module's plan gives it (SQLite). */
+    vector?: number[];
+}
+
+/** The statement that finds what a store's catalog records of a vector index, and what its rows say of it. */
+export interface VectorIndexLookup {
+    statement: GraphStatement;
+    found(rows: any[]): VectorIndex | undefined;
 }
 
 /** How a load's roots are ordered (an order written over the root), and how many are skipped and returned. */
@@ -88,6 +104,9 @@ export interface CascadeDepthCheck {
  * written by the backend.
  */
 export interface GraphBackend {
+    /** The store as the shared module names it, and on a SQL store its graph: what its statements and plans are of. */
+    readonly moduleStore: { store: ModuleStore; graph?: string };
+
     /**
      * Where the store is tables (Postgres): the statement that makes them when they are not there and does nothing
      * when they are, which a manager runs once, before its first statement, outside any transaction. The connection
@@ -100,18 +119,28 @@ export interface GraphBackend {
     /**
      * A query over a class's references, written for the store: its predicate, order and paging, and its values.
      * `indexed` is the store's range indexes and uniqueness constraints, for a store that reads a filter through them
-     * (see SchemaGrammar's labelledIndexes); it decides how the query reads, never what it finds.
+     * (see SchemaGrammar's labelledIndexes); it decides how the query reads, never what it finds. With `casingStored`
+     * false, on Oracle, `toLower()` and `toUpper()` write the casing out rather than call the graph's functions of casing,
+     * for a session that may not call them (drivine-cypher-spec#919); elsewhere it means nothing.
      */
-    renderQuery<T>(fn: QueryFn<T>, target: TargetModel, indexed?: SchemaItem[]): RenderedQuery;
+    renderQuery<T>(fn: QueryFn<T>, target: TargetModel, indexed?: SchemaItem[], casingStored?: boolean): RenderedQuery;
 
     /**
      * A predicate the caller wrote, as the store reads it. A SQL store reads each property of the root written as
-     * Cypher writes it, `n.name`, as that property (see CypherShorthand); a graph engine reads it as it is.
+     * Cypher writes it, `n.name`, as that property (see CypherShorthand); a graph engine reads it as it is. `bindings`
+     * are the statement's values, which decide how a property compared with a parameter bound to a boolean is read.
      */
-    written(predicate: string): string;
+    written(predicate: string, bindings?: Record<string, any>): string;
 
-    /** A condition over a class's references, written for the store, with its values. */
-    renderWhere<T>(fn: WhereFn<T>, target: TargetModel): { where: string; bindings: Record<string, any> };
+    /**
+     * A condition over a class's references, written for the store, with its values, and whether it calls the graph's
+     * functions of casing: see {@link renderQuery}'s `casingStored`.
+     */
+    renderWhere<T>(
+        fn: WhereFn<T>,
+        target: TargetModel,
+        casingStored?: boolean
+    ): { where: string; bindings: Record<string, any>; callsStoredCasing?: boolean };
 
     /** Writes `$set` (and `$vectors`) to the node with id `$id` if it meets `where`. Returns `{found, applied, changed}`. */
     patchOne(model: FragmentModel, where?: string): GraphStatement;
@@ -122,8 +151,16 @@ export interface GraphBackend {
     /** Saves fragments of several classes in one statement; returns the stamps before and after per class. */
     fragmentBatch(groups: FragmentGroup[], options: SaveOptions<any>): GraphStatement;
 
-    /** A grouped read. The query may hold references and conditions, which the backend writes. */
-    groups(model: FragmentModel, query: GroupQuery<any, any>, pathTargets: Map<string, FragmentModel>): GraphStatement;
+    /**
+     * A grouped read. The query may hold references and conditions, which the backend writes: with `casingStored` false,
+     * on Oracle, with the casing written out (see {@link renderQuery}).
+     */
+    groups(
+        model: FragmentModel,
+        query: GroupQuery<any, any>,
+        pathTargets: Map<string, IdentifiedFragment>,
+        casingStored?: boolean
+    ): GraphStatement;
 
     /** The nodes joined to a node by a relationship type in a direction, each once. */
     related(from: MatchedNode, type: string, direction: Direction, target: FragmentModel): GraphStatement;
@@ -140,11 +177,14 @@ export interface GraphBackend {
 
     unrelateAll(from: MatchedNode, type: string, direction: Direction): GraphStatement;
 
-    /** The store's identity stamps, `{id, assignedAt}`, oldest first. */
+    /** The store's identity stamps, `{id, assignedAt, layout}`, oldest first: the shared module's statement. */
     storeStamps(): GraphStatement;
 
-    /** Mints the identity stamp keyed `$key` unless it is there: `$storeId`, `$assignedAt`, `$engine`. */
-    assignStoreStamp(): GraphStatement;
+    /**
+     * Mints the identity stamp unless it is there, `storeId` at `assignedAt` by a manager of `engine`: the shared
+     * module's statement, bound.
+     */
+    assignStoreStamp(storeId: string, assignedAt: string, engine: string): GraphStatement;
 
     /**
      * A property ('version', or 'items', the newline-joined inventory) of the newest schema marker of the owner
@@ -161,8 +201,8 @@ export interface GraphBackend {
     /** The inventory keys a marker's stored `items` holds; undefined for none recorded (a marker that predates them). */
     markerItems(stored: string | null | undefined): string[] | undefined;
 
-    /** Writes the owner `$scope`'s marker, making it if it is not there: `$version`, `$items`, and when. */
-    recordSchemaMarker(): GraphStatement;
+    /** Writes the owner `scope`'s marker, making it if it is not there, with `version` and `items`, applied now. */
+    recordSchemaMarker(scope: string, version: string | null, items: string): GraphStatement;
 
     /** Removes every marker of the owner `$scope` but the newest: what a race before the marker's constraint left. */
     pruneSchemaMarkers(): GraphStatement;
@@ -240,6 +280,13 @@ export interface GraphBackend {
      * searches its own index by name.
      */
     vectorIndexTable?(label: string, property: string, dimensions?: number): GraphStatement;
+
+    /**
+     * Where the shared module plans a store's nearest search over what its catalog records of the vector index (SQLite):
+     * the lookup of the index over the label's property, and what its rows say of it, for the search
+     * (`NearestSearch.index`). Undefined elsewhere.
+     */
+    vectorIndex?(label: string, property: string): VectorIndexLookup;
 
     /**
      * Where a store records its full-text indexes in its catalog (Postgres, Oracle): the shared module's lookup of the

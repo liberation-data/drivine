@@ -32,6 +32,14 @@ const playgroundOnDevServer = {
 // Served by GitHub Pages at drivine.org; liberation-data.github.io/drivine redirects there.
 export default defineConfig({
     site: 'https://drivine.org',
+    // Addresses the upgrade chapters' sections had while each was a page of its own.
+    redirects: {
+        '/ts/breaking-changes/': '/ts/upgrading-to-6-0/#breaking-changes',
+        '/ts/loading-and-speed/': '/ts/upgrading-to-4-0/#loading-and-speed',
+        '/ts/nan-and-the-infinities/': '/ts/upgrading-to-4-0/#nan-and-the-infinities',
+        '/ts/oracle/': '/ts/upgrading-to-4-0/#oracle',
+        '/ts/whole-numbers-past-2-53/': '/ts/upgrading-to-4-0/#whole-numbers-past-253'
+    },
     vite: { plugins: [playgroundOnDevServer] },
     integrations: [
         starlight({
@@ -46,6 +54,8 @@ export default defineConfig({
             // A shared docs page shows the explainer's title card, with the page's own title and the site's description (the
             // generated docs pages have none of their own).
             head: [
+                // Visit counts: GoatCounter, no cookies, no personal data.
+                { tag: 'script', attrs: { 'data-goatcounter': 'https://drivine.goatcounter.com/count', async: true, src: 'https://gc.zgo.at/count.js' } },
                 { tag: 'link', attrs: { rel: 'icon', href: '/favicon.ico', sizes: '32x32' } },
                 { tag: 'meta', attrs: { property: 'og:image', content: 'https://drivine.org/og-card.jpg' } },
                 { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },

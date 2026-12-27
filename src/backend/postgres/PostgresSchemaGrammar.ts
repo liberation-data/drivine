@@ -1,10 +1,17 @@
+import { heldKey } from '@/cypher/ValueLayout';
 import { hasLabels, PostgresGraph, textOf } from '@/backend/postgres/PostgresGraph';
 import { embedding, holds, searchedText } from '@/backend/postgres/PostgresSearch';
 import { aliasesJson, CATALOG_KINDS, catalogProperties, catalogRecord, withAliases } from '@/backend/sql/SqlCatalog';
 import { sqlText } from '@/backend/sql/SqlGraph';
 import { SchemaGrammar, SchemaItem } from '@/schema/SchemaGrammar';
 import { SchemaSpec } from '@/schema/SchemaCatalog';
-import { catalogEntries, LOWER_COPY_KIND, LowerCopyStatements } from '@/schema/LowerCopyCatalog';
+import {
+    catalogEntries,
+    LOWER_COPY_KIND,
+    LowerCopyStatements,
+    LOWERING_KEY,
+    LOWERING_STAMP
+} from '@/schema/LowerCopyCatalog';
 import { LowerCopies } from '@/model/LowerCopies';
 import {
     FullTextIndexSpec,
@@ -40,27 +47,35 @@ export class PostgresSchemaGrammar implements SchemaGrammar {
 
     /**
      * The lowercased copies on Postgres, as drivine4j's `PostgresLowerCopies` writes them: a property of the node's
-     * JSON, filled in by an update of the label's nodes that Postgres lowercases with `lower`, and removed where the
-     * property has no value; recorded as a row of the graph's catalog, of kind `LOWER_COPY`.
+     * JSON, filled in by an update of the label's nodes that lowers it by the store's `<graph>_lower`, compiled
+     * `toLower()`'s lowering, never Postgres's own `lower` (liberation-data/drivine-cypher-spec#953), and removed where the
+     * property has no value; recorded as a row of the graph's catalog, of kind `LOWER_COPY`, with the lowering they were
+     * filled in by in its `details`, written over a record there already, so a copy filled in again for a stale or
+     * missing lowering holds the current one. A record written before the stamp, `{}`, reads a null lowering.
      */
     get lowerCopies(): LowerCopyStatements {
         const graph = this.graph;
+        const lower = `${graph.name}_lower`;
         return {
+            stamped: true,
             fill(label: string, property: string, batch: number): string {
+                // The copy is named for the user's name, and the value read where the node holds it, $$mail for $mail
+                // (drivine-cypher-spec#355).
                 const copyKey = sqlText(LowerCopies.of(property));
+                const held = heldKey(property);
                 return [
                     'WITH written AS (',
                     `    UPDATE ${graph.nodes} n`,
-                    `    SET props = CASE WHEN n.props ->> ${sqlText(property)} IS NULL THEN n.props - ${copyKey}`,
-                    `                     ELSE n.props || jsonb_build_object(${copyKey}, lower(n.props ->> ${sqlText(
-                        property
+                    `    SET props = CASE WHEN n.props ->> ${sqlText(held)} IS NULL THEN n.props - ${copyKey}`,
+                    `                     ELSE n.props || jsonb_build_object(${copyKey}, ${lower}(n.props ->> ${sqlText(
+                        held
                     )})) END`,
                     '    WHERE n.nid IN (',
                     `        SELECT m.nid FROM ${graph.nodes} m`,
                     `        WHERE ${hasLabels('m', [label])} AND ${textOf(
                         'm',
                         LowerCopies.of(property)
-                    )} IS DISTINCT FROM lower(${textOf('m', property)})`,
+                    )} IS DISTINCT FROM ${lower}(${textOf('m', held)})`,
                     `        LIMIT ${batch})`,
                     '    RETURNING 1)',
                     'SELECT count(*) AS "written" FROM written'
@@ -72,12 +87,13 @@ export class PostgresSchemaGrammar implements SchemaGrammar {
                         `INSERT INTO ${graph.catalog} (kind, label, properties, name, object_name, details) ` +
                         `VALUES (${sqlText(LOWER_COPY_KIND)}, ${sqlText(label)}, ${sqlText(
                             catalogProperties([property])
-                        )}, NULL, NULL, '{}') ON CONFLICT (kind, label, properties) DO NOTHING`
+                        )}, NULL, NULL, ${sqlText(LOWERING_STAMP)}) ` +
+                        'ON CONFLICT (kind, label, properties) DO UPDATE SET details = excluded.details'
                 };
             },
-            read: `SELECT label AS "label", properties AS "properties" FROM ${graph.catalog} WHERE kind = ${sqlText(
-                LOWER_COPY_KIND
-            )}`,
+            read:
+                `SELECT label AS "label", properties AS "properties", details ->> ${sqlText(LOWERING_KEY)} ` +
+                `AS "${LOWERING_KEY}" FROM ${graph.catalog} WHERE kind = ${sqlText(LOWER_COPY_KIND)}`,
             entries: catalogEntries
         };
     }

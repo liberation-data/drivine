@@ -330,7 +330,7 @@ export const MEMGRAPH_SCHEMA: SchemaGrammar = {
               )})`
             : `CREATE TEXT INDEX ${quoteName(itemName(spec))} ON ${labelExpression([spec.label])}`
     ],
-    dropFullText: (spec, name) => [`DROP TEXT INDEX ${name ?? itemName(spec)}`],
+    dropFullText: (spec, name) => [`DROP TEXT INDEX ${quoteName(name ?? itemName(spec))}`],
     engine: 'Memgraph',
     createRange: (spec) => [
         `CREATE INDEX ON ${labelExpression([spec.label])}(${spec.properties.map(quoteName).join(', ')})`
@@ -487,6 +487,15 @@ export const FALKORDB_SCHEMA: SchemaGrammar = {
                 .map((it) => ({ label: it.label, properties: it.properties }))
     }
 };
+
+/** Whether the engine indexes properties one by one; false where it has no schema grammar to say. */
+export function rangesPerProperty(type: DatabaseType): boolean {
+    try {
+        return !!schemaGrammarFor(type).rangesPerProperty;
+    } catch {
+        return false;
+    }
+}
 
 /** The schema grammar of an engine; on Oracle, Postgres and SQLite, over `graph` (the default graph unless given). */
 export function schemaGrammarFor(type: DatabaseType, graph?: SqlGraph): SchemaGrammar {

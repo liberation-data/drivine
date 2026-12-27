@@ -1,3 +1,4 @@
+import { ModuleStore, StampAndMarker } from '@/backend/StoreStatements';
 import { Direction } from '@/annotation/Metadata';
 import { MatchedNode } from '@/backend/EdgeStatements';
 import { FragmentGroup } from '@/backend/FragmentBatchStatement';
@@ -11,9 +12,8 @@ import {
 } from '@/backend/GraphBackend';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { PostgresGroups } from '@/backend/postgres/PostgresGroups';
-import { hasLabels, nodeDocument, numberOf, PostgresGraph, textOf } from '@/backend/postgres/PostgresGraph';
-import { PostgresQueryRenderer } from '@/backend/postgres/PostgresQueryRenderer';
-import { PostgresSaveBuilder, storedKey } from '@/backend/postgres/PostgresSaveBuilder';
+import { hasLabels, nodeDocument, PostgresGraph, textOf } from '@/backend/postgres/PostgresGraph';
+import { PostgresSaveBuilder } from '@/backend/postgres/PostgresSaveBuilder';
 import { PostgresSearch } from '@/backend/postgres/PostgresSearch';
 import { PostgresStatement } from '@/backend/postgres/PostgresStatement';
 import { PostgresViews } from '@/backend/postgres/PostgresViews';
@@ -22,9 +22,13 @@ import { SaveStatement } from '@/backend/SaveStatement';
 import { beyondCount, keptTargets } from '@/backend/sql/SqlCascades';
 import { CascadeBeyond } from '@/backend/CascadeTargets';
 import { CypherShorthand } from '@/backend/sql/CypherShorthand';
+import { DSL_ROW, FragmentQueryRenderer } from '@/backend/sql/FragmentQueryRenderer';
+import { SqlFragments } from '@/cypher/SqlFragments';
 import { CATALOG_KINDS, catalogProperties } from '@/backend/sql/SqlCatalog';
 import { fullTextIndexLookup } from '@/cypher/SharedCypherCompiler';
-import { selfLoopOnce, sqlText } from '@/backend/sql/SqlGraph';
+import { selfLoopOnce } from '@/backend/sql/SqlGraph';
+import { hasId } from '@/backend/sql/NodeIds';
+import { writeLayout } from '@/cypher/ValueLayout';
 import { DrivineError } from '@/DrivineError';
 import { RenderedQuery } from '@/dsl/QueryRenderer';
 import { QueryFn, WhereFn } from '@/dsl/Refs';
@@ -32,34 +36,40 @@ import { CascadeType } from '@/manager/CascadeType';
 import { GroupQuery } from '@/manager/Groups';
 import { RelateMode } from '@/manager/NodeRef';
 import { SaveOptions } from '@/manager/SaveOptions';
-import { FragmentModel } from '@/model/FragmentModel';
+import { FragmentModel, IdentifiedFragment } from '@/model/FragmentModel';
 import { GraphViewModel } from '@/model/GraphViewModel';
 import { ModelRegistry } from '@/model/ModelRegistry';
 import { TargetModel } from '@/model/RelationshipModel';
 import { Stamps } from '@/model/Stamps';
 
-/** The label of the node holding the store's identity: drivine4j's, so both read one identity. */
-const STORE_LABEL = 'DrivineStore';
+/** What a read of the query DSL calls its root's row (see DSL_ROW). A raw `where` is SQL over `n`, which `written` reads as it. */
+export const ROW_ALIAS = DSL_ROW;
 
-/** The label of the nodes recording what each schema owner applied: drivine4j's, so both read one marker. */
-const SCHEMA_MARKER = '_DrivineSchema';
-
-/** The moment, in milliseconds since the epoch, as the graph engines' timestamp() gives it. */
-const NOW_MILLIS = 'CAST(floor(extract(epoch FROM clock_timestamp()) * 1000) AS bigint)';
-
-/** What a statement over a fragment calls its node's row. A raw `where` is SQL over it. */
-export const ROW_ALIAS = 'n';
+/** What the statements that read a node by its id alone call its row. */
+const NODE_ROW = 'n';
 
 /**
  * Statements for Postgres, over the tables of a PostgresGraph: drivine4j's store, so a graph written from the JVM and
  * from Node is one. A load returns the rows the graph engines do, `{props, labels}` for a fragment, as `jsonb`. A raw
  * `where` is an SQL predicate over the node's row, `n` (its `labels`, `props` and `stamp`), in which a property of the
- * node may be written as Cypher writes it, `n.name` (see `written`).
+ * node may be written as Cypher writes it, `n.name` (see `written`). A filter, a seek and an order of the query DSL are
+ * the shared module's SQL (FragmentQueryRenderer), over the row `n_`.
  *
  * The store is made on the connection provider's first connection, and by the object manager before its first
  * statement, for a backend of another graph than the provider's: see `ensuring`.
  */
 export class PostgresBackend implements GraphBackend {
+    /** The store's stamp and schema marker, the shared module's statements. */
+    private readonly stampAndMarker = new StampAndMarker(
+        'postgres',
+        this.graph.name,
+        (text, bindings) => new PostgresStatement(text, bindings)
+    );
+
+    get moduleStore(): { store: ModuleStore; graph?: string } {
+        return { store: 'postgres', graph: this.graph.name };
+    }
+
     constructor(readonly graph: PostgresGraph = new PostgresGraph()) {}
 
     get ensuring(): string {
@@ -73,7 +83,7 @@ export class PostgresBackend implements GraphBackend {
     }
 
     loadFragment(model: FragmentModel): GraphStatement {
-        return this.loadAllFragments(model, this.idPredicate(model));
+        return this.byId(this.loadAllFragments(model, this.idPredicate(model)));
     }
 
     countFragments(model: FragmentModel, where?: string): GraphStatement {
@@ -94,12 +104,13 @@ export class PostgresBackend implements GraphBackend {
                 `SELECT ${views.document(model, ROW_ALIAS)} AS "result"`,
                 this.from(model.root, this.viewWhere(model, where, depth)),
                 ...this.page(page)
-            ].join('\n')
+            ].join('\n'),
+            views.fragments.parameters
         );
     }
 
     loadView(model: GraphViewModel, depth: Record<string, number> = {}): GraphStatement {
-        return this.loadAllViews(model, this.idPredicate(model.root), depth);
+        return this.byId(this.loadAllViews(model, this.idPredicate(model.root), depth));
     }
 
     countViews(model: GraphViewModel, where?: string, depth: Record<string, number> = {}): GraphStatement {
@@ -121,7 +132,7 @@ export class PostgresBackend implements GraphBackend {
         const root = target.kind === 'GRAPH_VIEW' ? target.model.root : target.model;
         const filter = this.deletedWhere(target, where);
         if (cascade === CascadeType.NONE) {
-            return this.deleting(root, filter);
+            return this.byId(this.deleting(root, filter));
         }
         if (target.kind !== 'GRAPH_VIEW') {
             throw new DrivineError(`A cascade follows a view's relationships. ${root.type.name} is a @NodeFragment.`);
@@ -145,19 +156,21 @@ export class PostgresBackend implements GraphBackend {
                       `${orphans ? ' AND x.nid NOT IN (SELECT nid FROM cascade_kept)' : ''} RETURNING 1),`
               ]
             : [];
-        return new PostgresStatement(
-            [
-                `WITH ${orphans ? 'RECURSIVE ' : ''}cascade_roots AS (SELECT ${ROW_ALIAS}.nid ${this.from(
-                    root,
-                    filter
-                )}),`,
-                ...targets,
-                `deleted AS (DELETE FROM ${this.graph.nodes} WHERE nid IN (SELECT nid FROM cascade_roots) RETURNING 1)`,
-                // Every node deleted, the roots and what the cascade took, as drivine4j counts them (#562).
-                `SELECT CAST((SELECT COUNT(*) FROM deleted)${
-                    cascaded.reached.length ? ' + (SELECT COUNT(*) FROM deleted_targets)' : ''
-                } AS integer) AS "deleted"`
-            ].join('\n')
+        return this.byId(
+            new PostgresStatement(
+                [
+                    `WITH ${orphans ? 'RECURSIVE ' : ''}cascade_roots AS (SELECT ${ROW_ALIAS}.nid ${this.from(
+                        root,
+                        filter
+                    )}),`,
+                    ...targets,
+                    `deleted AS (DELETE FROM ${this.graph.nodes} WHERE nid IN (SELECT nid FROM cascade_roots) RETURNING 1)`,
+                    // Every node deleted, the roots and what the cascade took, as drivine4j counts them (#562).
+                    `SELECT CAST((SELECT COUNT(*) FROM deleted)${
+                        cascaded.reached.length ? ' + (SELECT COUNT(*) FROM deleted_targets)' : ''
+                    } AS integer) AS "deleted"`
+                ].join('\n')
+            )
         );
     }
 
@@ -174,7 +187,7 @@ export class PostgresBackend implements GraphBackend {
             view,
             field,
             maxDepth,
-            statement: new PostgresStatement(beyondCount(roots, within, nodes))
+            statement: this.byId(new PostgresStatement(beyondCount(roots, within, nodes)))
         }));
     }
 
@@ -227,30 +240,48 @@ export class PostgresBackend implements GraphBackend {
     }
 
     heldProperties(model: FragmentModel): GraphStatement {
-        return new PostgresStatement(
-            [`SELECT ${ROW_ALIAS}.props AS "props"`, this.from(model, this.idPredicate(model))].join('\n')
+        return this.byId(
+            new PostgresStatement(
+                [
+                    `SELECT ${NODE_ROW}.props AS "props"`,
+                    this.from(model, this.idPredicate(model, NODE_ROW), NODE_ROW)
+                ].join('\n')
+            )
         );
     }
 
     foundStamp(model: FragmentModel): GraphStatement {
-        return new PostgresStatement(
-            [
-                `SELECT COALESCE(${ROW_ALIAS}.stamp, '${Stamps.NEVER_STAMPED}') AS "found"`,
-                this.from(model, this.idPredicate(model))
-            ].join('\n')
+        return this.byId(
+            new PostgresStatement(
+                [
+                    `SELECT COALESCE(${NODE_ROW}.stamp, '${Stamps.NEVER_STAMPED}') AS "found"`,
+                    this.from(model, this.idPredicate(model, NODE_ROW), NODE_ROW)
+                ].join('\n')
+            )
         );
     }
 
     renderQuery<T>(fn: QueryFn<T>, target: TargetModel): RenderedQuery {
-        return PostgresQueryRenderer.render(fn, target, (depth) => new PostgresViews(this.graph, depth), ROW_ALIAS);
+        return FragmentQueryRenderer.render(
+            new SqlFragments('postgres', { name: this.graph.name }),
+            fn,
+            target,
+            ROW_ALIAS
+        );
     }
 
-    written(predicate: string): string {
-        return new CypherShorthand(ROW_ALIAS, ROW_ALIAS, textOf).rewrite(predicate);
+    /** A raw `where`, over `n`, read over the row a read calls its root, `n_` (see CypherShorthand). */
+    written(predicate: string, bindings: Record<string, any> = {}): string {
+        return new CypherShorthand(NODE_ROW, ROW_ALIAS, textOf).rewrite(predicate, bindings);
     }
 
     renderWhere<T>(fn: WhereFn<T>, target: TargetModel): { where: string; bindings: Record<string, any> } {
-        return PostgresQueryRenderer.renderWhere(fn, target, new PostgresViews(this.graph), ROW_ALIAS);
+        return FragmentQueryRenderer.renderWhere(
+            new SqlFragments('postgres', { name: this.graph.name }),
+            fn,
+            target,
+            ROW_ALIAS
+        );
     }
 
     patchOne(model: FragmentModel, where?: string): GraphStatement {
@@ -265,7 +296,11 @@ export class PostgresBackend implements GraphBackend {
         return new PostgresWrites(this.graph).fragmentBatch(groups, options);
     }
 
-    groups(model: FragmentModel, query: GroupQuery<any, any>, pathTargets: Map<string, FragmentModel>): GraphStatement {
+    groups(
+        model: FragmentModel,
+        query: GroupQuery<any, any>,
+        pathTargets: Map<string, IdentifiedFragment>
+    ): GraphStatement {
         return PostgresStatement.of(new PostgresGroups(this.graph).build(model, query, pathTargets));
     }
 
@@ -288,15 +323,17 @@ export class PostgresBackend implements GraphBackend {
                 ? [this.graph.bothWays(), `e.a = a.nid AND ${selfLoopOnce('e')} AND x.nid = e.b`]
                 : [this.graph.edges, 'e.src = a.nid AND x.nid = e.dst'];
         const labels = [...new Set([...from.model.labels, ...(from.labels ?? [])])];
+        // The node it is from found by its id's JSON, as the index over the id is made (see NodeIds).
         return new PostgresStatement(
             `SELECT ${nodeDocument('n')} AS "result" FROM ${this.graph.nodes} n WHERE n.nid IN (` +
                 `SELECT x.nid FROM ${this.graph.nodes} a JOIN ${edges} e ON e.type = CAST($x_type AS text) ` +
-                `JOIN ${this.graph.nodes} x ON ${join} WHERE ${hasLabels('a', labels)} AND ` +
-                `${textOf('a', from.model.nodeIdProperty)} = CAST($x_from AS text) AND ${hasLabels(
-                    'x',
-                    target.labels
-                )})`,
-            { x_type: type, x_from: storedKey(from.id) }
+                `JOIN ${this.graph.nodes} x ON ${join} WHERE ${hasId(
+                    'postgres',
+                    'a',
+                    from.model.nodeIdProperty,
+                    '$x_from'
+                )} AND ${hasLabels('a', labels)} AND ${hasLabels('x', target.labels)})`,
+            { x_type: type, x_from: idJson(from.id) }
         );
     }
 
@@ -319,64 +356,31 @@ export class PostgresBackend implements GraphBackend {
     }
 
     storeStamps(): GraphStatement {
-        return new PostgresStatement(
-            `SELECT jsonb_build_object('id', ${textOf('n', 'storeId')}, 'assignedAt', ${textOf('n', 'assignedAt')}) ` +
-                `AS "stamp" FROM ${this.graph.nodes} n WHERE ${hasLabels('n', [STORE_LABEL])} ` +
-                `ORDER BY ${textOf('n', 'assignedAt')}, ${textOf('n', 'storeId')}`
-        );
+        return this.stampAndMarker.storeStamps();
     }
 
-    /** Mints the stamp unless it is there; the uniqueness constraint on its key turns away a racing writer's. */
-    assignStoreStamp(): GraphStatement {
-        return new PostgresStatement(
-            `INSERT INTO ${this.graph.nodes} (labels, props) SELECT ${sqlText(`["${STORE_LABEL}"]`)}, ` +
-                `jsonb_build_object('key', CAST($key AS text), 'storeId', CAST($storeId AS text), ` +
-                `'assignedAt', CAST($assignedAt AS text), 'engine', CAST($engine AS text)) ` +
-                `WHERE NOT EXISTS (SELECT 1 FROM ${this.graph.nodes} n WHERE ${hasLabels('n', [STORE_LABEL])} ` +
-                `AND ${textOf('n', 'key')} = CAST($key AS text))`
-        );
+    assignStoreStamp(storeId: string, assignedAt: string, engine: string): GraphStatement {
+        return this.stampAndMarker.assignStoreStamp(storeId, assignedAt, engine);
     }
 
     schemaMarker(property: 'version' | 'items'): GraphStatement {
-        return new PostgresStatement(
-            `SELECT ${textOf('n', property)} AS "value" FROM ${this.graph.nodes} n WHERE ${this.marker('n')} ` +
-                `ORDER BY ${this.newestFirst('n')} LIMIT 1`
-        );
+        return this.stampAndMarker.schemaMarker(property);
     }
 
     schemaScopes(): GraphStatement {
-        return new PostgresStatement(
-            `SELECT DISTINCT ${textOf('n', 'scope')} AS "scope" FROM ${this.graph.nodes} n WHERE ${hasLabels('n', [
-                SCHEMA_MARKER
-            ])}`
-        );
+        return this.stampAndMarker.schemaScopes()!;
     }
 
-    /** Postgres keeps an empty string apart from null, so an inventory is kept as it is, as drivine4j keeps it. */
     markerItems(stored: string | null | undefined): string[] | undefined {
-        return stored == null ? undefined : stored === '' ? [] : stored.split('\n');
+        return this.stampAndMarker.markerItems(stored);
     }
 
-    /** The newest marker of the scope is written, and one is made where there is none. */
-    recordSchemaMarker(): GraphStatement {
-        const written = `'version', CAST($version AS text), 'items', CAST($items AS text), 'appliedAt', ${NOW_MILLIS}`;
-        return new PostgresStatement(
-            `WITH found AS (SELECT m.nid FROM ${this.graph.nodes} m WHERE ${this.marker('m')} ` +
-                `ORDER BY ${this.newestFirst('m')} LIMIT 1), ` +
-                `written AS (UPDATE ${this.graph.nodes} n SET props = jsonb_strip_nulls(n.props || jsonb_build_object(${written})) ` +
-                `FROM found WHERE n.nid = found.nid RETURNING n.nid) ` +
-                `INSERT INTO ${this.graph.nodes} (labels, props) SELECT ${sqlText(`["${SCHEMA_MARKER}"]`)}, ` +
-                `jsonb_strip_nulls(jsonb_build_object('scope', CAST($scope AS text), ${written})) ` +
-                `WHERE NOT EXISTS (SELECT 1 FROM found)`
-        );
+    recordSchemaMarker(scope: string, version: string | null, items: string): GraphStatement {
+        return this.stampAndMarker.recordSchemaMarker(scope, version, items);
     }
 
     pruneSchemaMarkers(): GraphStatement {
-        return new PostgresStatement(
-            `DELETE FROM ${this.graph.nodes} WHERE nid IN (SELECT nid FROM (SELECT n.nid, row_number() OVER (ORDER BY ` +
-                `${this.newestFirst('n')}) AS position FROM ${this.graph.nodes} n WHERE ${this.marker('n')}) ranked ` +
-                `WHERE position > 1)`
-        );
+        return this.stampAndMarker.pruneSchemaMarkers();
     }
 
     /** A serialization failure (40001) or a deadlock (40P01) is another writer's doing: running again may succeed. */
@@ -389,16 +393,6 @@ export class PostgresBackend implements GraphBackend {
             cause = cause.rootCause ?? cause.cause;
         }
         return false;
-    }
-
-    /** The markers of the owner bound as `$scope`. */
-    private marker(alias: string): string {
-        return `${hasLabels(alias, [SCHEMA_MARKER])} AND ${textOf(alias, 'scope')} = CAST($scope AS text)`;
-    }
-
-    /** The marker applied last first, then the one made later, so the marker read, written and kept are one. */
-    private newestFirst(alias: string): string {
-        return `${numberOf(alias, 'appliedAt')} DESC NULLS LAST, ${alias}.nid DESC`;
     }
 
     /** What the root a delete by `$id` takes meets: the id, `where`, and for a view the view's requirements. */
@@ -421,10 +415,10 @@ export class PostgresBackend implements GraphBackend {
         return parts.length ? parts.join(' AND ') : undefined;
     }
 
-    /** The nodes of the fragment's labels that meet `where`, as the row `n`. */
-    private from(model: FragmentModel, where?: string): string {
-        const tests = [hasLabels(ROW_ALIAS, model.labels), ...(where ? [`(${where})`] : [])];
-        return `FROM ${this.graph.nodes} ${ROW_ALIAS}\nWHERE ${tests.join(' AND ')}`;
+    /** The nodes of the fragment's labels that meet `where`, as the row `row`. */
+    private from(model: FragmentModel, where?: string, row: string = ROW_ALIAS): string {
+        const tests = [hasLabels(row, model.labels), ...(where ? [`(${where})`] : [])];
+        return `FROM ${this.graph.nodes} ${row}\nWHERE ${tests.join(' AND ')}`;
     }
 
     /** Deletes the nodes `where` selects, with their relationships, and returns how many: `{deleted}`. */
@@ -435,15 +429,20 @@ export class PostgresBackend implements GraphBackend {
         );
     }
 
+    /** `statement`, which finds a node by `$id`, binding the id as the JSON text the node holds it as (see idJson). */
+    private byId(statement: GraphStatement): GraphStatement {
+        return PostgresStatement.of(statement).keyingId(idJson);
+    }
+
     /**
-     * The node whose id is `$id`, read as text, as a uniqueness constraint over the id holds it and as drivine4j finds a
-     * node: a number is its JSON text.
+     * The node whose id is `$id`, the JSON the node holds it as, as `byId` binds it: the property's JSON compared with it,
+     * as the shared module writes the comparison, which the index over the id answers (see NodeIds).
      */
-    private idPredicate(model: FragmentModel): string {
+    private idPredicate(model: FragmentModel, row: string = ROW_ALIAS): string {
         if (!model.nodeIdProperty) {
             throw new DrivineError(`${model.type.name} has no @NodeId property, so it can't be found by id.`);
         }
-        return `${textOf(ROW_ALIAS, model.nodeIdProperty)} = CAST($id AS text)`;
+        return hasId('postgres', row, model.nodeIdProperty, '$id');
     }
 
     private page(page: Page): string[] {
@@ -453,4 +452,9 @@ export class PostgresBackend implements GraphBackend {
             ...(page.limit !== undefined ? [`FETCH NEXT ${page.limit} ROWS ONLY`] : [])
         ];
     }
+}
+
+/** An id as the JSON text a node on Postgres holds it as, as a save writes it (see writeLayout): what finds the node. */
+function idJson(id: unknown): string {
+    return writeLayout(id, 'postgres');
 }

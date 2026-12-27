@@ -9,18 +9,30 @@ import { PostgresConnection } from '@/connection/postgres/PostgresConnection';
 import { PostgresResultMapper } from '@/connection/postgres/PostgresResultMapper';
 import { QuerySpecification } from '@/query/QuerySpecification';
 import { CompiledCypher } from '@/cypher/CompiledCypher';
-import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
+import {
+    cypherCompilerModule,
+    GraphVectorIndex,
+    SharedCypherCompiler,
+    SharedStore
+} from '@/cypher/SharedCypherCompiler';
+import { SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { CompiledSpecification } from '@/cypher/CompiledSpecification';
-import { loadSpec, runsOn, valuesFor } from '../../cypher/CypherSpec';
+import { CypherFloat } from '@/cypher/CypherFloat';
+import { writeLayout } from '@/cypher/ValueLayout';
+import { DrivineError } from '@/DrivineError';
+import { loadSpec, runsOn, specVectorIndexes, valuesFor } from '../../cypher/CypherSpec';
 import { compiledAs } from '../../CompiledAs';
+import { LOWERING } from '@/schema/LowerCopyCatalog';
 
 /**
  * The spec's `host.yaml` (test/cypher): what Drivine's own code does with the values compiled SQL hands it, with no
  * store, as drivine4j's `HostSpecTest` runs it. Each `function` step calls one of the functions Drivine registers on
  * SQLite, on an in-memory database; each `read` step reads a column's text as a connection reads a compiled
- * statement's rows. Each case's `pairs` name store cases of the other spec files whose statements rely on its steps:
- * one of them compiles on SQLite to SQL that calls each function its steps call, and one compiles on each store its
- * steps read with the `nonFinite` each read step says. The three libraries read the same file.
+ * statement's rows; and each `write` step writes a value as a save writes it on its store (writeLayout, the module's
+ * write for the store), its refusal the error a save throws. Each case's `pairs` name store cases of the other spec files
+ * whose statements rely on its steps: one of them compiles on SQLite to SQL that calls each function its steps call, one
+ * compiles on each store its steps read with the `nonFinite` each read step says, and for each store its `write` steps
+ * name, one runs on that store and writes. The three libraries read the same file.
  *
  * A case or step that can't pass yet is held: see {@link HELD}.
  */
@@ -31,6 +43,11 @@ interface HostCase {
     /** The store cases, by spec file, whose compiled statements rely on the steps. */
     pairs?: Record<string, string[]>;
     steps: Record<string, any>[];
+    /**
+     * `drivine_lower`'s alone: the version of its lowering, the module's `LowerCopies.LOWERING`, which a SQL store's record
+     * of the lowercased copies holds (liberation-data/drivine-cypher-spec#960).
+     */
+    version?: string;
 }
 
 interface Read {
@@ -39,13 +56,36 @@ interface Read {
     column: any;
 }
 
-/** The keys of each kind of step, beside its optional `note`: a function's result, its order, and a read. */
+/**
+ * The keys of each kind of step, beside its optional `note`: a function's result, its failure, its order, a read, a
+ * temporal value's sort key, and a value a store's layout writes or refuses.
+ */
 const SHAPES = [
     ['function', 'args', 'result'],
+    ['function', 'args', 'error'],
     ['function', 'ascending'],
-    ['read', 'value']
+    ['read', 'value'],
+    ['key', 'result'],
+    ['write', 'result'],
+    ['write', 'error']
 ];
 const READ = ['store', 'nonFinite', 'column'];
+/** A write's keys: the store's left out of a step that is refused for it. */
+const WRITE = ['store', 'value'];
+/** The stores a save writes a value in a layout of: a write step for another is the module's request's to refuse. */
+const WRITTEN_STORES = ['postgres', 'oracle', 'sqlite'];
+/** A statement that writes, as a pair of a `write` step: whether it compiles on the store or is refused. */
+const WRITES = /\b(?:CREATE|MERGE|SET)\b/i;
+const KEY = ['kind', 'v'];
+/** A call in Cypher that makes a temporal value of a kind with a sort key, as a statement runs. */
+const TEMPORAL_CALL = /\b(?:date|localtime|time|localdatetime|datetime)\s*\(/i;
+/** SQLite's errors of a call it won't make, which no step's failure can be: the step names no function of the store's. */
+const RUNNER_ERRORS = ['no such function', 'wrong number of arguments'];
+/**
+ * The functions a library calls itself and no compiled statement does, so their steps pair nothing: drivine_host_version,
+ * once on each connection, and drivine_fts_words, in a full-text index's catch-up before a search (spec#834).
+ */
+const UNPAIRED = new Set(['drivine_host_version', 'drivine_fts_words']);
 /** Drivine's functions, and `regexp`, which SQLite calls, as `regexp(pattern, text)`, for its operator `text REGEXP pattern`. */
 const FUNCTION = /^(?:drivine_[a-z_]+|regexp)$/;
 const REGEXP_OPERATOR = /\bREGEXP\b/i;
@@ -67,6 +107,13 @@ interface Hold {
 
 const HELD: Record<string, Hold[]> = {};
 
+/**
+ * The note of a step held until the store's timestamps keep nine digits (layout 2), as drivine4j and the module hold it:
+ * it is run, and must fail, so the hold comes off when it passes. Matched within the note.
+ */
+const LAYOUT_2_NOTE = 'drivine4j#421 (layout 2)';
+const LAYOUT_2_ISSUE = 421;
+
 const spec: HostCase[] = parse(fs.readFileSync(path.join(__dirname, '../../cypher/host.yaml'), 'utf8'), {
     intAsBigInt: true
 }).cases;
@@ -74,7 +121,9 @@ const spec: HostCase[] = parse(fs.readFileSync(path.join(__dirname, '../../cyphe
 describe("The Cypher spec's host.yaml", () => {
     describe.each(spec.map((it) => [it.name, it] as const))('%s', (_, hostCase) => {
         const holds = HELD[hostCase.name] ?? [];
-        const heldStep = (index: number) => holds.find((it) => it.steps?.includes(index + 1))?.issue;
+        const heldStep = (index: number) =>
+            holds.find((it) => it.steps?.includes(index + 1))?.issue ??
+            (String(hostCase.steps[index].note ?? '').includes(LAYOUT_2_NOTE) ? LAYOUT_2_ISSUE : undefined);
         const heldPairs = holds.find((it) => it.pairs)?.issue;
 
         it.each(hostCase.steps.map((step, index) => [index + 1, step, index] as const))(
@@ -92,6 +141,13 @@ describe("The Cypher spec's host.yaml", () => {
 
     it('holds nothing for a case the file has no longer', () => {
         expect(Object.keys(HELD).filter((name) => !spec.some((it) => it.name === name))).toEqual([]);
+    });
+
+    it("pins in drivine_lower's case the lowering a SQL store's record of the copies holds, and in no other case a version", () => {
+        // The module's LowerCopies.LOWERING: each SQL store's record of the lowercased copies holds it, and a record of
+        // another, or none, is filled in again (liberation-data/drivine-cypher-spec#960, #953).
+        expect(spec.find((it) => it.name === 'drivine_lower')?.version).toEqual(LOWERING);
+        expect(spec.filter((it) => it.version !== undefined).map((it) => it.name)).toEqual(['drivine_lower']);
     });
 });
 
@@ -120,6 +176,18 @@ describe('The host.yaml runner', () => {
         );
     });
 
+    it('should read a BLOB in pairs of hexadecimal digits, either case, and fail a byte it does not give', async () => {
+        const pack = { function: 'drivine_vector_pack', args: ['[1.0]', BigInt(1)], result: { $blob: '010000803F' } };
+        await checkStep(pack, 'pack');
+        await expect(checkStep({ ...pack, result: { $blob: '010000803e' } }, 'pack')).rejects.toThrow();
+        await expect(checkStep({ ...pack, result: { $blob: '010000803' } }, 'pack')).rejects.toThrow(
+            /pairs of hexadecimal digits/
+        );
+        await expect(checkStep({ ...pack, result: { $blob: '01000080zz' } }, 'pack')).rejects.toThrow(
+            /pairs of hexadecimal digits/
+        );
+    });
+
     it('should fail a case with no pairs, a pair no file has, or pairs that call none of its functions', () => {
         const named = (pairs?: Record<string, string[]>): HostCase => ({ name: 'a case', pairs, steps: [add] });
         expect(() => paired(named())).toThrow(/pairs no store case/);
@@ -136,6 +204,47 @@ describe('The host.yaml runner', () => {
             steps: [given]
         };
         expect(() => paired(reading)).toThrow(/compiles on postgres with nonFinite true/);
+    });
+
+    it('should pass a step that fails with its error, and fail one that gives a value or fails otherwise', async () => {
+        const fails = { function: 'drivine_round', args: [2.5, BigInt(0), 'UNNECESSARY'], error: 'Rounding necessary' };
+        await checkStep(fails, 'fails');
+        await expect(checkStep({ ...fails, error: 'no such' }, 'fails')).rejects.toThrow();
+        await expect(checkStep({ function: 'drivine_add', args: ['1', '2'], error: 'x' }, 'gives')).rejects.toThrow(
+            /but gave "3"/
+        );
+        await expect(checkStep({ ...fails, error: BigInt(1) }, 'fails')).rejects.toThrow(/error is a text/);
+        // SQLite's own refusal to call a function is the runner's: not a failure a hold may count.
+        await expect(
+            held(1, 'a held step', async () => checkStep({ function: 'drivine_nothing', args: ['1'], error: 'x' }, 'x'))
+        ).rejects.toThrow(/no such function/);
+    });
+
+    it('should give a key step the module sort key, and fail one with another key, another shape or no kind', async () => {
+        const step = { key: { kind: 'date', v: '2024-01-01' }, result: '10000020240101' };
+        await checkStep(step, 'key');
+        await checkStep({ key: { kind: 'duration', v: 'P1D' }, result: null }, 'key');
+        await expect(checkStep({ ...step, result: '10000020240102' }, 'key')).rejects.toThrow();
+        await expect(checkStep({ ...step, key: { kind: 'date', value: '2024-01-01' } }, 'key')).rejects.toThrow(
+            /a key has the keys/
+        );
+        await expect(checkStep({ ...step, key: { kind: 'day', v: '2024-01-01' } }, 'key')).rejects.toThrow();
+    });
+
+    it('should pair a key step by a statement that makes a temporal value, and drivine_host_version by nothing', () => {
+        const step = { key: { kind: 'date', v: '2024-01-01' }, result: '10000020240101' };
+        paired({
+            name: 'key',
+            pairs: { 'temporal.yaml': ['A sort key worked out as the statement runs'] },
+            steps: [step]
+        });
+        expect(() =>
+            paired({ name: 'key', pairs: { 'queries.yaml': ['Returning nodes and properties'] }, steps: [step] })
+        ).toThrow(/makes a temporal value as the statement runs/);
+        const version = { function: 'drivine_host_version', args: [], result: BigInt(2) };
+        paired({ name: 'version', pairs: {}, steps: [version] });
+        expect(() => paired({ name: 'version', steps: [version] })).toThrow(/pairs no store case/);
+        expect(() => paired({ name: 'version', pairs: {}, steps: [version, add] })).toThrow(/pairs no store case/);
     });
 
     it('should call regexp with the pattern first, and pair it by SQL that holds the REGEXP operator', async () => {
@@ -172,6 +281,36 @@ describe('The host.yaml runner', () => {
     it('should pass over a long quoted text, or one of many doubled quotes, without overflowing the stack', () => {
         expect(holdsRegexp(`SELECT '${'x'.repeat(200_000)}' REGEXP 'a'`)).toBe(true);
         expect(holdsRegexp(`SELECT '${"''".repeat(100_000)} REGEXP'`)).toBe(false);
+    });
+
+    it('should give a write step the text a save writes, or the refusal it throws, exactly, and pair it by a write on its store', async () => {
+        const pairs = { 'writes.yaml': ['NaN and the infinities written'] };
+        const infinity = { write: { store: 'sqlite', value: { $float: 'Infinity' } }, result: '9e999' };
+        await checkStep(infinity, 'write');
+        await checkStep({ write: { store: 'oracle', value: { $bytes: 'AQL/' } }, result: '[1,2,-1]' }, 'write');
+        await checkStep({ write: { store: 'postgres', value: { $float: '2.0' } }, result: '2.0' }, 'write');
+        await expect(checkStep({ ...infinity, result: '9E999' }, 'write')).rejects.toThrow();
+        const refused = { write: { store: 'postgres', value: { $float: 'NaN' } } };
+        const message =
+            "A statement that writes is given NaN or an infinity, which Postgres's `jsonb` holds as no number: it would store another value in its place.";
+        await checkStep({ ...refused, error: message }, 'refused');
+        // The message is compared whole, not as a part of it.
+        await expect(
+            checkStep({ ...refused, error: 'A statement that writes is given NaN' }, 'refused')
+        ).rejects.toThrow();
+        await expect(checkStep({ ...refused, result: 'null' }, 'refused')).rejects.toThrow(/refused/);
+        // A store left out, or a graph engine's, is refused by the module's request, and needs no pair.
+        await checkStep(
+            { write: { value: BigInt(1) }, error: 'A write request gives the store: postgres, oracle or sqlite.' },
+            'no store'
+        );
+        await expect(checkStep({ write: { store: 'sqlite', valu: BigInt(1) }, result: '1' }, 'write')).rejects.toThrow(
+            /a write has the keys/
+        );
+        paired({ name: 'write', pairs, steps: [infinity] });
+        expect(() =>
+            paired({ name: 'write', pairs: { 'queries.yaml': ['Returning nodes and properties'] }, steps: [infinity] })
+        ).toThrow(/runs on sqlite and writes/);
     });
 
     it('should fail a hold whose steps pass, and not hide the runner failing otherwise than the spec says', async () => {
@@ -231,6 +370,14 @@ async function checkStep(step: Record<string, any>, where: string): Promise<void
         await checkRead(step.read, step.value, where);
         return;
     }
+    if ('key' in step) {
+        checkKey(step, where);
+        return;
+    }
+    if ('write' in step) {
+        checkWrite(step, where);
+        return;
+    }
     const db = openSqlite(':memory:');
     try {
         SqliteFunctions.register(db);
@@ -247,7 +394,7 @@ function checkFunction(db: SqliteDatabase, step: Record<string, any>, where: str
         throw new Error(`${where}: no function of Drivine's`);
     }
     if ('ascending' in step) {
-        const values = valuesFor(step.ascending, (it) => it) as SqliteValue[];
+        const values = sqlValues(step.ascending) as SqliteValue[];
         if (values.length < 2) {
             throw new Error(`${where}: ascending has two values or more, each before the next`);
         }
@@ -259,9 +406,164 @@ function checkFunction(db: SqliteDatabase, step: Record<string, any>, where: str
         }
         return;
     }
-    const args = valuesFor(step.args, (it) => it) as SqliteValue[];
-    const result = call(db, `SELECT ${name}(${args.map(() => '?').join(', ')})`, args);
-    expect([where, result]).toEqual([where, valuesFor(step.result, (it) => it)]);
+    const args = sqlValues(step.args) as SqliteValue[];
+    const sql = `SELECT ${name}(${args.map(() => '?').join(', ')})`;
+    if (!('error' in step)) {
+        expect([where, call(db, sql, args)]).toEqual([where, sqlValues(step.result)]);
+        return;
+    }
+    if (typeof step.error !== 'string') {
+        throw new Error(`${where}: error is a text, not ${JSON.stringify(step.error, replacer)}`);
+    }
+    let failure: Mismatch | undefined;
+    let gave: SqliteValue = null;
+    try {
+        gave = call(db, sql, args);
+    } catch (e) {
+        failure = e as Mismatch;
+    }
+    if (!failure) {
+        throw new Mismatch(`${where}: fails with "${step.error}", but gave ${JSON.stringify(gave, replacer)}`);
+    }
+    // SQLite's own refusal to call it is the runner's, not the step's error: a held step mustn't count it as failing.
+    if (RUNNER_ERRORS.some((it) => failure!.message.includes(it))) {
+        throw new Error(failure.message);
+    }
+    expect([where, failure.message]).toEqual([where, expect.stringContaining(step.error)]);
+}
+
+/**
+ * The step's `key`, the kind's word and canonical text of a temporal value, has the sort key `result`, a text of digits,
+ * or null for a duration: as the module works it out (its `temporalKey` request), which every store's SQL gives.
+ */
+function checkKey(step: Record<string, any>, where: string): void {
+    const key = step.key;
+    if (typeof key !== 'object' || key === null || !sameKeys(KEY, Object.keys(key))) {
+        throw new Error(`${where}: a key has the keys ${JSON.stringify(KEY)}`);
+    }
+    const answer = JSON.parse(
+        cypherCompilerModule().compile(JSON.stringify({ temporalKey: { kind: key.kind, v: key.v } }))
+    ) as { key?: string | null; error?: string };
+    if (answer.error !== undefined) {
+        throw new Mismatch(`${where}: ${answer.error}`);
+    }
+    expect([where, answer.key]).toEqual([where, step.result]);
+}
+
+/**
+ * The step's `write`, a value written on a store, is the JSON text `result`, exactly, or is refused with the message
+ * `error`, exactly: as a save writes the value on the store (writeLayout), its refusal the DrivineError a save throws. A
+ * value is given as a save is given it: a float a {@link CypherFloat}, bytes a `Uint8Array`, a map with a key that
+ * begins with `$` the map. A step that names no store a save writes in, or a temporal value, which a save here is given
+ * only as a `Date`, in UTC, is the module's JSON request's, `{"write": <value>, "store": <store>}`, as the step gives it.
+ */
+function checkWrite(step: Record<string, any>, where: string): void {
+    const write = step.write;
+    if (
+        typeof write !== 'object' ||
+        write === null ||
+        !(sameKeys(WRITE, Object.keys(write)) || sameKeys(['value'], Object.keys(write)))
+    ) {
+        throw new Error(
+            `${where}: a write has the keys ${JSON.stringify(WRITE)}, the store's only where it is refused`
+        );
+    }
+    const { written, refusal }: { written?: string; refusal?: string } = writtenBy(write);
+    if ('error' in step) {
+        if (typeof step.error !== 'string') {
+            throw new Error(`${where}: error is a text, not ${JSON.stringify(step.error, replacer)}`);
+        }
+        if (refusal === undefined) {
+            throw new Mismatch(`${where}: refused with "${step.error}", but wrote ${written}`);
+        }
+        expect([where, refusal]).toEqual([where, step.error]);
+        return;
+    }
+    if (refusal !== undefined) {
+        throw new Mismatch(`${where}: refused: ${refusal}`);
+    }
+    expect([where, written]).toEqual([where, step.result]);
+}
+
+/** The text a write step's value is written as on its store, or its refusal: see checkWrite. */
+function writtenBy(write: { store?: string; value: any }): { written?: string; refusal?: string } {
+    if (!WRITTEN_STORES.includes(write.store!) || temporal(write.value)) {
+        return moduleWrite(write.value, write.store);
+    }
+    try {
+        return { written: writeLayout(saved(write.value), write.store as SharedStore) };
+    } catch (e) {
+        if (!(e instanceof DrivineError)) {
+            throw e;
+        }
+        return { refusal: e.message };
+    }
+}
+
+/** The module's JSON request's write of `value` on `store`: its text, unparsed, as writeLayout reads it, or its refusal. */
+function moduleWrite(value: any, store: string | undefined): { written?: string; refusal?: string } {
+    const answer = cypherCompilerModule().compile(
+        `{"write":${JSON.stringify(value, replacer)}${store === undefined ? '' : `,"store":${JSON.stringify(store)}`}}`
+    );
+    return answer.startsWith('{"value":')
+        ? { written: answer.slice('{"value":'.length, -1) }
+        : { refusal: JSON.parse(answer).error };
+}
+
+/** Whether a write step's value holds a temporal value, `{$temporal: <kind>, text: …}`, at any depth. */
+function temporal(value: any): boolean {
+    if (Array.isArray(value)) {
+        return value.some(temporal);
+    }
+    return value !== null && typeof value === 'object' && ('$temporal' in value || Object.values(value).some(temporal));
+}
+
+/**
+ * A write step's value as a save is given it: a whole number the number, or a `bigint` past 2^53; a float, `{$float:
+ * "2.0"}` or a number the YAML gives, a {@link CypherFloat}, as the YAML reads each whole number as a `bigint`; bytes,
+ * `{$bytes: "<base64>"}`, a `Uint8Array`; and `{$map: {…}}` the map it holds, its keys as they are.
+ */
+function saved(value: any): any {
+    if (typeof value === 'bigint') {
+        return Number.isSafeInteger(Number(value)) ? Number(value) : value;
+    }
+    if (typeof value === 'number') {
+        return new CypherFloat(value);
+    }
+    if (Array.isArray(value)) {
+        return value.map(saved);
+    }
+    if (value !== null && typeof value === 'object') {
+        const [only, ...more] = Object.keys(value);
+        const tag = more.length ? undefined : only;
+        if (tag === '$float') {
+            return new CypherFloat(Number(value.$float));
+        }
+        if (tag === '$bytes') {
+            return new Uint8Array(Buffer.from(value.$bytes, 'base64'));
+        }
+        const map = tag === '$map' ? value.$map : value;
+        return Object.fromEntries(Object.entries(map).map(([key, item]) => [key, saved(item)]));
+    }
+    return value;
+}
+
+/**
+ * A function step's SQL value, or a list of them, as SQLite gives or takes it: a BLOB, `{$blob: "<hexadecimal>"}`, a
+ * `Uint8Array`, which a result is compared with byte for byte (drivine-cypher-spec#834); the rest as the spec's values.
+ */
+function sqlValues(value: any): any {
+    if (Array.isArray(value)) {
+        return value.map(sqlValues);
+    }
+    if (value !== null && typeof value === 'object' && Object.keys(value).length === 1 && '$blob' in value) {
+        const hex = String(value.$blob);
+        if (!/^(?:[0-9a-f]{2})*$/i.test(hex)) {
+            throw new Error(`a BLOB is written in pairs of hexadecimal digits, not ${JSON.stringify(hex)}`);
+        }
+        return new Uint8Array(Buffer.from(hex, 'hex'));
+    }
+    return valuesFor(value, (it) => it);
 }
 
 /** The one value `sql` gives, run with `args`: a whole number as a bigint, so one SQLite holds as an integer is told from a real. */
@@ -339,37 +641,54 @@ async function rowsOf(store: string, text: string, nonFinite: boolean, where: st
 
 /**
  * The case's pairs are cases of their files, and rely on its steps: one of them compiles on SQLite to SQL that calls
- * each function its steps call, and one compiles on each store its steps read with the `nonFinite` each read step says.
+ * each function its steps call, one compiles on each store its steps read with the `nonFinite` each read step says, and,
+ * for its `key` steps, one that compiles on SQLite makes a temporal value as the statement runs.
  */
 function paired(hostCase: HostCase): void {
     const pairs = Object.entries(hostCase.pairs ?? {});
+    if (pairsNothing(hostCase)) {
+        return;
+    }
     if (pairs.length === 0) {
         throw new Error(`${hostCase.name}: pairs no store case`);
     }
-    const steps = pairs.flatMap(([file, names]) => {
-        const cases = loadSpec(file).cases;
+    // Each paired step with its file's vector indexes: vector.yaml's statements search them by name.
+    const paired = pairs.flatMap(([file, names]) => {
+        const spec = loadSpec(file);
+        const indexes = specVectorIndexes(spec);
         return names.flatMap((name) => {
-            const found = cases.find((it) => it.name === name);
+            const found = spec.cases.find((it) => it.name === name);
             if (!found) {
                 throw new Error(`${hostCase.name}: ${file} has no case "${name}"`);
             }
-            return found.steps;
+            return found.steps.map((step) => ({ step, indexes }));
         });
     });
-    const compiled = (store: string, compile: (cypher: string, parameters: Record<string, any>) => CompiledCypher) =>
-        steps
-            .filter((it) => runsOn(it, store))
+    const steps = paired.map((it) => it.step);
+    const compiled = (
+        store: string,
+        compile: (cypher: string, parameters: Record<string, any>, indexes: GraphVectorIndex[]) => CompiledCypher
+    ) =>
+        paired
+            .filter((it) => runsOn(it.step, store))
             .flatMap((it) => {
                 try {
-                    return [compile(it.cypher, valuesFor(it.parameters ?? {}, Number))];
+                    return [compile(it.step.cypher, valuesFor(it.step.parameters ?? {}, Number), it.indexes)];
                 } catch {
                     return [];
                 }
             });
     let sqlite: CompiledCypher[] | undefined;
+    // On SQLite with each index's side table too, as a store made at this version records it (drivine-cypher-spec#834).
     const onSqlite = () =>
-        (sqlite ??= compiled('sqlite', (cypher, parameters) =>
-            new SharedCypherCompiler('sqlite', { name: 'g' }).compile(cypher, parameters)
+        (sqlite ??= compiled('sqlite', (cypher, parameters, indexes) =>
+            new SharedCypherCompiler('sqlite', {
+                name: 'g',
+                vectorIndexes: indexes,
+                vectorTables: Object.fromEntries(
+                    indexes.map((it) => [it.name!, new SqliteGraph('g').vectors(it.label, it.property)])
+                )
+            }).compile(cypher, parameters)
         ));
     const functions = [...new Set(hostCase.steps.map((it) => it.function).filter(Boolean))];
     for (const name of functions) {
@@ -399,6 +718,65 @@ function paired(hostCase: HostCase): void {
             );
         }
     }
+    keyPaired(hostCase, steps);
+    writePaired(hostCase, steps);
+}
+
+/**
+ * For each store a `write` step names that a save writes in, one of the pairs' `steps` runs on the store and writes, by
+ * `CREATE`, `MERGE` or `SET`: it binds its values as the step writes them, whether it compiles there or is refused. A step
+ * with no store, or a graph engine's, is refused before any store is written, and needs no pair.
+ */
+function writePaired(hostCase: HostCase, steps: Record<string, any>[]): void {
+    const stores = new Set(
+        hostCase.steps
+            .filter((it) => 'write' in it)
+            .map((it) => it.write?.store)
+            .filter((it) => WRITTEN_STORES.includes(it))
+    );
+    for (const store of stores) {
+        if (!steps.some((it) => runsOn(it as any, store) && WRITES.test(String(it.cypher)))) {
+            throw new Mismatch(`${hostCase.name}: no step of its pairs runs on ${store} and writes`);
+        }
+    }
+}
+
+/** Where the case has `key` steps, one of its pairs' `steps` compiles on SQLite and makes a temporal value as it runs. */
+function keyPaired(hostCase: HostCase, steps: Record<string, any>[]): void {
+    if (hostCase.steps.some((it) => 'key' in it) && !makesTemporalValue(steps)) {
+        throw new Mismatch(
+            `${hostCase.name}: no step of its pairs compiles on SQLite and makes a temporal value as the statement runs`
+        );
+    }
+}
+
+/**
+ * Whether the case is of drivine_host_version's steps alone, with `pairs: {}`: no compiled statement calls it, as a library
+ * calls it itself, once on each connection, so its steps need no pair.
+ */
+function pairsNothing(hostCase: HostCase): boolean {
+    return (
+        hostCase.pairs !== undefined &&
+        Object.keys(hostCase.pairs).length === 0 &&
+        hostCase.steps.every((it) => it.function !== undefined && UNPAIRED.has(it.function))
+    );
+}
+
+/** Whether one of `steps` compiles on SQLite and makes a temporal value as the statement runs, for a `key` step's pair. */
+function makesTemporalValue(steps: Record<string, any>[]): boolean {
+    return steps
+        .filter((it) => runsOn(it as any, 'sqlite') && TEMPORAL_CALL.test(it.cypher))
+        .some((it) => {
+            try {
+                new SharedCypherCompiler('sqlite', { name: 'g' }).compile(
+                    it.cypher,
+                    valuesFor(it.parameters ?? {}, Number)
+                );
+                return true;
+            } catch {
+                return false;
+            }
+        });
 }
 
 /** Whether `sql` holds SQLite's `REGEXP` operator, outside its quoted texts and names. */

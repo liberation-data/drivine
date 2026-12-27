@@ -1,3 +1,4 @@
+import { ModuleStore, StampAndMarker } from '@/backend/StoreStatements';
 import {
     CascadeDepthCheck,
     FullTextIndexLookup,
@@ -7,12 +8,15 @@ import {
     Page
 } from '@/backend/GraphBackend';
 import { GraphStatement } from '@/backend/GraphStatement';
-import { hasLabels, jsonKey, nodeDocument, OracleGraph, textOf } from '@/backend/oracle/OracleGraph';
+import { carriesLabels, hasLabels, nodeDocument, OracleGraph, textOf } from '@/backend/oracle/OracleGraph';
+import { called, hinted, noted } from '@/backend/oracle/OracleFragments';
+import { DSL_ROW, FragmentQueryRenderer } from '@/backend/sql/FragmentQueryRenderer';
+import { SqlFragments } from '@/cypher/SqlFragments';
+import { hasId } from '@/backend/sql/NodeIds';
 import { CypherShorthand } from '@/backend/sql/CypherShorthand';
 import { OracleViews } from '@/backend/oracle/OracleViews';
 import { beyondCount, keptTargets } from '@/backend/sql/SqlCascades';
 import { CascadeBeyond } from '@/backend/CascadeTargets';
-import { OracleQueryRenderer } from '@/backend/oracle/OracleQueryRenderer';
 import { OracleSaveBuilder } from '@/backend/oracle/OracleSaveBuilder';
 import { OracleWrites } from '@/backend/oracle/OracleWrites';
 import { OracleSearch } from '@/backend/oracle/OracleSearch';
@@ -21,7 +25,7 @@ import { recordedAs } from '@/backend/oracle/OracleSchemaGrammar';
 import { catalogProperties } from '@/backend/sql/SqlCatalog';
 import { fullTextIndexLookup } from '@/cypher/SharedCypherCompiler';
 import { DrivineError } from '@/DrivineError';
-import { FragmentModel } from '@/model/FragmentModel';
+import { FragmentModel, IdentifiedFragment } from '@/model/FragmentModel';
 import { GraphViewModel } from '@/model/GraphViewModel';
 import { TargetModel } from '@/model/RelationshipModel';
 import { CascadeType } from '@/manager/CascadeType';
@@ -37,36 +41,38 @@ import { MatchedNode } from '@/backend/EdgeStatements';
 import { Direction } from '@/annotation/Metadata';
 import { RelateMode } from '@/manager/NodeRef';
 import { Stamps } from '@/model/Stamps';
+import { IdKeyedStatement } from '@/backend/oracle/IdKeyedStatement';
 
-/** The label of the node holding the store's identity: drivine4j's, so both read one identity. */
-const STORE_LABEL = 'DrivineStore';
+/** What a read of the query DSL calls its root's row (see DSL_ROW). A raw `where` is SQL over `n`, which `written` reads as it. */
+export const ROW_ALIAS = DSL_ROW;
 
-/** The label of the nodes recording what each schema owner applied: drivine4j's, so both read one marker. */
-const SCHEMA_MARKER = '_DrivineSchema';
-
-/** What a marker's inventory is kept behind, as drivine4j keeps it: Oracle has no empty string. */
-const ITEMS_MARK = 'items:';
-
-/** The moment, in milliseconds since the epoch, as the graph engines' timestamp() gives it. */
-const NOW_MILLIS = "ROUND((CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE) - DATE '1970-01-01') * 86400000)";
-
-/** The newest marker first, then the one made later, so the marker read, written and kept are one. */
-const NEWEST_FIRST = (alias: string): string =>
-    `JSON_VALUE(${alias}.props, '$.appliedAt' RETURNING NUMBER) DESC NULLS LAST, ${alias}.nid DESC`;
-
-/** What a statement over a fragment calls its node's row. A raw `where` is SQL over it. */
-export const ROW_ALIAS = 'n';
+/** What the statements that read a node by its id alone call its row. */
+const NODE_ROW = 'n';
 
 /**
  * Statements for Oracle, over the tables of an OracleGraph. A load returns the rows the graph engines do, `{props,
  * labels}` for a fragment, as JSON. A raw `where` is an SQL predicate over the node's row, `n` (its `labels`, `props`
- * and `stamp`), in which a property of the node may be written as Cypher writes it, `n.name` (see `written`).
+ * and `stamp`), in which a property of the node may be written as Cypher writes it, `n.name` (see `written`). A filter,
+ * a seek and an order of the query DSL are the shared module's SQL (FragmentQueryRenderer), over the row `n_`; what its
+ * fragments ask of the statement, its hints and the stored functions they call, travels with their text and is written
+ * into each statement here (see OracleFragments).
  */
 export class OracleBackend implements GraphBackend {
+    /** The store's stamp and schema marker, the shared module's statements. */
+    private readonly stampAndMarker = new StampAndMarker(
+        'oracle',
+        this.graph.name,
+        (text, bindings) => new GraphStatement(text, bindings)
+    );
+
+    get moduleStore(): { store: ModuleStore; graph?: string } {
+        return { store: 'oracle', graph: this.graph.name };
+    }
+
     constructor(readonly graph: OracleGraph = new OracleGraph()) {}
 
     loadAllFragments(model: FragmentModel, where?: string, page: Page = {}, tested: string[] = []): GraphStatement {
-        return new GraphStatement(
+        return this.statement(
             [`SELECT ${nodeDocument(ROW_ALIAS)} AS "result"`, this.from(model, where, tested), ...this.page(page)].join(
                 '\n'
             )
@@ -74,11 +80,17 @@ export class OracleBackend implements GraphBackend {
     }
 
     loadFragment(model: FragmentModel): GraphStatement {
-        return this.loadAllFragments(model, this.idPredicate(model));
+        return IdKeyedStatement.of(
+            this.statement(
+                [`SELECT ${nodeDocument(ROW_ALIAS)} AS "result"`, this.foundById(model, this.idPredicate(model))].join(
+                    '\n'
+                )
+            )
+        );
     }
 
     countFragments(model: FragmentModel, where?: string, tested: string[] = []): GraphStatement {
-        return new GraphStatement([`SELECT COUNT(*) AS "count"`, this.from(model, where, tested)].join('\n'));
+        return this.statement([`SELECT COUNT(*) AS "count"`, this.from(model, where, tested)].join('\n'));
     }
 
     loadAllViews(
@@ -89,17 +101,27 @@ export class OracleBackend implements GraphBackend {
         tested: string[] = []
     ): GraphStatement {
         const views = new OracleViews(this.graph, depth);
-        return new GraphStatement(
+        return this.statement(
             [
                 `SELECT ${views.document(model, ROW_ALIAS)} AS "result"`,
                 this.from(model.root, this.viewWhere(model, where, depth), tested),
                 ...this.page(page)
-            ].join('\n')
+            ].join('\n'),
+            views.fragments
         );
     }
 
     loadView(model: GraphViewModel, depth: Record<string, number> = {}): GraphStatement {
-        return this.loadAllViews(model, this.idPredicate(model.root), depth);
+        const views = new OracleViews(this.graph, depth);
+        return IdKeyedStatement.of(
+            this.statement(
+                [
+                    `SELECT ${views.document(model, ROW_ALIAS)} AS "result"`,
+                    this.foundById(model.root, this.viewWhere(model, this.idPredicate(model.root), depth))
+                ].join('\n'),
+                views.fragments
+            )
+        );
     }
 
     countViews(
@@ -108,7 +130,7 @@ export class OracleBackend implements GraphBackend {
         depth: Record<string, number> = {},
         tested: string[] = []
     ): GraphStatement {
-        return new GraphStatement(
+        return this.statement(
             [`SELECT COUNT(*) AS "count"`, this.from(model.root, this.viewWhere(model, where, depth), tested)].join(
                 '\n'
             )
@@ -125,7 +147,7 @@ export class OracleBackend implements GraphBackend {
         const root = target.kind === 'GRAPH_VIEW' ? target.model.root : target.model;
         const filter = this.deletedWhere(target, where);
         if (cascade === CascadeType.NONE) {
-            return this.deleting(root, filter);
+            return IdKeyedStatement.of(this.deleting(root, filter, [], true));
         }
         if (target.kind !== 'GRAPH_VIEW') {
             throw new DrivineError(`A cascade follows a view's relationships. ${root.type.name} is a @NodeFragment.`);
@@ -147,13 +169,15 @@ export class OracleBackend implements GraphBackend {
                   `    SELECT nid BULK COLLECT INTO v_targets FROM cascade_targets WHERE nid NOT IN (SELECT nid FROM cascade_kept);`
               ].join('\n')
             : `SELECT DISTINCT nid BULK COLLECT INTO v_targets FROM (${reached});`;
-        return new GraphStatement(`DECLARE
+        const roots = hinted(`SELECT ${ROW_ALIAS}.nid BULK COLLECT INTO v_roots ${this.foundById(root, filter)};`);
+        return IdKeyedStatement.of(
+            this.statement(`DECLARE
     v_roots SYS.ODCINUMBERLIST;
     v_targets SYS.ODCINUMBERLIST := SYS.ODCINUMBERLIST();
     v_deleted NUMBER;
     c SYS_REFCURSOR;
 BEGIN
-    SELECT ${ROW_ALIAS}.nid BULK COLLECT INTO v_roots ${this.from(root, filter)};
+    ${roots}
     ${targets}
     DELETE FROM ${this.graph.nodes} WHERE nid IN (SELECT column_value FROM TABLE(v_roots));
     v_deleted := SQL%ROWCOUNT;
@@ -161,20 +185,23 @@ BEGIN
     v_deleted := v_deleted + SQL%ROWCOUNT;
     OPEN c FOR SELECT v_deleted AS "deleted" FROM dual;
     DBMS_SQL.RETURN_RESULT(c);
-END;`);
+END;`)
+        );
     }
 
     cascadeDepthChecks(target: TargetModel, where?: string): CascadeDepthCheck[] {
         if (target.kind !== 'GRAPH_VIEW') {
             return [];
         }
-        const roots = `SELECT ${ROW_ALIAS}.nid ${this.from(target.model.root, this.deletedWhere(target, where))}`;
+        const roots = hinted(
+            `SELECT ${ROW_ALIAS}.nid ${this.foundById(target.model.root, this.deletedWhere(target, where))}`
+        );
         const cascaded = new OracleViews(this.graph).cascade(target.model, 'n.nid IN (SELECT nid FROM cascade_roots)');
         return cascaded.beyond.map(({ view, field, maxDepth, nodes, within }: CascadeBeyond) => ({
             view,
             field,
             maxDepth,
-            statement: new GraphStatement(beyondCount(roots, within, nodes))
+            statement: IdKeyedStatement.of(this.statement(beyondCount(roots, within, nodes)))
         }));
     }
 
@@ -236,43 +263,82 @@ END;`);
     }
 
     /**
-     * Re-encoded with JSON_TRANSFORM: a document updated in place, as every save updates one, comes back as OSON version
-     * 2, which the thin drivers can't read (oracle/node-oracledb#1796, oracle/python-oracledb#622).
+     * As its text in Oracle's extended JSON, read in the store layout (see OracleConnection's ownRow): a document updated
+     * in place, as every save updates one, is held as OSON version 2. node-oracledb reads it from 26.1.0, but
+     * python-oracledb's thin mode can't (oracle/python-oracledb#622), and encoded again with JSON_TRANSFORM it still came
+     * back so on Oracle 23.26.4 (#908, liberation-data/drivine-python#609). Text, no driver decodes it; the statement is
+     * the one drivine-python writes.
      */
     heldProperties(model: FragmentModel): GraphStatement {
-        return new GraphStatement(
-            [
-                `SELECT JSON_TRANSFORM(${ROW_ALIAS}.props, KEEP '$') AS "props"`,
-                this.from(model, this.idPredicate(model))
-            ].join('\n')
+        return IdKeyedStatement.of(
+            new GraphStatement(
+                [
+                    `SELECT JSON_SERIALIZE(${NODE_ROW}.props RETURNING CLOB EXTENDED) AS "props:json"`,
+                    this.foundById(model, this.idPredicate(model, NODE_ROW), NODE_ROW)
+                ].join('\n')
+            )
         );
     }
 
     foundStamp(model: FragmentModel): GraphStatement {
-        return new GraphStatement(
-            [
-                `SELECT NVL(${ROW_ALIAS}.stamp, '${Stamps.NEVER_STAMPED}') AS "found"`,
-                this.from(model, this.idPredicate(model))
-            ].join('\n')
+        return IdKeyedStatement.of(
+            new GraphStatement(
+                [
+                    `SELECT NVL(${NODE_ROW}.stamp, '${Stamps.NEVER_STAMPED}') AS "found"`,
+                    this.foundById(model, this.idPredicate(model, NODE_ROW), NODE_ROW)
+                ].join('\n')
+            )
         );
     }
 
-    renderQuery<T>(fn: QueryFn<T>, target: TargetModel, indexed: SchemaItem[] = []): RenderedQuery {
-        return OracleQueryRenderer.render(
-            fn,
-            target,
-            (depth) => new OracleViews(this.graph, depth),
-            ROW_ALIAS,
-            indexed
-        );
+    /**
+     * The query, as the shared module's fragments write it (FragmentQueryRenderer), what they ask of its statement noted
+     * on its filter and its order (see OracleFragments). An equality of a property the first property of a range index or
+     * a uniqueness constraint of one of the root's labels is (`indexed`) is read through the index's expression, as the
+     * module writes it for the labels the root is given (drivine4j#65): a label the module says the filter then implies
+     * (`impliedLabels`, drivine-cypher-spec#373) is not tested again by the statement (`labelsTested`, see `from`). With
+     * `casingStored` false, `toLower()` and `toUpper()` write the casing out rather than call the graph's functions of
+     * casing, as the module holds a fragment so compiled to its terms before them (drivine-cypher-spec#919): the object
+     * manager renders it so where the session may not call them (`callsStoredCasing`).
+     */
+    renderQuery<T>(
+        fn: QueryFn<T>,
+        target: TargetModel,
+        indexed: SchemaItem[] = [],
+        casingStored: boolean = true
+    ): RenderedQuery {
+        const fragments = new SqlFragments('oracle', {
+            name: this.graph.name,
+            indexedProperties: indexed.map((it) => [it.label, it.properties[0]] as const),
+            casingStored
+        });
+        const query = FragmentQueryRenderer.render(fragments, fn, target, ROW_ALIAS);
+        return {
+            ...query,
+            where: noted(query.where, fragments),
+            orderBy: noted(query.orderBy, fragments),
+            callsStoredCasing: fragments.callsStoredCasing
+        };
     }
 
-    written(predicate: string): string {
-        return new CypherShorthand(ROW_ALIAS, ROW_ALIAS, textOf).rewrite(predicate);
+    /** A raw `where`, over `n`, read over the row a read calls its root, `n_` (see CypherShorthand). */
+    written(predicate: string, bindings: Record<string, any> = {}): string {
+        return new CypherShorthand(NODE_ROW, ROW_ALIAS, textOf).rewrite(predicate, bindings);
     }
 
-    renderWhere<T>(fn: WhereFn<T>, target: TargetModel): { where: string; bindings: Record<string, any> } {
-        return OracleQueryRenderer.renderWhere(fn, target, new OracleViews(this.graph), ROW_ALIAS);
+    /** The condition, as the shared module's fragments write it, what they ask of its statement noted on it. */
+    renderWhere<T>(
+        fn: WhereFn<T>,
+        target: TargetModel,
+        casingStored: boolean = true
+    ): { where: string; bindings: Record<string, any>; callsStoredCasing: boolean } {
+        const fragments = new SqlFragments('oracle', { name: this.graph.name, casingStored });
+        const rendered = FragmentQueryRenderer.renderWhere(fragments, fn, target, ROW_ALIAS);
+        return {
+            where: noted(rendered.where, fragments)!,
+            bindings: rendered.bindings,
+            callsStoredCasing: fragments.callsStoredCasing
+        };
     }
 
     patchOne(model: FragmentModel, where?: string): GraphStatement {
@@ -287,8 +353,13 @@ END;`);
         return new OracleWrites(this.graph).fragmentBatch(groups, options);
     }
 
-    groups(model: FragmentModel, query: GroupQuery<any, any>, pathTargets: Map<string, FragmentModel>): GraphStatement {
-        return new OracleGroups(this.graph).build(model, query, pathTargets);
+    groups(
+        model: FragmentModel,
+        query: GroupQuery<any, any>,
+        pathTargets: Map<string, IdentifiedFragment>,
+        casingStored: boolean = true
+    ): GraphStatement {
+        return Object.assign(new OracleGroups(this.graph), { casingStored }).build(model, query, pathTargets);
     }
 
     related(from: MatchedNode, type: string, direction: Direction, target: FragmentModel): GraphStatement {
@@ -314,79 +385,31 @@ END;`);
     }
 
     storeStamps(): GraphStatement {
-        return new GraphStatement(
-            `SELECT JSON_OBJECT('id' VALUE JSON_VALUE(n.props, '$.storeId'), 'assignedAt' VALUE JSON_VALUE(n.props, '$.assignedAt') ` +
-                `RETURNING JSON) AS "stamp" FROM ${this.graph.nodes} n WHERE ${hasLabels('n', [STORE_LABEL])} ` +
-                `ORDER BY JSON_VALUE(n.props, '$.assignedAt'), JSON_VALUE(n.props, '$.storeId')`
-        );
+        return this.stampAndMarker.storeStamps();
     }
 
-    /** Mints the stamp unless it is there; the uniqueness constraint on its key turns away a racing writer's. */
-    assignStoreStamp(): GraphStatement {
-        return new GraphStatement(
-            `INSERT INTO ${this.graph.nodes} (labels, props) SELECT JSON('["${STORE_LABEL}"]'), ` +
-                `JSON_OBJECT('key' VALUE $key, 'storeId' VALUE $storeId, 'assignedAt' VALUE $assignedAt, 'engine' VALUE $engine) ` +
-                `FROM dual WHERE NOT EXISTS (SELECT 1 FROM ${this.graph.nodes} n WHERE ${hasLabels('n', [
-                    STORE_LABEL
-                ])} ` +
-                `AND JSON_VALUE(n.props, '$.key') = $key)`
-        );
+    assignStoreStamp(storeId: string, assignedAt: string, engine: string): GraphStatement {
+        return this.stampAndMarker.assignStoreStamp(storeId, assignedAt, engine);
     }
 
-    /** An inventory is kept behind 'items:', so an empty one reads back empty, not absent (drivine4j's mark). */
     schemaMarker(property: 'version' | 'items'): GraphStatement {
-        return new GraphStatement(
-            `SELECT JSON_VALUE(n.props, '$.${property}' RETURNING CLOB) AS "value" ` +
-                `FROM ${this.graph.nodes} n WHERE ${this.marker('n')} ORDER BY ${NEWEST_FIRST(
-                    'n'
-                )} FETCH FIRST 1 ROWS ONLY`
-        );
+        return this.stampAndMarker.schemaMarker(property);
     }
 
     schemaScopes(): GraphStatement {
-        return new GraphStatement(
-            `SELECT DISTINCT JSON_VALUE(n.props, '$.scope') AS "scope" FROM ${this.graph.nodes} n ` +
-                `WHERE ${hasLabels('n', [SCHEMA_MARKER])}`
-        );
+        return this.stampAndMarker.schemaScopes()!;
     }
 
-    /** The inventory behind its mark: stripped here, as SQL would make an empty one null. */
     markerItems(stored: string | null | undefined): string[] | undefined {
-        if (stored == null || !stored.startsWith(ITEMS_MARK)) {
-            return undefined;
-        }
-        const items = stored.slice(ITEMS_MARK.length);
-        return items === '' ? [] : items.split('\n');
+        return this.stampAndMarker.markerItems(stored);
     }
 
-    /**
-     * The marker found by a query and matched by its id: matched by its scope, the MERGE would update the column it
-     * matches on, which Oracle refuses (ORA-38104). Where a race left several, the newest is written. Both objects
-     * are built RETURNING JSON: by default JSON_OBJECT returns VARCHAR2(4000), which an inventory of about 300 items
-     * overflows (ORA-40478).
-     */
-    recordSchemaMarker(): GraphStatement {
-        return new GraphStatement(
-            `MERGE INTO ${this.graph.nodes} n USING (SELECT (SELECT m.nid FROM ${
-                this.graph.nodes
-            } m WHERE ${this.marker('m')} ORDER BY ${NEWEST_FIRST(
-                'm'
-            )} FETCH FIRST 1 ROWS ONLY) AS nid FROM dual) found ON (n.nid = found.nid) ` +
-                `WHEN MATCHED THEN UPDATE SET n.props = JSON_MERGEPATCH(n.props, JSON_OBJECT('version' VALUE $version, ` +
-                `'items' VALUE '${ITEMS_MARK}' || $items, 'appliedAt' VALUE ${NOW_MILLIS} RETURNING JSON)) ` +
-                `WHEN NOT MATCHED THEN INSERT (labels, props) VALUES (JSON('["${SCHEMA_MARKER}"]'), JSON_OBJECT('scope' ` +
-                `VALUE $scope, 'version' VALUE $version, 'items' VALUE '${ITEMS_MARK}' || $items, 'appliedAt' VALUE ` +
-                `${NOW_MILLIS} ABSENT ON NULL RETURNING JSON))`
-        );
+    recordSchemaMarker(scope: string, version: string | null, items: string): GraphStatement {
+        return this.stampAndMarker.recordSchemaMarker(scope, version, items);
     }
 
     pruneSchemaMarkers(): GraphStatement {
-        return new GraphStatement(
-            `DELETE FROM ${this.graph.nodes} WHERE nid IN (SELECT nid FROM (SELECT n.nid, ROW_NUMBER() OVER (ORDER BY ` +
-                `${NEWEST_FIRST('n')}) AS position FROM ${this.graph.nodes} n WHERE ${this.marker(
-                    'n'
-                )}) WHERE position > 1)`
-        );
+        return this.stampAndMarker.pruneSchemaMarkers();
     }
 
     /** ORA-00060 (deadlock) and ORA-08177 (serialization) are another writer's doing: running again may succeed. */
@@ -399,11 +422,6 @@ END;`);
             cause = cause.rootCause ?? cause.cause;
         }
         return false;
-    }
-
-    /** The markers of the owner bound as `$scope`. */
-    private marker(alias: string): string {
-        return `${hasLabels(alias, [SCHEMA_MARKER])} AND JSON_VALUE(${alias}.props, '$.scope') = $scope`;
     }
 
     /** What the root a delete by `$id` takes meets: the id, `where`, and for a view the view's requirements. */
@@ -427,7 +445,7 @@ END;`);
     }
 
     /**
-     * The nodes of the fragment's labels that meet `where`, as the row `n`. A label `where` tests itself (`tested`) is
+     * The nodes of the fragment's labels that meet `where`, as the row `n_`. A label `where` tests itself (`tested`) is
      * not tested again. Beside one, the others are tested in a form no index serves: Oracle takes a label's test for a
      * lookup of one row, and would read that label's nodes in place of the index `where` is read through.
      */
@@ -442,27 +460,60 @@ END;`);
         return `FROM ${this.graph.nodes} ${ROW_ALIAS}\nWHERE ${tests.join(' AND ')}`;
     }
 
-    /** Deletes the nodes `where` selects, with their relationships, and returns how many: `{deleted}`. */
-    private deleting(model: FragmentModel, where?: string, tested: string[] = []): GraphStatement {
-        return new GraphStatement(`DECLARE
+    /**
+     * Deletes the nodes `where` selects, with their relationships, and returns how many: `{deleted}`. `byId` says `where`
+     * finds the node by its id (see foundById).
+     */
+    private deleting(
+        model: FragmentModel,
+        where?: string,
+        tested: string[] = [],
+        byId: boolean = false
+    ): GraphStatement {
+        const deleted = hinted(`DELETE ${byId ? this.foundById(model, where) : this.from(model, where, tested)}`);
+        return this.statement(`DECLARE
     v_deleted NUMBER;
     c SYS_REFCURSOR;
 BEGIN
-    DELETE ${this.from(model, where, tested)};
+    ${deleted};
     v_deleted := SQL%ROWCOUNT;
     OPEN c FOR SELECT v_deleted AS "deleted" FROM dual;
     DBMS_SQL.RETURN_RESULT(c);
 END;`);
     }
 
-    /** The node whose id is `$id`, compared as JSON compares, so a number is not taken for text. */
-    private idPredicate(model: FragmentModel): string {
+    /**
+     * The node of the fragment's labels found by its id in `where` (see idPredicate), as the row `row` (`n_` unless given): each label told by
+     * the labels' text ({@link carriesLabels}), so Oracle reads the index over the id for the one node, and not every node
+     * of the first label, as drivine4j's `OracleSelect.hasId` narrows it.
+     */
+    private foundById(model: FragmentModel, where?: string, row: string = ROW_ALIAS): string {
+        const tests = [carriesLabels(row, model.labels), ...(where ? [`(${where})`] : [])];
+        return `FROM ${this.graph.nodes} ${row}\nWHERE ${tests.join(' AND ')}`;
+    }
+
+    /**
+     * The statement `text`, with the hints the fragments in it ask for written after its first `SELECT` or `DELETE`, and
+     * the stored functions they call said (see OracleFragments). A block hints each of its statements itself first.
+     * `fragments`, a view's (see SqlViews), are written into it beside those noted in it: their hints, their calls, and
+     * what they bind, bound.
+     */
+    private statement(text: string, fragments?: SqlFragments): GraphStatement {
+        const made = called(hinted(text, fragments?.hints), this.graph.name, fragments);
+        return new GraphStatement(made.text, fragments?.parameters ?? {}, made.calls);
+    }
+
+    /**
+     * The node whose id is `$id`, compared as the shared module writes the comparison: the property's class and key with
+     * the id's, which the index over the property of every node is made over and answers (see NodeIds). The id is bound
+     * as the JSON text Oracle's layout holds it as, read `EXTENDED`, as a save finds the node (see IdKeyedStatement); the
+     * comparison reads it more than once, so it is bound by name.
+     */
+    private idPredicate(model: FragmentModel, row: string = ROW_ALIAS): string {
         if (!model.nodeIdProperty) {
             throw new DrivineError(`${model.type.name} has no @NodeId property, so it can't be found by id.`);
         }
-        return `JSON_EXISTS(${ROW_ALIAS}.props, '$?(@${jsonKey(
-            model.nodeIdProperty
-        )} == $id__)' PASSING $id AS "id__")`;
+        return hasId('oracle', row, model.nodeIdProperty, 'JSON($id EXTENDED)');
     }
 
     private page(page: Page): string[] {

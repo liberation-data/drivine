@@ -5,14 +5,21 @@ import { IndexAdvicePolicy, QueryIndexAdvisor } from '@/dsl/QueryIndexAdvisor';
 import { QueryFn, WhereFn } from '@/dsl/Refs';
 import { ClassKind } from '@/annotation/Metadata';
 import { DrivineError } from '@/DrivineError';
-import { FragmentRow, GraphObjectMapper, packedTextOf, ViewRow } from '@/mapper/GraphObjectMapper';
+import {
+    FragmentRow,
+    GraphObjectMapper,
+    heldTagsOf,
+    keepLoadRecord,
+    packedTextOf,
+    ViewRow
+} from '@/mapper/GraphObjectMapper';
 import { RelationshipModel, TargetModel } from '@/model/RelationshipModel';
 import { CascadeType } from '@/manager/CascadeType';
 import { SaveOptions } from '@/manager/SaveOptions';
 import { MatchingOptions, NearestOptions, Scored } from '@/manager/Scored';
 import { PatchOptions, PatchResult } from '@/manager/PatchResult';
 import { splitVectors } from '@/backend/VectorWrites';
-import { idOf, propsOf, storedValue } from '@/backend/SaveStatementBuilder';
+import { boundIdOf, idOf, loadRecordOf, propsOf, storedValue } from '@/backend/SaveStatementBuilder';
 import { NullPolicy } from '@/manager/NullPolicy';
 import { ObjectUtils } from '@/utils/ObjectUtils';
 import { whenNotContended } from '@/manager/Contention';
@@ -23,7 +30,6 @@ import { SaveStatement } from '@/backend/SaveStatement';
 import { FragmentGroup } from '@/backend/FragmentBatchStatement';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { DatabaseRegistry } from '@/connection/DatabaseRegistry';
-import { DatabaseType } from '@/connection/DatabaseType';
 import { FalkorDbConnectionProvider } from '@/connection/falkordb/FalkorDbConnectionProvider';
 import { TransactionMode } from '@/connection/TransactionMode';
 import { NonAtomicBatchException } from '@/manager/NonAtomicBatchException';
@@ -37,17 +43,24 @@ import { lowered, loweredQuery, loweredWhere } from '@/dsl/LowerCopyLookups';
 import { scopeOf } from '@/dsl/ModelScope';
 import { FragmentModel } from '@/model/FragmentModel';
 import { SchemaExecutor } from '@/schema/SchemaExecutor';
-import { SchemaGrammar, schemaGrammarFor, SchemaItem } from '@/schema/SchemaGrammar';
+import { rangesPerProperty, SchemaGrammar, schemaGrammarFor, SchemaItem } from '@/schema/SchemaGrammar';
 import { OracleBackend } from '@/backend/oracle/OracleBackend';
+import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedProperties';
 import { PostgresBackend } from '@/backend/postgres/PostgresBackend';
 import { SqliteBackend } from '@/backend/sqlite/SqliteBackend';
 import { ensuredFirst, ensureStore } from '@/manager/EnsuredStore';
 import { StoreIdentity, StoreIdentityResolver } from '@/store/StoreIdentity';
 import { DrivineLogger } from '@/logger';
 import { ModelRegistry } from '@/model/ModelRegistry';
+import { NodeIdIndexCheck } from '@/schema/NodeIdIndexCheck';
 import { PersistenceManager } from '@/manager/PersistenceManager';
-import { SearchIndex } from '@/cypher/SharedCypherCompiler';
-import { ClassRef, ClassType } from '@/query/QuerySpecification';
+import { SearchIndex, VectorIndex } from '@/cypher/SharedCypherCompiler';
+import { ClassRef, ClassType, QuerySpecification } from '@/query/QuerySpecification';
+import { cypherStatement } from '@/query/Statement';
+import { columnValue } from '@/backend/postgres/PostgresStatement';
+import { exactKey, HandedBack, isSqlBackend, lookupId, NO_NODE, readBackKey } from '@/backend/sql/NodeIds';
+import { rootOf } from '@/backend/sql/SqlSaves';
+import { SchemaPlan, SchemaPlanning } from '@/schema/SchemaPlan';
 
 /**
  * Loads, saves and deletes decorated objects. It keeps nothing between calls: what a call does depends only on its
@@ -69,23 +82,29 @@ export interface LoadOptions {
 export type Filter<T> = string | LoadOptions | QueryFn<T>;
 
 /** A predicate the caller wrote, as the store reads it: see GraphBackend's `written`. */
-function written(backend: GraphBackend, where: string | undefined): string | undefined {
-    return where ? backend.written(where) : where;
+function written(
+    backend: GraphBackend,
+    where: string | undefined,
+    bindings: Record<string, any> = {}
+): string | undefined {
+    return where ? backend.written(where, bindings) : where;
 }
 
 /**
  * A load's filter, depth and page. `indexed` is what a query over references may read its filter through (see
- * SchemaGrammar's labelledIndexes); `tested`, the root labels its filter then tests itself.
+ * SchemaGrammar's labelledIndexes); `tested`, the root labels its filter then tests itself. With `casingStored` false, a
+ * query over references writes the casing out (see GraphBackend's renderQuery).
  */
 function loadOptions<T>(
     where: Filter<T> | undefined,
     bindings: Record<string, any>,
     target: TargetModel,
     backend: GraphBackend,
-    indexed: SchemaItem[] = []
+    indexed: SchemaItem[] = [],
+    casingStored: boolean = true
 ): Required<LoadOptions> & { page: Page; tested: string[]; query?: RenderedQuery } {
     if (typeof where === 'function') {
-        const query = backend.renderQuery(where, target, indexed);
+        const query = backend.renderQuery(where, target, indexed, casingStored);
         return {
             where: query.where as string,
             bindings: query.bindings,
@@ -97,7 +116,7 @@ function loadOptions<T>(
     }
     const options = typeof where === 'object' ? where : { where, bindings };
     return {
-        where: written(backend, options.where) as string,
+        where: written(backend, options.where, options.bindings) as string,
         bindings: options.bindings ?? {},
         depth: checkedDepth(options.depth ?? {}),
         page: {},
@@ -121,25 +140,17 @@ function filterOnly<T>(
     target: TargetModel,
     backend: GraphBackend,
     what: string,
-    indexed: SchemaItem[] = []
-): { where?: string; bindings: Record<string, any>; tested: string[] } {
+    indexed: SchemaItem[] = [],
+    casingStored: boolean = true
+): { where?: string; bindings: Record<string, any>; tested: string[]; query?: RenderedQuery } {
     if (typeof where !== 'function') {
-        return { where: written(backend, where), bindings, tested: [] };
+        return { where: written(backend, where, bindings), bindings, tested: [] };
     }
-    const options = loadOptions(where, bindings, target, backend, indexed);
+    const options = loadOptions(where, bindings, target, backend, indexed, casingStored);
     if (options.query?.paged) {
         throw new DrivineError(`A ${what} takes a query's where, not an order, skip, limit or seek.`);
     }
     return options;
-}
-
-/** Whether the engine indexes properties one by one; false where it has no schema grammar to say. */
-function rangesPerProperty(type: DatabaseType): boolean {
-    try {
-        return !!schemaGrammarFor(type).rangesPerProperty;
-    } catch {
-        return false;
-    }
 }
 
 /** How many times `update` loads and applies its change before a stale save is thrown. */
@@ -227,6 +238,8 @@ export class StatelessGraphObjectManager {
     private warnedNonAtomic = false;
     /** See `lowerCopies`: null where the store keeps no record of them. */
     private lowerCopyCatalog?: LowerCopyCatalog | null;
+    /** Whether a session was found to call the Oracle graph's functions of casing: see casingCallable. */
+    private casingFound = false;
     private identity?: Promise<StoreIdentity>;
 
     private readonly mapper: GraphObjectMapper;
@@ -251,7 +264,8 @@ export class StatelessGraphObjectManager {
                 this.whenUncontended(async () => this.persistenceManager.getOne<R>(statement.spec())),
             async (statement: GraphStatement) => this.persistenceManager.query(statement.spec()),
             this.mapper,
-            backend
+            backend,
+            (model) => this.used({ kind: 'NODE_FRAGMENT', model })
         );
         this.groups = new GroupOperations(
             registry,
@@ -259,28 +273,64 @@ export class StatelessGraphObjectManager {
             this.mapper,
             backend,
             async (model, where) =>
-                lowered(where, scopeOf({ kind: 'NODE_FRAGMENT', model }), await this.filledCopies(model))
+                lowered(where, scopeOf({ kind: 'NODE_FRAGMENT', model }), await this.filledCopies(model)),
+            (model) => this.used({ kind: 'NODE_FRAGMENT', model }),
+            async () => this.casingCallable()
         );
     }
 
     /** Range indexes of this manager's database: made idempotently, outside any transaction. */
     get indexes(): IndexManager {
-        return new IndexManager(
-            this.schemaExecutor(),
-            this.schemaGrammar(),
-            () => this.indexAdvisor.refresh(),
-            this.lowerCopies()
-        );
+        return new IndexManager(this.schemaPlanning());
     }
 
     /** Uniqueness constraints of this manager's database: made idempotently, outside any transaction. */
     get constraints(): ConstraintManager {
-        return new ConstraintManager(
-            this.schemaExecutor(),
-            this.schemaGrammar(),
-            () => this.indexAdvisor.refresh(),
-            this.lowerCopies()
-        );
+        return new ConstraintManager(this.schemaPlanning());
+    }
+
+    /**
+     * The shared module's schema plan of this manager's store, with how its statements run here: schema statements and
+     * listings on a connection of their own, outside any transaction, and the marker's through this manager's
+     * persistence manager, Cypher where the plan says it is compiled.
+     */
+    schemaPlanning(): SchemaPlanning {
+        const executor = this.schemaExecutor();
+        const copies = this.lowerCopies();
+        const pm = this.persistenceManager;
+        return {
+            plan: new SchemaPlan(this.backend.moduleStore.store, this.backend.moduleStore.graph),
+            database: pm.database,
+            host: {
+                run: async (statement, parameters, once) => executor.run(statement, parameters, once),
+                marker: async (statement, parameters, compiled, rows) => {
+                    const spec = new QuerySpecification<any>(compiled ? cypherStatement(statement) : statement).bind(
+                        parameters
+                    );
+                    if (!rows) {
+                        await pm.execute(spec);
+                        return [];
+                    }
+                    return (await pm.query(spec)).map(columnValue);
+                },
+                ...(copies
+                    ? {
+                          readLowerCopies: async () => copies.storedCopies(),
+                          fillLowerCopies: async (label: string, properties: string[]) =>
+                              copies.fillIn(label, properties, true)
+                      }
+                    : {}),
+                changed: () => {
+                    this.indexAdvisor.refresh();
+                    if (this.backend instanceof OracleBackend) {
+                        OracleIndexedProperties.changed(this.backend.graph.name);
+                    }
+                },
+                ...(this.backend instanceof OracleBackend
+                    ? { casingStored: async () => executor.casingStored((this.backend as OracleBackend).graph.name) }
+                    : {})
+            }
+        };
     }
 
     /**
@@ -311,7 +361,11 @@ export class StatelessGraphObjectManager {
     async loadAll<T>(type: ClassRef<T>, filter?: Filter<T>, bindings: Record<string, any> = {}): Promise<T[]> {
         const target = this.modelOf(type);
         const where = await this.lookups(filter, target);
-        const options = loadOptions(where, bindings, target, this.backend, await this.filterIndexes(where));
+        const indexed = await this.filterIndexes(where);
+        const options = await this.casingChecked(
+            (casingStored) => loadOptions(where, bindings, target, this.backend, indexed, casingStored),
+            (it) => it.query?.callsStoredCasing
+        );
         if (options.query?.ordered.length) {
             await this.indexAdvisor.check(
                 this.indexAdvice,
@@ -350,7 +404,11 @@ export class StatelessGraphObjectManager {
     ): Promise<number> {
         const target = this.modelOf(type);
         const where = await this.lookups(given, target);
-        const filter = filterOnly(where, bindings, target, this.backend, 'count', await this.filterIndexes(where));
+        const indexed = await this.filterIndexes(where);
+        const filter = await this.casingChecked(
+            (casingStored) => filterOnly(where, bindings, target, this.backend, 'count', indexed, casingStored),
+            (it) => it.query?.callsStoredCasing
+        );
         const statement =
             target.kind === 'GRAPH_VIEW'
                 ? this.backend.countViews(target.model, filter.where, {}, filter.tested)
@@ -365,7 +423,7 @@ export class StatelessGraphObjectManager {
      */
     async loadNearest<T>(type: ClassRef<T>, vector: number[], options: NearestOptions<T>): Promise<Scored<T>[]> {
         const target = this.modelOf(type);
-        const filter = this.condition(target, options.where, options.bindings);
+        const filter = await this.condition(target, options.where, options.bindings);
         const root = target.kind === 'GRAPH_VIEW' ? target.model.root : target.model;
         const { property, similarity }: { property: string; similarity: 'COSINE' | 'EUCLIDEAN' } = this.searchedVector(
             root,
@@ -382,7 +440,10 @@ export class StatelessGraphObjectManager {
             k: options.searchK ?? options.topK,
             limit: options.searchK !== undefined ? options.topK : undefined,
             depth: options.depth,
-            dimensions: vector.length
+            dimensions: vector.length,
+            ...(options.partitionLabel !== undefined ? { partitionLabel: options.partitionLabel } : {}),
+            index: await this.vectorIndex(label, property),
+            vector
         });
         const rows = await this.persistenceManager.query<{ value: any; score: number }>(
             statement.spec({
@@ -403,7 +464,8 @@ export class StatelessGraphObjectManager {
     /**
      * The nodes matching `text` by the fragment's @FullTextIndex (a view's root's), as fragments or views, each with its
      * relevance, scaled so the best hit is 1, most relevant first. The text is the engine's full-text query language
-     * (Lucene on Neo4j), passed as it is: escape user input yourself.
+     * (Lucene on Neo4j), passed as it is: escape user input yourself. On FalkorDB it is read as Lucene's and rewritten in
+     * RediSearch's syntax, and a text with no word to look for, such as `-only`, is refused, as on the SQL stores.
      *
      * On Neo4j, Memgraph and FalkorDB, `topK` also bounds the hits the index yields, since each is held to scale the
      * scores: `topK` of them, or ten times `topK` where a `where`, a view's required relationships or paths, or a label
@@ -411,7 +473,7 @@ export class StatelessGraphObjectManager {
      */
     async loadMatching<T>(type: ClassRef<T>, text: string, options: MatchingOptions<T>): Promise<Scored<T>[]> {
         const target = this.modelOf(type);
-        const filter = this.condition(target, options.where, options.bindings);
+        const filter = await this.condition(target, options.where, options.bindings);
         const root = target.kind === 'GRAPH_VIEW' ? target.model.root : target.model;
         const indexes = root.fullTextIndexes;
         const chosen = options.property
@@ -512,11 +574,16 @@ export class StatelessGraphObjectManager {
      */
     async update<T extends object>(
         type: ClassRef<T>,
-        id: unknown,
+        given: unknown,
         change: (loaded: T) => T | void | Promise<T | void>,
         attempts: number = UPDATE_ATTEMPTS
     ): Promise<T | undefined> {
         const target = this.modelOf(type);
+        const root = rootOf(target);
+        const id = this.lookupId(target, given);
+        if (id === NO_NODE) {
+            return undefined;
+        }
         for (let attempt = 1; ; attempt++) {
             const found = await this.loadRow(type, id);
             if (found === undefined) {
@@ -524,6 +591,8 @@ export class StatelessGraphObjectManager {
             }
             const loaded = found.object;
             const before = ObjectUtils.deepCopy(loaded);
+            // The root as loaded keeps its load's record, which a change that returns a copy is saved by (#811, #815).
+            keepLoadRecord(rootObjectOf(target, before), rootObjectOf(target, loaded));
             const changed = ((await change(loaded)) ?? loaded) as T;
             // The root's properties as the load read them, which the save compares a packed field with.
             const loadedProperties = (target.kind === 'GRAPH_VIEW' ? found.row?.root?.props : found.row?.props) ?? {};
@@ -531,7 +600,13 @@ export class StatelessGraphObjectManager {
             try {
                 return await this.write(changed, options, false);
             } catch (failure) {
-                if (!(failure instanceof StaleObjectException) || failure.id !== id || attempt >= attempts) {
+                // By value (see readBackKey): the save's id is the loaded object's, another Date than a Date id given,
+                // or the text an id given as text is.
+                if (
+                    !(failure instanceof StaleObjectException) ||
+                    readBackKey(failure.id, root) !== readBackKey(id, root) ||
+                    attempt >= attempts
+                ) {
                     throw failure;
                 }
                 if (failure.deleted) {
@@ -546,13 +621,8 @@ export class StatelessGraphObjectManager {
      * It never makes a node, is not checked against a stamp, and hands none back: a node it changed has a new stamp,
      * so an object loaded before is refused when saved. On a view, the fields are its root's.
      */
-    async patch<T>(type: ClassRef<T>, id: unknown, options: PatchOptions<T>): Promise<PatchResult> {
+    async patch<T>(type: ClassRef<T>, given: unknown, options: PatchOptions<T>): Promise<PatchResult> {
         const target = this.modelOf(type);
-        const filter = this.condition(
-            target,
-            await this.lookups(options.where, target, loweredWhere),
-            options.bindings
-        );
         const root = target.kind === 'GRAPH_VIEW' ? target.model.root : target.model;
         const set: Record<string, any> = {};
         const named = [...Object.keys(options.set ?? {}), ...(options.clear ?? [])];
@@ -563,6 +633,17 @@ export class StatelessGraphObjectManager {
                 root.jsonPacked.has(field)
             );
         }
+        // After the fields are checked, so a patch no store takes is refused whatever its id finds.
+        const id = this.lookupId(target, given);
+        if (id === NO_NODE) {
+            // A null id, or text that is no value of the id's type, finds no node (#773): nothing is run.
+            return { found: false, applied: false, changed: false };
+        }
+        const filter = await this.condition(
+            target,
+            await this.lookups(options.where, target, loweredWhere),
+            options.bindings
+        );
         const statement = this.backend.patchOne(root, filter.where);
         const split = splitVectors(root, set);
         return this.whenUncontended(async () =>
@@ -615,22 +696,33 @@ export class StatelessGraphObjectManager {
                         root.nodeLabels?.field !== field
                 )
             );
-            return { id, ...splitVectors(root, propsOf(root, fields, [], options.nullPolicy === NullPolicy.CLEAR)) };
+            // A field unchanged since a SQL store's load written as the store held it, as a save writes it (#811).
+            const held = isSqlBackend(this.backend) ? heldTagsOf(fragment) : undefined;
+            return {
+                id,
+                // The id as a save binds it: unchanged since the load, the tag the store held it as (#815).
+                bound: held ? boundIdOf(root, fragment, held) : id,
+                ...splitVectors(root, propsOf(root, fields, [], options.nullPolicy === NullPolicy.CLEAR, held))
+            };
         });
-        const ids = rows.map((it) => it.id);
-        if (new Set(ids).size !== ids.length) {
+        // Each id by its value (see exactKey): a Date is one id by its time, and an id held as loaded by its tag.
+        const ids = rows.map((it) => it.bound);
+        if (new Set(ids.map(exactKey)).size !== ids.length) {
             throw new DrivineError('patchAll takes each id once.');
         }
         // In order of id, so that two calls over the same nodes take their locks in the same order.
         const sorted = [...rows].sort((a, b) => inOrder(String(a.id), String(b.id)));
-        const results = new Map<any, PatchResult>();
+        const results = new HandedBack<PatchResult>(root);
+        // Each statement bound before the first runs: one a SQL store refuses (a NaN) is refused with none written.
+        const statements: QuerySpecification<PatchResult & { id: any }>[] = [];
         for (let start = 0; start < sorted.length; start += PATCH_ROWS) {
-            const chunk = sorted.slice(start, start + PATCH_ROWS);
-            const found = await this.whenUncontended(async () =>
-                this.persistenceManager.query<PatchResult & { id: any }>(
-                    this.backend.patchMany(root).spec({ rows: chunk })
-                )
-            );
+            const rows = sorted
+                .slice(start, start + PATCH_ROWS)
+                .map(({ bound, ...row }: (typeof sorted)[number]) => ({ ...row, id: bound }));
+            statements.push(this.backend.patchMany(root).spec({ rows }));
+        }
+        for (const statement of statements) {
+            const found = await this.whenUncontended(async () => this.persistenceManager.query(statement));
             found.forEach((it) => results.set(it.id, { found: it.found, applied: it.found, changed: it.changed }));
         }
         return ids.map((id) => results.get(id)!);
@@ -716,11 +808,15 @@ export class StatelessGraphObjectManager {
      */
     async delete<T>(
         type: ClassRef<T>,
-        id: unknown,
+        given: unknown,
         options: { where?: string | WhereFn<T>; bindings?: Record<string, any>; cascade?: CascadeType } = {}
     ): Promise<number> {
         const target = this.modelOf(type);
-        const filter = this.condition(target, options.where, options.bindings);
+        const id = this.lookupId(target, given);
+        if (id === NO_NODE) {
+            return 0;
+        }
+        const filter = await this.condition(target, options.where, options.bindings);
         const statement = this.backend.delete(target, filter.where, options.cascade);
         const bindings = { ...filter.bindings, id };
         if (options.cascade === CascadeType.DELETE_ALL || options.cascade === CascadeType.DELETE_ORPHAN) {
@@ -740,7 +836,11 @@ export class StatelessGraphObjectManager {
     ): Promise<number> {
         const target = this.modelOf(type);
         const where = await this.lookups(given, target);
-        const filter = filterOnly(where, bindings, target, this.backend, 'delete', await this.filterIndexes(where));
+        const indexed = await this.filterIndexes(where);
+        const filter = await this.casingChecked(
+            (casingStored) => filterOnly(where, bindings, target, this.backend, 'delete', indexed, casingStored),
+            (it) => it.query?.callsStoredCasing
+        );
         return this.persistenceManager.getOne<number>(
             this.backend.deleteAll(target, filter.where, filter.tested).spec(filter.bindings)
         );
@@ -760,6 +860,15 @@ export class StatelessGraphObjectManager {
         return rows[0];
     }
 
+    /**
+     * What the store's catalog records of the vector index over the label's property, where the shared module plans the
+     * search over it (SQLite): its size, and its side table where the record names one.
+     */
+    private async vectorIndex(label: string, property: string): Promise<VectorIndex | undefined> {
+        const lookup = this.backend.vectorIndex?.(label, property);
+        return lookup && lookup.found(await this.persistenceManager.query<any>(lookup.statement.spec()));
+    }
+
     /** What the store's catalog records of the full-text index over the label's properties, where it keeps a record. */
     private async fullTextIndex(label: string, properties: string[]): Promise<SearchIndex | undefined> {
         const lookup = this.backend.fullTextIndex?.(label, properties);
@@ -769,10 +878,14 @@ export class StatelessGraphObjectManager {
     /** The object with the id, and the row it was mapped from; undefined when there is none. */
     private async loadRow<T>(
         type: ClassRef<T>,
-        id: unknown,
+        given: unknown,
         depth?: LoadOptions['depth']
     ): Promise<{ object: T; row: any } | undefined> {
         const target = this.modelOf(type);
+        const id = this.lookupId(target, given);
+        if (id === NO_NODE) {
+            return undefined;
+        }
         const statement =
             target.kind === 'GRAPH_VIEW'
                 ? this.backend.loadView(target.model, depth)
@@ -789,6 +902,14 @@ export class StatelessGraphObjectManager {
                 ? this.mapper.view<T>(target.model, rows[0])
                 : this.mapper.fragment<T>(target.model, rows[0]);
         return { object, row: rows[0] };
+    }
+
+    /**
+     * The id a lookup of the target's root by `given` binds: read as the `@NodeId` field's type, on every store, and
+     * NO_NODE where no node can have it, for which no statement is run (see NodeIds).
+     */
+    private lookupId(target: TargetModel, given: unknown): unknown {
+        return lookupId(this.backend, target.kind === 'GRAPH_VIEW' ? target.model.root : target.model, given);
     }
 
     /**
@@ -819,16 +940,59 @@ export class StatelessGraphObjectManager {
         }
     }
 
-    /** A condition as Cypher over the root, `n`, with its values: written from the class's references, or as given. */
-    private condition<T>(
+    /**
+     * A condition as Cypher over the root, `n`, with its values: written from the class's references, with the casing
+     * written out where the session may not call the graph's functions of casing (see {@link casingChecked}), or as given.
+     */
+    private async condition<T>(
         target: TargetModel,
         where: string | WhereFn<T> | undefined,
         bindings: Record<string, any> = {}
-    ): { where?: string; bindings: Record<string, any> } {
+    ): Promise<{ where?: string; bindings: Record<string, any> }> {
         if (typeof where !== 'function') {
-            return { where: written(this.backend, where), bindings };
+            return { where: written(this.backend, where, bindings), bindings };
         }
-        return this.backend.renderWhere(where, target);
+        return this.casingChecked(
+            (casingStored) => this.backend.renderWhere(where, target, casingStored),
+            (it) => it.callsStoredCasing
+        );
+    }
+
+    /**
+     * What `render` gives, a filter of the query DSL as the backend writes it: rendered again with `casingStored` false
+     * where its terms call the graph's functions of casing (`calls`), which `toLower()` and `toUpper()` call on Oracle, and
+     * the session may not call them, so they write the casing out, as a Cypher statement is compiled again, and the
+     * lookups that ignore case aren't refused (drivine-cypher-spec#919). Asked only of a filter that calls them, as
+     * drivine4j's `OracleSelect` asks of a fragment that calls them.
+     */
+    private async casingChecked<R>(
+        render: (casingStored: boolean) => R,
+        calls: (rendered: R) => boolean | undefined
+    ): Promise<R> {
+        const rendered = render(true);
+        if (!calls(rendered) || (await this.casingCallable())) {
+            return rendered;
+        }
+        return render(false);
+    }
+
+    /**
+     * Whether a session of this manager's may call the Oracle graph's functions of casing, asked on a schema connection
+     * (see SchemaExecutor's casingStored): true once found so, as OracleStoredFunctions remembers it, and true where the
+     * store is not Oracle, or the manager has no connection of its own to ask on.
+     */
+    private async casingCallable(): Promise<boolean> {
+        if (this.casingFound || !(this.backend instanceof OracleBackend)) {
+            return true;
+        }
+        let executor: SchemaExecutor;
+        try {
+            executor = this.schemaExecutor();
+        } catch {
+            return true;
+        }
+        this.casingFound = await executor.casingStored(this.backend.graph.name);
+        return this.casingFound;
     }
 
     /**
@@ -862,7 +1026,9 @@ export class StatelessGraphObjectManager {
             throw new DrivineError(`The ${name} given as from has no root fragment.`);
         }
         const [loadedId, id] = [loadedRoot[model.nodeIdField!], root[model.nodeIdField!]];
-        if (String(loadedId) !== String(id)) {
+        // By value (see readBackKey): a Date id may be given as its text, as a copy may hold it, and a Date's String has no
+        // milliseconds.
+        if (String(readBackKey(loadedId, model)) !== String(readBackKey(id, model))) {
             throw new DrivineError(
                 `from is the ${name} '${String(loadedId)}', and the object saved '${String(id)}'. Give the object as ` +
                     `it was loaded.`
@@ -899,7 +1065,9 @@ export class StatelessGraphObjectManager {
             target.kind === 'GRAPH_VIEW'
                 ? [before[target.model.rootField], changed[target.model.rootField]]
                 : [before, changed];
-        if (rootAfter?.[root.nodeIdField!] !== rootBefore[root.nodeIdField!]) {
+        // By value (see readBackKey): the copy taken before the change holds a Date id as another Date, and a change may
+        // give it as its text.
+        if (readBackKey(rootAfter?.[root.nodeIdField!], root) !== readBackKey(rootBefore[root.nodeIdField!], root)) {
             throw new DrivineError(
                 `An update of ${root.type.name} '${rootBefore[root.nodeIdField!]}' can't give it another id.`
             );
@@ -1012,10 +1180,18 @@ export class StatelessGraphObjectManager {
             if (!group.model.stampField) {
                 return;
             }
-            const found = new Map(result.groups[i].before.map((it) => [it.id, it.stamp]));
-            const now = new Map(result.groups[i].after.map((it) => [it.id, it.stamp]));
+            // Each id as it was given, or as the batch reads it back (see HandedBack), so a Date or bigint id matches
+            // its node's.
+            const found = new HandedBack(
+                group.model,
+                result.groups[i].before.map((it) => [it.id, it.stamp])
+            );
+            const now = new HandedBack(
+                group.model,
+                result.groups[i].after.map((it) => [it.id, it.stamp])
+            );
             for (const object of group.objects) {
-                const id = object[group.model.nodeIdField!];
+                const id = this.handedId(group.model, object);
                 object[group.model.stampField] = Stamps.handedBack(
                     object[group.model.stampField],
                     found.get(id) ?? '',
@@ -1040,8 +1216,12 @@ export class StatelessGraphObjectManager {
         if (!reads || rootObject?.[root.nodeIdField!] == null) {
             return options;
         }
+        // Read by the id the save will find the node by: on a SQL store, the tag an unchanged id was loaded from (#815).
+        const id = isSqlBackend(this.backend)
+            ? boundIdOf(root, rootObject, loadRecordOf(rootObject, options))
+            : rootObject[root.nodeIdField!];
         const held = await this.persistenceManager.query<Record<string, any>>(
-            this.backend.heldProperties(root).spec({ id: rootObject[root.nodeIdField!] })
+            this.backend.heldProperties(root).spec({ id })
         );
         return { ...options, heldProperties: held[0] ?? {} };
     }
@@ -1056,7 +1236,7 @@ export class StatelessGraphObjectManager {
                 const grammar = this.schemaGrammar();
                 const executor = this.schemaExecutor();
                 this.lowerCopyCatalog = new LowerCopyCatalog(
-                    async (statement, bindings) => executor.run(statement, bindings),
+                    async (statement, bindings, casingInline) => executor.run(statement, bindings, false, casingInline),
                     grammar.lowerCopies ?? CYPHER_LOWER_COPIES,
                     async () => this.storeIdentity()
                 );
@@ -1153,12 +1333,18 @@ export class StatelessGraphObjectManager {
                       } to search.`
             );
         }
-        if (!Number.isInteger(options.topK) || options.topK < 1) {
-            throw new DrivineError('topK must be a whole number of at least 1.');
+        // A whole number too large for a JS number to hold exactly is written as one it can, or in exponent form, as a
+        // full-text search's topK is checked.
+        if (!Number.isSafeInteger(options.topK) || options.topK < 1) {
+            throw new DrivineError('topK must be a whole number from 1 to Number.MAX_SAFE_INTEGER.');
         }
-        if (options.searchK !== undefined && (!Number.isInteger(options.searchK) || options.searchK < options.topK)) {
+        if (
+            options.searchK !== undefined &&
+            (!Number.isSafeInteger(options.searchK) || options.searchK < options.topK)
+        ) {
             throw new DrivineError(
-                `searchK must be a whole number of at least topK (${options.topK}): a narrower search only loses hits.`
+                `searchK must be a whole number from topK (${options.topK}) to Number.MAX_SAFE_INTEGER: a narrower ` +
+                    'search only loses hits.'
             );
         }
         return chosen[1];
@@ -1252,10 +1438,18 @@ export class StatelessGraphObjectManager {
     private handBackRelated(object: any, statement: SaveStatement, result: SaveResult): void {
         statement.stampedModels.forEach((model, index) => {
             const { before, after }: SaveResult['related'][number] = result.related[index];
-            const found = new Map(before.map((it) => [it.id, it.stamp]));
-            const now = new Map(after.map((it) => [it.id, it.stamp]));
+            // Each id as it was given, or as the save reads it back (see HandedBack), so a Date or bigint id matches
+            // its node's.
+            const found = new HandedBack(
+                model,
+                before.map((it) => [it.id, it.stamp])
+            );
+            const now = new HandedBack(
+                model,
+                after.map((it) => [it.id, it.stamp])
+            );
             for (const node of this.nodesOf(object, model)) {
-                const id = node[model.nodeIdField!];
+                const id = this.handedId(model, node);
                 if (now.has(id)) {
                     node[model.stampField!] = Stamps.handedBack(
                         node[model.stampField!],
@@ -1265,6 +1459,16 @@ export class StatelessGraphObjectManager {
                 }
             }
         });
+    }
+
+    /**
+     * The id a save handed `node`'s stamp back under: on a SQL store the id as the save bound it (see boundIdOf), so a
+     * node whose id is held as a date and one whose id is the date's text, both loaded as that text, are each handed
+     * their own (#815).
+     */
+    private handedId(model: FragmentModel, node: any): any {
+        const id = node[model.nodeIdField!];
+        return id != null && isSqlBackend(this.backend) ? boundIdOf(model, node) : id;
     }
 
     /** The instances of a fragment class the object holds, at any depth, the root included. */
@@ -1285,7 +1489,10 @@ export class StatelessGraphObjectManager {
 
     private async staleObject(statement: SaveStatement): Promise<StaleObjectException> {
         const id = statement.bindings.root.id;
-        const found = await this.persistenceManager.query<string>(this.backend.foundStamp(statement.root).spec({ id }));
+        // Read by the id the save found the node by: on a SQL store, the tag an unchanged id was loaded from (#815).
+        const found = await this.persistenceManager.query<string>(
+            this.backend.foundStamp(statement.root).spec({ id: statement.rootIdBound ?? id })
+        );
         return new StaleObjectException(
             statement.root.type,
             id,
@@ -1295,7 +1502,14 @@ export class StatelessGraphObjectManager {
         );
     }
 
+    /** The model of the class an operation names, which is then used on this manager's database (#858). */
     private modelOf(ref: ClassRef): TargetModel {
+        const target = this.targetOf(ref);
+        this.used(target);
+        return target;
+    }
+
+    private targetOf(ref: ClassRef): TargetModel {
         // The registry models a class as one it can construct; an abstract one is loaded as its subtypes.
         const type = ref as ClassType;
         switch (this.registry.kindOf(type)) {
@@ -1307,6 +1521,11 @@ export class StatelessGraphObjectManager {
                 throw new DrivineError(`${ref.name} is not a @NodeFragment or @GraphView.`);
         }
     }
+
+    /** `target` is used on this manager's database: NodeIdIndexCheck checks the fragments it reads and writes there (#858). */
+    private used(target: TargetModel): void {
+        NodeIdIndexCheck.used(this.database, target);
+    }
 }
 
 /** The ids of the nodes a relationship field's value leads to. */
@@ -1317,6 +1536,12 @@ function relatedIds(rel: RelationshipModel, value: any): any[] {
     return [value ?? []].flat().map((item: any) => {
         const node = related.kind === 'RELATIONSHIP_FRAGMENT' ? item?.[related.model.targetField] : item;
         const fragment = into.kind === 'GRAPH_VIEW' ? node?.[into.model.rootField] : node;
-        return fragment?.[root.nodeIdField!];
+        // By value (see readBackKey): a loaded Date id is another Date, or the text a related object was given.
+        return readBackKey(fragment?.[root.nodeIdField!], root);
     });
+}
+
+/** The root of an object of the target: a view's root, or the fragment itself. */
+function rootObjectOf(target: TargetModel, object: any): any {
+    return target.kind === 'GRAPH_VIEW' ? object?.[target.model.rootField] : object;
 }

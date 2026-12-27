@@ -5,9 +5,11 @@ import { GraphStatement } from '@/backend/GraphStatement';
 import { FoundStamp } from '@/backend/postgres/FoundStamp';
 import { absent, present, storedKey, withoutKey } from '@/backend/postgres/PostgresSaveBuilder';
 import { PostgresWriteStatement, WriteFunction } from '@/backend/postgres/PostgresWriteStatement';
-import { idOf, objectProps } from '@/backend/SaveStatementBuilder';
+import { boundIdOf, objectProps } from '@/backend/SaveStatementBuilder';
+import { DSL_ROW } from '@/backend/sql/FragmentQueryRenderer';
 import { sqlText } from '@/backend/sql/SqlGraph';
 import { WritePlan } from '@/backend/sql/WritePlan';
+import { HeldAsLoaded } from '@/cypher/ValueLayout';
 import { DrivineError } from '@/DrivineError';
 import { RelateMode } from '@/manager/NodeRef';
 import { SaveOptions } from '@/manager/SaveOptions';
@@ -29,7 +31,7 @@ export class PostgresWrites {
 
     /**
      * Writes `$set` (a merge patch, `$vectors` beside it) to the node with id `$id`, if it meets `where`, a condition
-     * over its row `n`: `{found, applied, changed}`.
+     * over its row (see `meeting`): `{found, applied, changed}`.
      */
     patchOne(model: FragmentModel, where?: string): GraphStatement {
         const key = idProperty(model, "it can't be patched by id");
@@ -41,7 +43,8 @@ export class PostgresWrites {
                 const values = { ...bound.set, ...bound.vectors };
                 plan.patch(
                     plan.shape(model.labels, key),
-                    storedKey(bound.id),
+                    storedKey(bound.id, this.graph.store),
+                    bound.id,
                     '0',
                     present(values),
                     absent(values),
@@ -73,7 +76,15 @@ export class PostgresWrites {
                 const shape = plan.shape(model.labels, key);
                 (bound.rows as any[]).forEach((row, i) => {
                     const values = { ...row.props, ...row.vectors };
-                    plan.patch(shape, storedKey(row.id), String(i), present(values), absent(values), model.lowerCopied);
+                    plan.patch(
+                        shape,
+                        storedKey(row.id, this.graph.store),
+                        row.id,
+                        String(i),
+                        present(values),
+                        absent(values),
+                        model.lowerCopied
+                    );
                 });
                 return { plan };
             },
@@ -100,15 +111,17 @@ export class PostgresWrites {
             const key = idProperty(group.model, "it can't be saved: a save merges on the id");
             const shape = plan.shape(group.model.labels, key);
             group.objects.forEach((object) => {
-                const id = idOf(group.model, object);
-                const props = withoutKey(objectProps(group.model, object, options), key);
+                const props = withoutKey(objectProps(group.model, object, options, true), key);
                 const index = String(handed.size);
-                handed.set(index, { group: g, id });
+                // Found, keyed and handed back by the id as the save binds it, the tag it was loaded from while
+                // unchanged (#815).
+                const bound = boundIdOf(group.model, object);
+                handed.set(index, { group: g, id: bound });
                 plan.node(
                     shape,
                     key,
-                    id,
-                    storedKey(id),
+                    bound,
+                    storedKey(bound, this.graph.store),
                     [...new Set(group.model.labels)],
                     { set: present(props), unset: absent(props), lower: group.model.lowerCopied },
                     index
@@ -176,31 +189,41 @@ export class PostgresWrites {
         const key = idProperty(node.model, "a node of it can't be referred to by id");
         return plan.ref(
             plan.shape([...new Set([...node.model.labels, ...(node.labels ?? [])])], key),
-            storedKey(node.id)
+            storedKey(node.id, this.graph.store),
+            node.id
         );
     }
 
     /**
-     * The query a patch step asks of the node it found, by its `nid`, the function's `$1`: whether its row `n` meets
-     * `where`. The function runs it on its own, where no value can be bound, so each value `where` names is written in.
+     * The query a patch step asks of the node it found, by its `nid`, the function's `$1`: whether its row `n_`, the row
+     * the query DSL's fragments read (see DSL_ROW), meets `where`. The function runs it
+     * on its own, where no value can be bound, so each value `where` names is written in. A name within a quoted text, as
+     * the path of a property whose name begins with `$` is (`'$."$$id"'`), is the text's, not a value's.
      */
     private meeting(where: string, bound: Record<string, any>): string {
         const names = Object.keys(bound).sort((a, b) => b.length - a.length);
-        const written = where.replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, (match, name: string) =>
-            names.includes(name) ? literal(bound[name]) : match
+        const written = where.replace(/'(?:[^']|'')*'|\$([A-Za-z_][A-Za-z0-9_]*)/g, (match, name?: string) =>
+            name !== undefined && names.includes(name) ? literal(bound[name], this.graph.store) : match
         );
-        return `SELECT COUNT(*) FROM ${this.graph.nodes} n WHERE n.nid = $1 AND (${written})`;
+        return `SELECT COUNT(*) FROM ${this.graph.nodes} ${DSL_ROW} WHERE ${DSL_ROW}.nid = $1 AND (${written})`;
     }
 }
 
 /**
- * A value written into a statement as a literal, as a driver would bind it: a number as itself, anything else as text,
- * which Postgres reads as the type the statement wants there, as it reads a value bound without a type. A number is
- * written in parentheses, so a negative one after a minus is not read as the start of a comment.
+ * A value written into a statement as a literal, as `store`'s driver would bind it: a number as itself, a boolean as
+ * 1 or 0 on SQLite and as its text on Postgres, anything else as text, which Postgres reads as the type the statement
+ * wants there, as it reads a value bound without a type. A number is written in parentheses, so a negative one after a
+ * minus is not read as the start of a comment.
  */
-function literal(value: unknown): string {
+function literal(given: unknown, store: WriteFunction['store']): string {
+    // An id held as loaded (see boundIdOf) is named by its value, as a where compares it.
+    const value = given instanceof HeldAsLoaded ? given.value : given;
     if (value === null || value === undefined) {
         return 'NULL';
+    }
+    if (typeof value === 'boolean') {
+        // As the store's driver binds it, so SQL over `n.props` reads it in a patch as in a load: SQLite's binds 1 or 0.
+        return store === 'sqlite' ? (value ? '1' : '0') : `'${value}'`;
     }
     if (typeof value === 'number' || typeof value === 'bigint') {
         return `(${String(value)})`;

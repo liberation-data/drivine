@@ -78,8 +78,8 @@ export function rawProperty(store: SqlStore, property: string, as: 'TEXT' | 'NUM
 
 /**
  * The statement that reads the properties of the one node carrying `scope`, as the store holds them: a row of one
- * column, `props`. Oracle's are re-encoded, as the thin driver can't read a document updated in place
- * (oracle/node-oracledb#1796).
+ * column, `props`. Oracle's are re-encoded, as the thin driver couldn't read a document updated in place before
+ * node-oracledb 26.1.0 (oracle/node-oracledb#1796).
  */
 export function rawProps(store: SqlStore, scope: string): string {
     if (store.type === DatabaseType.SQLITE) {

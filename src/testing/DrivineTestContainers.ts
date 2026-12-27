@@ -34,8 +34,13 @@ export const TEST_CONTAINER_USER = 'drivine';
 /** At least eight characters, which Neo4j wants. */
 export const TEST_CONTAINER_PASSWORD = 'drivine-test';
 
+/**
+ * Neo4j 2026.11.0, whose answers the Cypher spec gives since v0.69.0: a float divided or taken `%` by an integer zero,
+ * `toString()` of a list of one kind and a duration's field that is NaN, among others (drivine-cypher-spec#899).
+ * `NEO4J_TEST_IMAGE` picks another, `neo4j:latest` among them.
+ */
 const NEO4J: TestContainerSpec = {
-    image: 'neo4j:latest',
+    image: 'neo4j:2026.11.0',
     port: 7687,
     container: (image) =>
         new GenericContainer(image)
@@ -89,8 +94,17 @@ const POSTGRES: TestContainerSpec = {
     })
 };
 
+/**
+ * Oracle's image, pinned by its digest to the 23-faststart build from before 2026-11-17. The build republished under
+ * that tag then (23.26.4) crashes its server mid-statement (ORA-03113), and refuses a text past 32 KB compared on
+ * several rows (ORA-40180, liberation-data/drivine#909). Its OSON version 2, which node-oracledb before 26.1.0 couldn't
+ * read (NJS-126), no longer holds it back (liberation-data/drivine#908). Unpin it, back to
+ * `gvenzl/oracle-free:23-faststart`, when neither holds it back. drivine-python pins the same digest.
+ */
+const ORACLE_IMAGE = 'gvenzl/oracle-free@sha256:33322969a450d72c507b08d7f690d9e1d9b60aebaebc35a75b7c0b8ab4baac77';
+
 const ORACLE: TestContainerSpec = {
-    image: 'gvenzl/oracle-free:23-faststart',
+    image: ORACLE_IMAGE,
     port: 1521,
     // The listener is up before the pluggable database is open and the user made in it.
     container: (image) =>
@@ -136,10 +150,11 @@ const TYPE_KEY = /^(?:(.+)_)?DATABASE_TYPE$/;
  * `USE_LOCAL_ORACLE`) starts no container for that type and leaves its datasources as they are, to work against an
  * instance of your own. `<TYPE>_TEST_IMAGE` picks another image.
  *
- * Neo4j, Memgraph and FalkorDB run their `latest` images, as drivine4j's containers do, so a new engine release reaches
- * your tests as soon as it is out. Pin one with `<TYPE>_TEST_IMAGE` to hold it back. An image of a moving tag, such as
- * `latest`, is pulled each time a container starts ({@link movingTag}), and each container's log says the image's digest,
- * or its local id where it has none.
+ * Memgraph and FalkorDB run their `latest` images, as drivine4j's containers do, so a new engine release reaches your
+ * tests as soon as it is out. Neo4j runs 2026.11.0, the release the Cypher spec's answers are Neo4j's of. Pin one with
+ * `<TYPE>_TEST_IMAGE` to hold it back, or `NEO4J_TEST_IMAGE=neo4j:latest` for the newest Neo4j. An image of a moving
+ * tag, such as `latest`, is pulled each time a container starts ({@link movingTag}), and each container's log says the
+ * image's digest, or its local id where it has none.
  */
 export class DrivineTestContainers {
     private static readonly logger = new DrivineLogger(DrivineTestContainers.name);

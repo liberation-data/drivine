@@ -1,157 +1,11 @@
+import { DrivineError } from '@/DrivineError';
 import { DrivineLogger } from '@/logger/DrivineLogger';
-
-/**
- * The code of `1`: an ISO text whose first character's code is below it starts with `-` or `0`, as one with a year BC
- * does, so the graph's `era` function rewrites it, and reads any other, an ordinary date, as it is.
- */
-const BC_BELOW = 49;
+import { storeStatements } from '@/backend/StoreStatements';
 
 /** What a session's check needs of a connection: node-oracledb's `execute`. */
 export interface Executes {
     execute(sql: string): Promise<unknown>;
 }
-
-/** The function the store keeps beside the graph `graph`'s tables that compares two values that may hold a null. */
-export function nullsEqualName(graph: string): string {
-    return `${graph}_nulls_equal`;
-}
-
-/**
- * The function `name`, which compares two JSON values as Cypher compares values that may hold a null: 1 where they are
- * equal, 0 where they differ, and null where a pair of their items holds a null and no pair differs. It walks the two
- * together with `JSON_ELEMENT_T`, list item by list item and map key by map key, at any depth. A query declares it with
- * `WITH FUNCTION` where the store has none (see the shared compiler's `OracleCypherCompiler.nullsEqual`); the store
- * keeps it, made with the graph, as `CREATE OR REPLACE` of the same text (see `OracleGraph.functions`).
- *
- * The store's copy is part of the store layout the three Drivine libraries share (see AGENTS.md): it is
- * `CREATE OR REPLACE ` and this text with `name` as {@link nullsEqualName} gives it, the graph's name as written and then
- * `_nulls_equal`, its lines joined by `\n` with no newline after the last (the `//` comment below is not in it).
- * The shared compiler's `OracleCypherCompiler.nullsEqualFunction` is the reference: changing a byte of it changes the
- * layout for all three, so it changes in all three together.
- */
-export function nullsEqualFunction(name: string): string {
-    return [
-        `FUNCTION ${name}(cy_x JSON, cy_y JSON) RETURN NUMBER IS`,
-        '    FUNCTION eq(a JSON_ELEMENT_T, b JSON_ELEMENT_T) RETURN NUMBER IS',
-        '        r NUMBER := 1;',
-        '        e NUMBER;',
-        '        la JSON_ARRAY_T;',
-        '        lb JSON_ARRAY_T;',
-        '        oa JSON_OBJECT_T;',
-        '        ob JSON_OBJECT_T;',
-        '        ks JSON_KEY_LIST;',
-        '        too_long EXCEPTION;',
-        '        PRAGMA EXCEPTION_INIT(too_long, -40478);',
-        '    BEGIN',
-        '        IF a.is_Null OR b.is_Null THEN RETURN NULL; END IF;',
-        '        IF a.is_Array AND b.is_Array THEN',
-        '            la := TREAT(a AS JSON_ARRAY_T);',
-        '            lb := TREAT(b AS JSON_ARRAY_T);',
-        '            IF la.get_Size <> lb.get_Size THEN RETURN 0; END IF;',
-        '            FOR i IN 0 .. la.get_Size - 1 LOOP',
-        '                e := eq(la.get(i), lb.get(i));',
-        '                IF e = 0 THEN RETURN 0; END IF;',
-        '                IF e IS NULL THEN r := NULL; END IF;',
-        '            END LOOP;',
-        '            RETURN r;',
-        '        END IF;',
-        '        IF a.is_Object AND b.is_Object THEN',
-        '            oa := TREAT(a AS JSON_OBJECT_T);',
-        '            ob := TREAT(b AS JSON_OBJECT_T);',
-        '            IF oa.get_Size <> ob.get_Size THEN RETURN 0; END IF;',
-        '            ks := oa.get_Keys;',
-        '            FOR i IN 1 .. ks.COUNT LOOP',
-        '                IF NOT ob.has(ks(i)) THEN RETURN 0; END IF;',
-        '                e := eq(oa.get(ks(i)), ob.get(ks(i)));',
-        '                IF e = 0 THEN RETURN 0; END IF;',
-        '                IF e IS NULL THEN r := NULL; END IF;',
-        '            END LOOP;',
-        '            RETURN r;',
-        '        END IF;',
-        '        IF a.is_Number AND b.is_Number THEN RETURN CASE WHEN a.to_Number = b.to_Number THEN 1 ELSE 0 END; END IF;',
-        // As VARCHAR2s, three times as fast as CLOBs; as CLOBs where one is past 32 KB, which to_String raises on
-        // (ORA-40478).
-        '        IF a.is_String AND b.is_String THEN',
-        '            BEGIN',
-        '                RETURN CASE WHEN a.to_String = b.to_String THEN 1 ELSE 0 END;',
-        '            EXCEPTION WHEN too_long THEN',
-        '                RETURN CASE WHEN DBMS_LOB.COMPARE(a.to_Clob, b.to_Clob) = 0 THEN 1 ELSE 0 END;',
-        '            END;',
-        '        END IF;',
-        '        IF a.is_Boolean AND b.is_Boolean THEN RETURN CASE WHEN a.to_Boolean = b.to_Boolean THEN 1 ELSE 0 END; END IF;',
-        '        RETURN 0;',
-        '    END;',
-        'BEGIN',
-        '    RETURN eq(JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_x RETURNING CLOB)), JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_y RETURNING CLOB)));',
-        'END;'
-    ].join('\n');
-}
-
-/** The function the store keeps beside the graph `graph`'s tables that renumbers the year of an ISO text as Oracle does: see {@link eraFunction}. */
-export function eraName(graph: string): string {
-    return `${graph}_era`;
-}
-
-/** The function the store keeps beside the graph `graph`'s tables that renumbers the year Oracle writes as ISO 8601 does: see {@link eraDateFunction}. */
-export function eraDateName(graph: string): string {
-    return `${graph}_era_date`;
-}
-
-/**
- * The function `name`, which gives the ISO 8601 text `t` of a date or a moment whose year may be BC as Oracle numbers
- * that year, with no year 0: the year `0000` (1 BC) as `-0001`, and `-0044` (45 BC) as `-0045`. Any other text, and
- * null, it gives as it is. A text whose first character's code is below {@link BC_BELOW} starts with `-` or `0`, as one
- * with a year BC does. See `OracleTemporalSql.era`, which calls it where the store keeps it: the text is written once,
- * where the test and the regular expression it stands for wrote it four times, and Oracle's hard parse of a statement
- * grows with each copy (liberation-data/drivine#572).
- *
- * The store's copy is part of the store layout the three Drivine libraries share (see AGENTS.md), as
- * {@link nullsEqualFunction}'s is: it is `CREATE OR REPLACE ` and this text with `name` as {@link eraName} gives it,
- * the graph's name as written and then `_era`, its lines joined by `\n` with no newline after the last. The shared
- * compiler's `OracleCypherCompiler.eraFunction` is the reference: changing a byte of it changes the layout for all
- * three, so it changes in all three together.
- */
-export function eraFunction(name: string): string {
-    return [
-        `FUNCTION ${name}(t VARCHAR2) RETURN VARCHAR2 DETERMINISTIC IS`,
-        'BEGIN',
-        `    IF ASCII(t) < ${BC_BELOW} THEN`,
-        "        RETURN REGEXP_REPLACE(t, '^(-[0-9]{4}|0000)', TO_CHAR(TO_NUMBER(REGEXP_SUBSTR(t, '^-?[0-9]{4}')) - 1, 'FM0000'));",
-        '    END IF;',
-        '    RETURN t;',
-        'END;'
-    ].join('\n');
-}
-
-/**
- * The function `name`, which gives the text `t` that `LTRIM(TO_CHAR(…, 'SYYYY-MM-DD…'))` writes of a timestamp, its
- * year numbered as ISO 8601 numbers it where it is BC: Oracle's `-0001` (1 BC) as `0000`, and `-0045` (45 BC) as
- * `-0044`. Any other text, and null, it gives as it is. See `OracleTemporalSql.date`, which calls it where the store
- * keeps it: the timestamp is written once, where the test and the regular expression it stands for wrote it three times.
- *
- * Part of the store layout, as {@link eraFunction} is: `CREATE OR REPLACE ` and this text with `name` as
- * {@link eraDateName} gives it, the graph's name as written and then `_era_date`. The shared
- * compiler's `OracleCypherCompiler.eraDateFunction` is the reference.
- */
-export function eraDateFunction(name: string): string {
-    return [
-        `FUNCTION ${name}(t VARCHAR2) RETURN VARCHAR2 DETERMINISTIC IS`,
-        'BEGIN',
-        "    IF SUBSTR(t, 1, 1) = '-' THEN",
-        "        RETURN TO_CHAR(TO_NUMBER(SUBSTR(t, 1, 5)) + 1, 'FM0000') || SUBSTR(t, 6);",
-        '    END IF;',
-        '    RETURN t;',
-        'END;'
-    ].join('\n');
-}
-
-/**
- * The errors calling a function there is none of gives: ORA-00904 where there is none, or none the session may call
- * (Oracle says the same of one it may not execute, and of a synonym for one that is gone), ORA-06575 where it is not
- * valid, and ORA-00942 or ORA-01031 where something it reads is not granted. Any other error, a connection lost among
- * them, is the statement's to report.
- */
-const NO_FUNCTION = new Set([904, 942, 1031, 6575]);
 
 /**
  * Whether a session may call the functions a graph's store keeps beside its tables (see `OracleGraph.functions`). A
@@ -180,27 +34,36 @@ export class OracleStoredFunctions {
     /** The function, and the database, user and graph, of each session that was said to have none. */
     private static readonly warned = new Set<string>();
 
+    /**
+     * Of a flag that gates several functions, the functions found missing when its probe failed, by the key of
+     * {@link absent}: what the warning and a refusal name.
+     */
+    private static readonly lacking = new Map<string, string[]>();
+
     /** Milliseconds, as `performance.now()` counts them: replaced by a test that lets {@link ABSENT_FOR_MS} pass. */
     static clock: () => number = () => performance.now();
 
     /**
-     * Whether `connection` may call the function the graph `graph` compares two values that may hold a null by. It
-     * calls the function: one another user's store keeps, read through a synonym, is called as the graph's tables are.
-     * A query that fails rolls back only itself, so a transaction open on `connection` is left as it was.
+     * Whether `connection` may call the function the graph `graph` compares two values that may hold a null by, and the
+     * function of a text's float, `<graph>_text_float`, which `toFloat()` of a text calls and the one flag gates
+     * (drivine-cypher-spec#624). It calls the functions: one another user's store keeps, read through a synonym, is
+     * called as the graph's tables are. A query that fails rolls back only itself, so a transaction open on
+     * `connection` is left as it was.
      *
      * @param database the database and the user the session is of, which with the graph keys what is remembered
      * @throws where calling it fails for any reason but there being no function it may call
      */
     static async nullsEqual(connection: Executes, database: string, graph: string): Promise<boolean> {
-        const name = nullsEqualName(graph);
         return this.asked(
             connection,
             database,
             graph,
-            name,
-            `SELECT ${name}(JSON('[1]'), JSON('[1]')) FROM DUAL`,
+            `${graph}_nulls_equal`,
+            probe(graph, 'nullsEqualStored'),
             'Until the graph is ensured by such a user, a Cypher statement that writes, or the step of a reduce(), ' +
-                'compares two lists or maps that hold a null and differ as JSON as false, where Cypher may give null.'
+                'compares two lists or maps that hold a null and differ as JSON as false, where Cypher may give null, ' +
+                "and reads a text in toFloat() that isn't a plain decimal, such as '1_000' or '0x10', as null.",
+            'nullsEqualStored'
         );
     }
 
@@ -215,16 +78,84 @@ export class OracleStoredFunctions {
      * @throws where calling them fails for any reason but there being no function it may call
      */
     static async era(connection: Executes, database: string, graph: string): Promise<boolean> {
-        const era = eraName(graph);
-        const eraDate = eraDateName(graph);
         return this.asked(
             connection,
             database,
             graph,
-            `${era} and ${eraDate}`,
-            `SELECT ${era}('0000-01-01'), ${eraDate}('-0001-01-01') FROM DUAL`,
+            `${graph}_era, ${graph}_era_date and ${graph}_temporal_key`,
+            probe(graph, 'eraStored'),
             'Until the graph is ensured by such a user, Oracle takes longer to plan a Cypher statement that reads or ' +
                 'writes a date or a moment whose year may be before 1000; it gives the same rows.'
+        );
+    }
+
+    /**
+     * Whether `connection` may call the function the graph `graph` works out `+`, `-`, `*` and `/` of a temporal value
+     * read from the store by, and the functions of a list's text, `<graph>_list_text`, and of a map's key in it,
+     * `<graph>_key_text`, which the one flag gates (drivine-cypher-spec#346, #966), as {@link nullsEqual} asks of its
+     * own: asked of apart, as a store made by a version before them has the others.
+     *
+     * @param database the database and the user the session is of, which with the graph keys what is remembered
+     * @throws where calling it fails for any reason but there being no function it may call
+     */
+    static async temporalArithmetic(connection: Executes, database: string, graph: string): Promise<boolean> {
+        return this.asked(
+            connection,
+            database,
+            graph,
+            `${graph}_temporal_arith`,
+            probe(graph, 'temporalArithmeticStored'),
+            "Until the graph is ensured by such a user, an order of the query DSL by arithmetic of a property's value " +
+                "is refused, and a Cypher statement works out temporal arithmetic and writes a list's text, " +
+                "toString()'s, where it reads them, which is longer to plan.",
+            'temporalArithmeticStored'
+        );
+    }
+
+    /**
+     * Whether `connection` may call the function the graph `graph` fails a statement by, with the compiler's message, as
+     * a row reaches a refusal (drivine-cypher-spec#400), as {@link nullsEqual} asks of its own. A store made before the
+     * module had it gains it when it is next ensured; until then such a statement fails by reading the message as a
+     * number, and Oracle's `ORA-01722` names only its first character. drivine4j's `OracleStoredFunctions.fail`.
+     *
+     * @param database the database and the user the session is of, which with the graph keys what is remembered
+     * @throws where calling it fails for any reason but there being no function it may call
+     */
+    static async fail(connection: Executes, database: string, graph: string): Promise<boolean> {
+        return this.asked(
+            connection,
+            database,
+            graph,
+            `${graph}_fail`,
+            probe(graph, 'failStored'),
+            'Until the graph is ensured by such a user, a Cypher statement refused as a row reaches the refusal fails ' +
+                "with ORA-01722, which names only the first character of the refusal's message, and not with ORA-20419 " +
+                'and the message.'
+        );
+    }
+
+    /**
+     * Whether `connection` may call the graph `graph`'s functions of casing, `<graph>_lower`, `<graph>_lower_short`,
+     * `<graph>_upper` and `<graph>_upper_short`, which compiled `toLower()` and `toUpper()` call with the compiler flag
+     * `casingStored` (drivine-cypher-spec#919), as {@link nullsEqual} asks of its own. A store made before them, or by a
+     * user who may not make a function, has none: a statement is then compiled with the casing written out, which gives the
+     * same text; a filter of the query DSL is rendered so too, and the object manager's statements that lower a copy, the
+     * write block and the fill of the copies, are run as written a second time with the lowering written out
+     * (`CasingInline`). drivine4j's `OracleStoredFunctions.casing`.
+     *
+     * @param database the database and the user the session is of, which with the graph keys what is remembered
+     * @throws where calling them fails for any reason but there being no function it may call
+     */
+    static async casing(connection: Executes, database: string, graph: string): Promise<boolean> {
+        return this.asked(
+            connection,
+            database,
+            graph,
+            casingNames(graph),
+            probe(graph, 'casingStored'),
+            'Until the graph is ensured by such a user, toLower() and toUpper() write the casing out where they are ' +
+                'read, the same text, which Oracle may take past PGA_AGGREGATE_LIMIT to parse (ORA-04036) where a ' +
+                'statement groups and orders by one, and the lowercased copies are lowered by that SQL written out.'
         );
     }
 
@@ -238,9 +169,48 @@ export class OracleStoredFunctions {
     }
 
     /**
+     * The functions of the flag of temporal arithmetic that the session `database` was last found unable to call on
+     * `graph`, each called alone: any of `<graph>_temporal_arith`, `<graph>_key_text` and `<graph>_list_text`
+     * (drivine-cypher-spec#346, #966); the arithmetic function where none was found, or none of them failed alone.
+     */
+    static temporalArithmeticMissing(database: string, graph: string): string[] {
+        return this.lacking.get(`${graph}_temporal_arith|${database}|${graph}`) ?? [`${graph}_temporal_arith`];
+    }
+
+    /**
+     * The functions of nulls_equal's flag that the session `database` was last found unable to call on `graph`, each
+     * called alone: `<graph>_nulls_equal`, `<graph>_text_float` or both (drivine-cypher-spec#624); nulls_equal where
+     * none was found, or none of them failed alone.
+     */
+    static nullsEqualMissing(database: string, graph: string): string[] {
+        return this.lacking.get(`${graph}_nulls_equal|${database}|${graph}`) ?? [`${graph}_nulls_equal`];
+    }
+
+    /**
+     * The functions `flag` gates that `connection` may not call, each called alone by the module's statement for it
+     * (`storedFunctions.functions`), in the module's order.
+     */
+    private static async each(connection: Executes, graph: string, flag: string): Promise<string[]> {
+        const each = storeStatements('oracle', graph).storedFunctions?.functions?.[flag] ?? {};
+        const missing: string[] = [];
+        for (const [fn, statement] of Object.entries(each)) {
+            try {
+                await connection.execute(statement);
+            } catch (e) {
+                if (!noFunction(graph).includes((e as { errorNum?: number }).errorNum ?? -1)) {
+                    throw e;
+                }
+                missing.push(fn);
+            }
+        }
+        return missing;
+    }
+
+    /**
      * Whether `connection` may call `name`, the function or functions of `graph` that `query` calls, saying `lost`, what
      * a statement does without them, once where it may not. Remembered by the function, as well as the database, the
-     * user and the graph: a store made by an earlier version may have one function and not another.
+     * user and the graph: a store made by an earlier version may have one function and not another. Where `flag` gates
+     * several functions, each is called alone before it is said, so the warning names those the session may not call.
      */
     private static async asked(
         connection: Executes,
@@ -248,7 +218,8 @@ export class OracleStoredFunctions {
         graph: string,
         name: string,
         query: string,
-        lost: string
+        lost: string,
+        flag?: string
     ): Promise<boolean> {
         const key = `${name}|${database}|${graph}`;
         if (this.callable.has(key)) {
@@ -264,7 +235,7 @@ export class OracleStoredFunctions {
             await connection.execute(query);
             found = true;
         } catch (e) {
-            if (!NO_FUNCTION.has((e as { errorNum?: number }).errorNum ?? -1)) {
+            if (!noFunction(graph).includes((e as { errorNum?: number }).errorNum ?? -1)) {
                 throw e;
             }
             found = false;
@@ -275,13 +246,62 @@ export class OracleStoredFunctions {
             return true;
         }
         this.absent.set(key, now + this.ABSENT_FOR_MS);
+        if (flag !== undefined) {
+            const found = await this.each(connection, graph, flag);
+            if (found.length > 0) {
+                this.lacking.set(key, found);
+            } else {
+                this.lacking.delete(key);
+            }
+        }
         if (!this.warned.has(key)) {
             this.warned.add(key);
             this.logger.warn(
-                `The Oracle graph '${graph}' has no function ${name}, which the graph is made with where its user may ` +
-                    `make a function (CREATE PROCEDURE, which the RESOURCE role grants). ${lost}`
+                `The Oracle graph '${graph}' has no function ${listed(this.lacking.get(key) ?? [name])}, which the ` +
+                    `graph is made with where its user may make a function (CREATE PROCEDURE, which the RESOURCE role ` +
+                    `grants). ${lost}`
             );
         }
         return false;
     }
+}
+
+/**
+ * The graph `graph`'s functions of casing, which the compiler flag `casingStored` gates, by their names: the module's
+ * functions of that flag (`storedFunctions.functions`), as a warning names them, any of which may be missing,
+ * `g_lower, g_lower_short, g_upper or g_upper_short`, as drivine4j names them.
+ */
+export function casingNames(graph: string): string {
+    const names = casingFunctions(graph);
+    return names.length <= 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+}
+
+/** The graph `graph`'s functions of casing, each by its name, in the module's order: see {@link casingNames}. */
+export function casingFunctions(graph: string): string[] {
+    const names = Object.keys(storeStatements('oracle', graph).storedFunctions?.functions?.casingStored ?? {});
+    return names.length ? names : [`${graph}_lower`];
+}
+
+/** The module's statement that finds whether a session may call the functions the compiler flag `flag` names. */
+function probe(graph: string, flag: string): string {
+    const statement = storeStatements('oracle', graph).storedFunctions?.probes[flag];
+    if (statement === undefined) {
+        throw new DrivineError(`The shared module has no statement that finds whether a session may call ${flag}.`);
+    }
+    return statement;
+}
+
+/**
+ * The Oracle error numbers that mean a probe's function may not be called, as the module gives them: ORA-00904 where
+ * there is no such function (Oracle says the same of one it may not execute, and of a synonym for one that is gone),
+ * ORA-06575 where it is not valid, and ORA-00942 or ORA-01031 where something it reads is not granted. Any other error,
+ * a connection lost among them, is the statement's to report.
+ */
+function noFunction(graph: string): number[] {
+    return storeStatements('oracle', graph).storedFunctions?.noFunction ?? [];
+}
+
+/** Names, as a sentence lists them: `a`, `a and b`, `a, b and c`; what a warning and a refusal name functions by. */
+export function listed(names: string[]): string {
+    return names.length <= 1 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }

@@ -11,7 +11,8 @@ import { RemovedTargets, SaveOptions } from '@/manager/SaveOptions';
 import { NullPolicy } from '@/manager/NullPolicy';
 import { Stamps } from '@/model/Stamps';
 import { LowerCopies } from '@/model/LowerCopies';
-import { FORBIDDEN_KEYS, knownProperties, RESERVED_PREFIX } from '@/mapper/GraphObjectMapper';
+import { FORBIDDEN_KEYS, heldTagsOf, knownProperties, RESERVED_PREFIX } from '@/mapper/GraphObjectMapper';
+import { HeldAsLoaded } from '@/cypher/ValueLayout';
 import { ObjectUtils } from '@/utils/ObjectUtils';
 import { plainToInstance } from 'class-transformer';
 import { splitVectors, vectorClauses } from '@/backend/VectorWrites';
@@ -728,11 +729,52 @@ export function idOf(model: FragmentModel, object: any): any {
 }
 
 /**
- * The properties an object writes: its own fields that are not null, under their graph names, leaving out transient
- * ones and those named in `excluded`.
+ * What a SQL store's load recorded of the fields of `object` whose property held a temporal tag (see GraphObjectMapper's
+ * heldTagsOf): the object's own load, or, for a changed copy, the load of the root the options hold as loaded (`from`,
+ * or `update`'s). Undefined for an object no such load made.
  */
-/** The properties a save writes of an object (of a view, its root), as the options' null policy, `only` and `except` say. */
-export function objectProps(model: FragmentModel, object: any, options: SaveOptions<any>): Record<string, any> {
+export function loadRecordOf(
+    object: any,
+    options: SaveOptions<any> = {}
+): Map<string, { value: any; held: any }> | undefined {
+    return (
+        (object != null ? heldTagsOf(object) : undefined) ??
+        (options.loaded != null ? heldTagsOf(options.loaded) : undefined)
+    );
+}
+
+/**
+ * The id a SQL store's save binds for `object`, wherever it binds it: to find the node, as the key it writes, among the
+ * properties it writes (Oracle), to read the node's stamp, and as the end of a relationship (#815). While the id is
+ * unchanged since the load `loaded` records, by deep equality, it is a {@link HeldAsLoaded} of the temporal tag the store
+ * held it as, so an id declared `any` (loaded as the tag's text) or a `Date` over a tag a `Date` can't hold exactly (a
+ * `date`, a `localdatetime`, an offset, a fraction finer than a millisecond) finds the node it was loaded from, and is
+ * written back as it was held. It is both or neither: a lookup by the tag with a write of the text, or the other way
+ * round, would change the stored id's kind or miss. An id changed since the load, or of an object no load made, is the
+ * id as given, as a node made with it holds it. Only a SQL store's save asks: a graph engine's load records no tag.
+ */
+export function boundIdOf(
+    model: FragmentModel,
+    object: any,
+    loaded: Map<string, { value: any; held: any }> | undefined = loadRecordOf(object)
+): any {
+    const id = idOf(model, object);
+    return asLoadedOr(id, id, model.nodeIdField ? loaded?.get(model.nodeIdField) : undefined);
+}
+
+/**
+ * The properties a save writes of an object (of a view, its root), as the options' null policy, `only` and `except` say.
+ *
+ * @param asLoaded whether a property unchanged since a SQL store's load, which held a temporal tag in it, is written as
+ * the store held it (see propsOf): a SQL store's save says so. The object's own load is looked to, or, for a changed
+ * copy, the load of the root the options hold as loaded (`from`, or `update`'s).
+ */
+export function objectProps(
+    model: FragmentModel,
+    object: any,
+    options: SaveOptions<any>,
+    asLoaded: boolean = false
+): Record<string, any> {
     const { only, except, nullPolicy }: SaveOptions<any> = options;
     if (only && except) {
         throw new DrivineError('Give only or except, not both.');
@@ -741,12 +783,27 @@ export function objectProps(model: FragmentModel, object: any, options: SaveOpti
     if (reserved.length) {
         throw new DrivineError(`only names ${reserved.join(' and ')}, which a save does not write from the object.`);
     }
-    const props = propsOf(model, object, stampExcluded(model), nullPolicy === NullPolicy.CLEAR);
+    const held = asLoaded ? loadRecordOf(object, options) : undefined;
+    const props = propsOf(model, object, stampExcluded(model), nullPolicy === NullPolicy.CLEAR, held);
     const keep = (field: string): boolean => (only ? only.includes(field) : !except?.includes(field));
     const byGraphName = new Map([...model.graphProperties].map(([field, name]) => [name, field]));
     return Object.fromEntries(Object.entries(props).filter(([name]) => keep(byGraphName.get(name) ?? name)));
 }
 
+/**
+ * The properties an object writes: its own fields that are not null (or each, given `clearNulls`), under their graph
+ * names, leaving out transient ones and those named in `excluded`.
+ *
+ * @param asLoaded what a SQL store's load read of each field whose property held a temporal tag (see GraphObjectMapper's
+ * heldTagsOf), or `true` for the object's own load: a field whose value is unchanged since then, by deep equality, is
+ * written as the store held it, a {@link HeldAsLoaded}, so a date an undecorated field loaded as its text stays a date,
+ * and a datetime keeps its nanoseconds and its offset (#811). Every property is still written. Only a SQL store's save
+ * gives it: a graph engine's load gives typed values, and its driver would write the marker as a map. The id is kept as
+ * loaded alike, as {@link boundIdOf} keeps it wherever the save binds it (#815): Oracle's save writes it among the
+ * properties, Postgres's and SQLite's as the key, and both find the node by it, so the id is the held tag in every role
+ * or in none. An object no load made, holding the text another node's tag reads as, has no record, and is written with
+ * its text, so it never takes that node's id.
+ */
 export function propsOf(
     model: {
         graphProperties: Map<string, string>;
@@ -754,21 +811,49 @@ export function propsOf(
         jsonPacked?: Set<string>;
         propertyBags?: PropertyBagModel[];
         nodeLabels?: { field: string };
+        nodeIdField?: string;
     },
     object: any,
     excluded: string[],
-    clearNulls: boolean = false
+    clearNulls: boolean = false,
+    asLoaded: boolean | Map<string, { value: any; held: any }> | undefined = false
 ): Record<string, any> {
+    const held = asLoaded === true ? heldTagsOf(object ?? {}) : asLoaded || undefined;
     const props: Record<string, any> = {};
     for (const [field, value] of Object.entries(object ?? {})) {
         if (typeof value === 'function' || skipped(model, field, excluded)) {
             continue;
         }
         if (value != null || clearNulls) {
-            props[model.graphProperties.get(field) ?? field] = storedValue(value, !!model.jsonPacked?.has(field));
+            const packed = !!model.jsonPacked?.has(field);
+            props[model.graphProperties.get(field) ?? field] = asLoadedOr(
+                storedValue(value, packed),
+                value,
+                heldFor(field, packed, held)
+            );
         }
     }
     return props;
+}
+
+/** What a load read of `field`, which a save writes as the store held it (see propsOf), unless `fresh`. */
+function heldFor(
+    field: string,
+    fresh: boolean,
+    held: Map<string, { value: any; held: any }> | undefined
+): { value: any; held: any } | undefined {
+    return fresh ? undefined : held?.get(field);
+}
+
+/**
+ * `stored`, a field's value as a save writes it, or what the store held for it as `loaded` says, where `value` is the
+ * value the load gave it still (see propsOf). A set is compared in its order too: the stored tags are put back by their
+ * place in the list, and a set of the same items in another order would put a tag in place of another item.
+ */
+function asLoadedOr(stored: any, value: any, loaded: { value: any; held: any } | undefined): any {
+    const [now, then] =
+        value instanceof Set && loaded?.value instanceof Set ? [[...value], [...loaded.value]] : [value, loaded?.value];
+    return loaded && value != null && ObjectUtils.deepEqual(now, then) ? new HeldAsLoaded(stored, loaded.held) : stored;
 }
 
 /**
@@ -889,8 +974,9 @@ function skipped(
 /**
  * A loaded value as the check of `update`'s save binds it: as it is where the store can compare it with what the node
  * holds, and otherwise null, which no comparison refuses, so the stamp alone speaks for it. A load hands over a value
- * it can't be given back as: a temporal value as a Date, which the Neo4j driver sends as an empty map, unequal to any
- * property, so the save would be refused each time.
+ * it can't be given back as: a temporal value as a Date, which isn't equal to what the store holds wherever that is
+ * finer than a millisecond, in a named zone, or another kind, such as a SQL store's text, so the save would be refused
+ * each time.
  */
 function asCompared(loaded: any): any {
     // A set is stored as a list, in the order it holds its items: a load of one keeps the list's order.

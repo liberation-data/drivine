@@ -1,7 +1,15 @@
 import { PostgresSaveStatement } from '@/backend/postgres/PostgresSaveStatement';
 import { PostgresWriteStatement, WriteFunction } from '@/backend/postgres/PostgresWriteStatement';
 import { SaveStatement } from '@/backend/SaveStatement';
-import { bagEntries, fragmentOf, idOf, objectProps, propsOf } from '@/backend/SaveStatementBuilder';
+import {
+    bagEntries,
+    boundIdOf,
+    fragmentOf,
+    idOf,
+    loadRecordOf,
+    objectProps,
+    propsOf
+} from '@/backend/SaveStatementBuilder';
 import { NodeWrites, RootStep, WritePlan } from '@/backend/sql/WritePlan';
 import { target as targetOf } from '@/backend/ViewProjector';
 import { DrivineError } from '@/DrivineError';
@@ -23,7 +31,8 @@ import { GraphViewModel } from '@/model/GraphViewModel';
 import { ModelRegistry } from '@/model/ModelRegistry';
 import { RelationshipModel, TargetModel } from '@/model/RelationshipModel';
 import { Stamps } from '@/model/Stamps';
-import { jsonText } from '@/utils/JsonText';
+import { writeLayout } from '@/cypher/ValueLayout';
+import { planKeyOf } from '@/cypher/SharedCypherCompiler';
 
 /**
  * Writes a save as one plan for drivine4j's write function (Postgres's, or SQLite's: see WriteFunction), applied whole or not at all, with or without a transaction.
@@ -35,9 +44,11 @@ import { jsonText } from '@/utils/JsonText';
 export class PostgresSaveBuilder {
     private readonly plan = new WritePlan();
     private readonly stamped: FragmentModel[] = [];
-    /** For each index a related node's step was given, its stamped model's place among `stamped`, and its id. */
+    /** For each index a related node's step was given, its stamped model's place among `stamped`, and its id as bound. */
     private readonly handed = new Map<string, { group: number; id: any }>();
     private options: SaveOptions<any> = {};
+    /** The root's id as the plan binds it (see boundIdOf). */
+    private rootIdBound: unknown;
 
     constructor(
         private readonly graph: WriteFunction,
@@ -82,15 +93,18 @@ export class PostgresSaveBuilder {
         const keep = (field: string): boolean => (only ? only.includes(field) : !except?.includes(field));
         const clear = this.options.nullPolicy === NullPolicy.CLEAR;
         const held = this.options.heldProperties ?? {};
-        const props: Record<string, any> = { ...objectProps(model, object, this.options) };
+        const props: Record<string, any> = { ...objectProps(model, object, this.options, true) };
         bagEntries(model, object, Object.keys(held), clear, keep).forEach((value, key) => (props[key] = value));
         const write = nodeWrite(
             model,
             object,
             props,
             model.nodeLabels && keep(model.nodeLabels.field) ? clear : undefined,
-            held
+            held,
+            model,
+            loadRecordOf(object, this.options)
         );
+        this.rootIdBound = write.bound;
         const expected: string | undefined = model.stampField ? object[model.stampField] ?? undefined : undefined;
         if (createOnly && expected != null) {
             throw new DrivineError(
@@ -126,13 +140,15 @@ export class PostgresSaveBuilder {
                 const nodeObject = into.kind === 'GRAPH_VIEW' ? node[into.model.rootField] : node;
                 const root = rootOf(into);
                 const concrete = concreteModel(this.registry, root, nodeObject);
-                const props: Record<string, any> = { ...propsOf(concrete, nodeObject, stampExcluded(concrete)) };
+                const props: Record<string, any> = {
+                    ...propsOf(concrete, nodeObject, stampExcluded(concrete), false, true)
+                };
                 bagEntries(concrete, nodeObject).forEach((value, key) => (props[key] = value));
                 const write = nodeWrite(concrete, nodeObject, props, concrete.nodeLabels ? false : undefined, {}, root);
-                const to = this.node(write, this.handedBack(root, write.id));
+                const to = this.node(write, this.handedBack(root, write.bound));
                 const relProps =
                     rel.related.kind === 'RELATIONSHIP_FRAGMENT'
-                        ? propsOf(rel.related.model, item, [rel.related.model.targetField])
+                        ? propsOf(rel.related.model, item, [rel.related.model.targetField], false, true)
                         : {};
                 this.plan.link(from, to, rel.type, rel.direction, present(relProps), absent(relProps));
                 if (into.kind === 'GRAPH_VIEW') {
@@ -147,7 +163,7 @@ export class PostgresSaveBuilder {
      * direction from the root to nodes of its labels, other than those any field of that type and direction holds.
      */
     private trims(view: GraphViewModel, object: any, replace: string[]): void {
-        const held = heldIds(view, object).map(storedKey);
+        const held = heldIds(view, object).map((it) => storedKey(it, this.graph.store));
         for (const field of replace) {
             const rel = view.relationships.find((it) => it.field === field);
             if (!rel) {
@@ -171,14 +187,14 @@ export class PostgresSaveBuilder {
             const keep = view.relationships
                 .filter((it) => it.type === rel.type && it.direction === rel.direction)
                 .flatMap((it) =>
-                    items(it, object[it.field]).map((item) => idOf(rootOf(targetOf(it)), fragmentOf(it, item)))
+                    items(it, object[it.field]).map((item) => boundIdOf(rootOf(targetOf(it)), fragmentOf(it, item)))
                 );
             this.plan.unlink(
                 0,
                 rel.type,
                 rel.direction,
                 this.plan.shape(into.labels, idProperty(into)),
-                keep.map(storedKey),
+                keep.map((it) => storedKey(it, this.graph.store)),
                 true,
                 this.options.removedTargets === RemovedTargets.DELETE_UNREFERENCED,
                 held
@@ -203,8 +219,8 @@ export class PostgresSaveBuilder {
         return this.plan.node(
             this.plan.shape(write.model.labels, key),
             key,
-            write.id,
-            storedKey(write.id),
+            write.bound,
+            storedKey(write.bound, this.graph.store),
             [...new Set(write.labels)],
             writes,
             index,
@@ -230,19 +246,27 @@ export class PostgresSaveBuilder {
     private statement(root: FragmentModel, rootObject: any, expected?: string): SaveStatement {
         return new PostgresSaveStatement(
             this.graph.writeCall('STAMPS'),
-            { ...PostgresWriteStatement.bindings(this.plan), root: { id: idOf(root, rootObject) } },
+            { ...PostgresWriteStatement.bindings(this.plan, this.graph.store), root: { id: idOf(root, rootObject) } },
             root,
             rootObject,
             expected,
             this.stamped,
-            this.handed
+            this.handed,
+            this.rootIdBound
         );
     }
 }
 
-/** An id as the store reads its property back with `->>`: text as it is, a number or a boolean as its JSON. */
-export function storedKey(id: unknown): string {
-    return typeof id === 'string' ? id : jsonText(id);
+/**
+ * An id as the key a write plan keys its node by, within the plan (a step's `k`, an unlink's `ids` and `held`): the
+ * module's `planKeyOf` of the JSON `store`'s layout holds it as (see writeLayout), as a save writes it, which is how the
+ * store's write reads a stored target's id back (the module's `planKey`). A text id is keyed apart from a date or a
+ * number that reads alike, so a relationship `replace` or `DELETE_UNREFERENCED` drops the edge to the one it no longer
+ * holds (liberation-data/drivine-cypher-spec#391). An id held as loaded (see boundIdOf) is keyed by the tag it was
+ * loaded from. A node is found by its id's JSON, not by this key: see NodeIds.
+ */
+export function storedKey(id: unknown, store: 'postgres' | 'sqlite'): string {
+    return planKeyOf(store, writeLayout(id, store));
 }
 
 /** The properties a node step writes: its id is the step's key, which a node is made with and found by, and no more. */

@@ -1,10 +1,13 @@
-import { hasLabels, SqliteGraph, textOf } from '@/backend/sqlite/SqliteGraph';
+import { userKey } from '@/cypher/ValueLayout';
+import { hasLabels, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
+import { idSql } from '@/cypher/SharedCypherCompiler';
 import { byCodePoints, ExactJson } from '@/backend/sqlite/ExactJson';
 import { WriteReturns } from '@/backend/sql/WritePlan';
 import { LowerCopies } from '@/model/LowerCopies';
 import { Stamps } from '@/model/Stamps';
 import { Stopped } from '@/backend/sqlite/PlanStopped';
 import { SqliteStatements } from '@/backend/sqlite/SqliteStatements';
+import { hostLower } from '@/connection/sqlite/SqliteHostFunctions';
 
 /** In a patch step's entry: a value written differed from the node's. */
 const CHANGED = '1';
@@ -240,7 +243,7 @@ export class SqlitePlanWriter {
     private saved(step: Record<string, any>): Saved {
         const shape = this.shapes[step.s];
         for (let tries = 0; ; tries++) {
-            const row = this.find(shape, String(step.k));
+            const row = this.find(shape, step.id);
             const start = this.startOf(step, row);
             setAndUnset(start.props, step);
             const relabelled = this.relabelled(step, start, row === undefined);
@@ -364,7 +367,7 @@ export class SqlitePlanWriter {
 
     /** Finds a node that must be there. */
     private ref(step: Record<string, any>): void {
-        const row = this.find(this.shapes[step.s], String(step.k));
+        const row = this.find(this.shapes[step.s], step.id);
         if (row === undefined) {
             throw new Stopped(0);
         }
@@ -440,7 +443,9 @@ export class SqlitePlanWriter {
         const held = new Set(strings(step.held));
         const keep = flag(step, 'keep', false);
         const remove = flag(step, 'delete', false);
-        const key = textOf('t', shape.key);
+        // Each target's id as the key the plan keys it by in `ids` and `held` (storedKey), a text id's apart from a date's
+        // or a number's that reads alike (liberation-data/drivine-cypher-spec#391).
+        const key = idSql('sqlite', 'planKey', 't', shape.key);
         const labels = shape.labels.length ? ` AND ${hasLabels('t', shape.labels)}` : '';
         // A relationship from the node to itself is read as leaving it, and so once when both directions are read.
         const reached = this.statements
@@ -558,7 +563,7 @@ export class SqlitePlanWriter {
      * hands back; one that does not meet the query is left as it is, and said to.
      */
     private patch(step: Record<string, any>): void {
-        const row = this.find(this.shapes[step.s], String(step.k));
+        const row = this.find(this.shapes[step.s], step.id);
         if (row === undefined) {
             return;
         }
@@ -597,15 +602,28 @@ export class SqlitePlanWriter {
 
     // ----- Reading -----
 
-    /** The node of `shape` whose id is stored as `id`, the first made where there are several. */
-    private find(shape: Shape, id: string): Row | undefined {
+    /**
+     * The node of `shape` whose id is `id`, the JSON the node holds it as (a step's `id`), the first made where there are
+     * several; undefined where there is none, or where the step gives no id. The id's class and key are compared with the
+     * property's, as the shared module writes the comparison (`hasId`), as a range index or a uniqueness constraint is
+     * made over them, so the index answers the lookup, and a temporal id's tag is equal only to the same value's: found by
+     * the text of the key, a date saved twice was two nodes (liberation-data/drivine-python#519).
+     */
+    private find(shape: Shape, id: unknown): Row | undefined {
+        if (id == null) {
+            return undefined;
+        }
         const labels = shape.labels.length ? ` AND ${hasLabels('n', shape.labels)}` : '';
         const [found] = this.statements.rows(
-            `SELECT n.nid, n.labels, n.props, n.stamp FROM ${this.nodesTable} n WHERE ${textOf(
+            // The one value, numbered, so each place the comparison reads it is bound to it.
+            `SELECT n.nid, n.labels, n.props, n.stamp FROM ${this.nodesTable} n WHERE ${idSql(
+                'sqlite',
+                'hasId',
                 'n',
-                shape.key
-            )} = ?${labels} ORDER BY n.nid LIMIT 1`,
-            id
+                shape.key,
+                '?1'
+            )}${labels} ORDER BY n.nid LIMIT 1`,
+            ExactJson.stringify(id)
         );
         if (!found) {
             return undefined;
@@ -675,7 +693,8 @@ function setAndUnset(o: Record<string, any>, step: Record<string, any>): void {
 
 /**
  * `o` with the lowercased copy of each property `keys` names, from what `o` holds, and without the copy of one that
- * holds nothing: see LowerCopies. It is lowercased as `drivine_lower` lowercases what a lookup compares the copy with.
+ * holds nothing: see LowerCopies. It is lowercased by `drivine_lower` itself, the module's, which lowercases what a
+ * lookup compares the copy with.
  */
 function lowered(o: Record<string, any>, keys: unknown): Record<string, any> {
     const names = strings(keys);
@@ -684,11 +703,12 @@ function lowered(o: Record<string, any>, keys: unknown): Record<string, any> {
     }
     const copied = { ...o };
     for (const key of names) {
+        // Each key is the property as the node holds it; its copy is named for the user's name (drivine-cypher-spec#355).
         const value = copied[key];
         if (value == null) {
-            delete copied[LowerCopies.of(key)];
+            delete copied[LowerCopies.of(userKey(key))];
         } else {
-            copied[LowerCopies.of(key)] = asText(value).toLowerCase();
+            copied[LowerCopies.of(userKey(key))] = hostLower(asText(value));
         }
     }
     return copied;

@@ -1,6 +1,22 @@
 import { Direction } from '@/annotation/Metadata';
 import { SaveStatement } from '@/backend/SaveStatement';
-import { bagEntries, fragmentOf, idOf, objectProps, propsOf } from '@/backend/SaveStatementBuilder';
+import {
+    bagEntries,
+    boundIdOf,
+    fragmentOf,
+    idOf,
+    loadRecordOf,
+    objectProps,
+    propsOf
+} from '@/backend/SaveStatementBuilder';
+import { heldKey, writeLayout, writeProps } from '@/cypher/ValueLayout';
+import {
+    boundIdRows,
+    foundByIds,
+    holdsIdAmong,
+    idMatch,
+    NO_JSON_TABLE_TRANSFORM
+} from '@/backend/oracle/IdKeyedStatement';
 import { hasLabels, jsonKey, OracleGraph, sqlText } from '@/backend/oracle/OracleGraph';
 import { target as targetOf } from '@/backend/ViewProjector';
 import { DrivineError } from '@/DrivineError';
@@ -21,9 +37,9 @@ import { ModelRegistry } from '@/model/ModelRegistry';
 import { RelationshipModel, TargetModel } from '@/model/RelationshipModel';
 import { LowerCopies } from '@/model/LowerCopies';
 import { Stamps } from '@/model/Stamps';
+import { oracleLowering } from '@/backend/StoreStatements';
 import { NullPolicy } from '@/manager/NullPolicy';
 import { RemovedTargets, SaveOptions } from '@/manager/SaveOptions';
-import { jsonText } from '@/utils/JsonText';
 
 /**
  * Writes a save as one PL/SQL block, applied whole or not at all, with or without a transaction: the root found (or
@@ -41,6 +57,8 @@ export class OracleSaveBuilder {
     private readonly stamped: { model: FragmentModel; ids: any[] }[] = [];
     private count = 0;
     private options: SaveOptions<any> = {};
+    /** The root's id as the block binds it (see boundIdOf). */
+    private rootIdBound: unknown;
     /** Whether the block writes lowercased copies, and so declares `lower_node`. */
     private lowers = false;
 
@@ -91,15 +109,18 @@ export class OracleSaveBuilder {
         const keep = (field: string): boolean => (only ? only.includes(field) : !except?.includes(field));
         const clear = this.options.nullPolicy === NullPolicy.CLEAR;
         const held = this.options.heldProperties ?? {};
-        const props: Record<string, any> = { ...objectProps(model, object, this.options) };
+        const props: Record<string, any> = { ...objectProps(model, object, this.options, true) };
         bagEntries(model, object, Object.keys(held), clear, keep).forEach((value, key) => (props[key] = value));
         const write = nodeWrite(
             model,
             object,
             props,
             model.nodeLabels && keep(model.nodeLabels.field) ? clear : undefined,
-            held
+            held,
+            model,
+            loadRecordOf(object, this.options)
         );
+        this.rootIdBound = write.bound;
         const expected = model.stampField ? object[model.stampField] : undefined;
         const p = this.nodeParams(write);
         if (createOnly && expected != null) {
@@ -158,8 +179,10 @@ export class OracleSaveBuilder {
                 const nodeObject = into.kind === 'GRAPH_VIEW' ? node[into.model.rootField] : node;
                 const root = rootOf(into);
                 const concrete = concreteModel(this.registry, root, nodeObject);
-                this.stampedId(root, idOf(root, nodeObject));
-                const props: Record<string, any> = { ...propsOf(concrete, nodeObject, stampExcluded(concrete)) };
+                this.stampedId(root, boundIdOf(root, nodeObject));
+                const props: Record<string, any> = {
+                    ...propsOf(concrete, nodeObject, stampExcluded(concrete), false, true)
+                };
                 bagEntries(concrete, nodeObject).forEach((value, key) => (props[key] = value));
                 const write = nodeWrite(concrete, nodeObject, props, concrete.nodeLabels ? false : undefined, {}, root);
                 const p = this.nodeParams(write);
@@ -170,7 +193,12 @@ export class OracleSaveBuilder {
                 );
                 const relProps =
                     rel.related.kind === 'RELATIONSHIP_FRAGMENT'
-                        ? this.bind(jsonText(propsOf(rel.related.model, item, [rel.related.model.targetField])))
+                        ? this.bind(
+                              writeProps(
+                                  propsOf(rel.related.model, item, [rel.related.model.targetField], false, true),
+                                  'oracle'
+                              )
+                          )
                         : 'NULL';
                 out.push(
                     `link(${from}, ${variable}, ${sqlText(rel.type)}, '${direction(rel.direction)}', ${relProps});`
@@ -211,12 +239,10 @@ export class OracleSaveBuilder {
             const keep = view.relationships
                 .filter((it) => it.type === rel.type && it.direction === rel.direction)
                 .flatMap((it) =>
-                    items(it, object[it.field]).map((item) => idOf(rootOf(targetOf(it)), fragmentOf(it, item)))
+                    items(it, object[it.field]).map((item) => boundIdOf(rootOf(targetOf(it)), fragmentOf(it, item)))
                 );
-            const k = jsonKey(into.nodeIdProperty!);
-            const notIn = (list: string): string =>
-                `NOT EXISTS (SELECT 1 FROM JSON_TABLE(${list}, '$[*]' COLUMNS (v JSON PATH '$')) t ` +
-                `WHERE JSON_EXISTS(x.props, '$?(@${k} == $v)' PASSING t.v AS "v"))`;
+            // Whether x, a target the root is joined to, holds none of the ids bound as `list`.
+            const notIn = (list: string): string => `NOT ${holdsIdAmong('x', into.nodeIdProperty!, boundIdRows(list))}`;
             const side =
                 rel.direction === Direction.INCOMING
                     ? { on: 'x.nid = e.src', root: 'e.dst = q.r' }
@@ -225,19 +251,21 @@ export class OracleSaveBuilder {
                     : { on: 'x.nid = e.dst', root: 'e.src = q.r' };
             // The root's id once, from a row of its own: a dynamic statement's binds are by position.
             const dropped =
-                `SELECT e.eid, x.nid FROM (SELECT :1 AS r FROM dual) q CROSS JOIN ${this.graph.edges} e ` +
+                `SELECT ${NO_JSON_TABLE_TRANSFORM} e.eid, x.nid FROM (SELECT :1 AS r FROM dual) q CROSS JOIN ${this.graph.edges} e ` +
                 `JOIN ${this.graph.nodes} x ON ${side.on} ` +
                 `WHERE ${side.root} AND e.type = ${sqlText(rel.type)} AND ${hasLabels('x', into.labels)} AND ${notIn(
                     ':2'
                 )}`;
             const unreferenced =
                 this.options.removedTargets === RemovedTargets.DELETE_UNREFERENCED
-                    ? `SELECT COUNT(*) FROM ${this.graph.nodes} x WHERE x.nid = :1 AND ${notIn(':2')} AND NOT EXISTS ` +
+                    ? `SELECT ${NO_JSON_TABLE_TRANSFORM} COUNT(*) FROM ${
+                          this.graph.nodes
+                      } x WHERE x.nid = :1 AND ${notIn(':2')} AND NOT EXISTS ` +
                       `(SELECT 1 FROM ${this.graph.edges} r WHERE ${referencedAs(rel.direction)})`
                     : null;
             this.body.push(
-                `trim_edges(v_root, ${this.bind(dropped)}, ${this.bind(jsonText(keep))}, ` +
-                    `${unreferenced ? this.bind(unreferenced) : 'NULL'}, ${this.bind(jsonText(held))});`
+                `trim_edges(v_root, ${this.bind(dropped)}, ${this.bind(writeLayout(keep, 'oracle'))}, ` +
+                    `${unreferenced ? this.bind(unreferenced) : 'NULL'}, ${this.bind(writeLayout(held, 'oracle'))});`
             );
         }
     }
@@ -245,17 +273,22 @@ export class OracleSaveBuilder {
     /** Reads `{id, stamp}` of each stamped related node, before or after the writes, into a variable each. */
     private readStamps(when: 'before' | 'after'): string[] {
         return this.stamped.map((it, i) => {
-            const k = jsonKey(it.model.nodeIdProperty!);
+            const k = jsonKey(heldKey(it.model.nodeIdProperty!));
             const variable = `v_${when}${i}`;
             if (!this.declarations.includes(`${variable} CLOB;`)) {
                 this.declarations.push(`${variable} CLOB;`);
             }
+            // Hinted as the lookup is: it reads the node's props beside the lookup's, once Oracle unnests the lookup.
             return (
-                `SELECT NVL(JSON_ARRAYAGG(JSON_OBJECT('id' VALUE JSON_QUERY(n.props, '$${k}'), 'stamp' VALUE ` +
-                `NVL(n.stamp, '${Stamps.NEVER_STAMPED}')) RETURNING CLOB), '[]') INTO ${variable} FROM ${this.graph.nodes} n ` +
-                `WHERE ${hasLabels('n', it.model.labels)} AND EXISTS (SELECT 1 FROM JSON_TABLE(${this.bind(
-                    jsonText(it.ids)
-                )}, '$[*]' COLUMNS (v JSON PATH '$')) t WHERE JSON_EXISTS(n.props, '$?(@${k} == $v)' PASSING t.v AS "v"));`
+                `SELECT ${NO_JSON_TABLE_TRANSFORM} NVL(JSON_ARRAYAGG(JSON_OBJECT('id' VALUE JSON_QUERY(n.props, '$${k}'), ` +
+                `'stamp' VALUE NVL(n.stamp, '${Stamps.NEVER_STAMPED}')) RETURNING CLOB), '[]') INTO ${variable} FROM ${this.graph.nodes} n ` +
+                `WHERE ${foundByIds(
+                    this.graph.nodes,
+                    'n',
+                    it.model.nodeIdProperty!,
+                    it.model.labels,
+                    boundIdRows(this.bind(writeLayout(it.ids, 'oracle')))
+                )};`
             );
         });
     }
@@ -273,9 +306,13 @@ export class OracleSaveBuilder {
             `SELECT JSON_OBJECT('found' VALUE CASE WHEN v_made THEN NULL ELSE v_found END, ` +
             `'now' VALUE (SELECT stamp FROM ${this.graph.nodes} WHERE nid = v_root), 'related' VALUE ${related} RETURNING CLOB) ` +
             'AS "result:json" FROM dual';
-        const text = `${prelude(this.graph, this.declarations, this.lowers)}
+        // Kept as they are now: the second form is written only where it is run.
+        const body = [...this.body];
+        const declarations = [...this.declarations];
+        const lowers = this.lowers;
+        const text = (casingStored: boolean): string => `${prelude(this.graph, declarations, lowers, casingStored)}
 BEGIN
-${this.body.map((it) => `    ${it}`).join('\n')}
+${body.map((it) => `    ${it}`).join('\n')}
     IF v_ok THEN
         OPEN c FOR ${result};
     ELSE
@@ -285,12 +322,16 @@ ${this.body.map((it) => `    ${it}`).join('\n')}
 END;`;
         this.bindings.root = { id: idOf(root, rootObject) };
         return new SaveStatement(
-            text,
+            text(true),
             this.bindings,
             root,
             rootObject,
             expected,
-            this.stamped.map((it) => it.model)
+            this.stamped.map((it) => it.model),
+            this.rootIdBound,
+            // Written a second time with the lowering of each copy written out, for a session that may not call the
+            // graph's functions of casing (drivine-cypher-spec#919).
+            lowers ? { graph: this.graph.name, text: () => text(false) } : undefined
         );
     }
 
@@ -303,20 +344,16 @@ END;`;
             return [];
         }
         this.lowers = true;
-        return [`lower_node(${variable}, ${this.bind(JSON.stringify(write.lower))});`];
+        // The properties as the node holds them, `$$mail` for `$mail` (drivine-cypher-spec#355).
+        return [`lower_node(${variable}, ${this.bind(JSON.stringify(write.lower.map(heldKey)))});`];
     }
 
     private nodeParams(write: NodeWrite): Record<string, string> {
-        const k = jsonKey(write.model.nodeIdProperty!);
-        const match = `${hasLabels(
-            'n',
-            write.model.labels
-        )} AND JSON_EXISTS(n.props, '$?(@${k} == $v)' PASSING JSON(:1) AS "v")`;
         return {
-            match: this.bind(match),
-            id: this.bind(jsonText(write.id)),
+            match: this.bind(idMatch(this.graph.nodes, write.model.nodeIdProperty!, write.model.labels)),
+            id: this.bind(writeLayout(write.bound, 'oracle')),
             labels: this.bind(JSON.stringify([...new Set(write.labels)])),
-            props: this.bind(jsonText(write.props, (_, value) => (value === undefined ? null : value))),
+            props: this.bind(writeProps(write.props, 'oracle')),
             add: this.bind(JSON.stringify(write.add)),
             remove: this.bind(JSON.stringify(write.remove)),
             record: write.record ? this.bind(write.record.property) : 'NULL',
@@ -324,6 +361,10 @@ END;`;
         };
     }
 
+    /**
+     * Notes that the stamp of the node of `model` whose id `id` binds as is read: `id` as the save binds it (see
+     * boundIdOf), so a tag held as loaded finds the node. Each once, by the text it is bound as.
+     */
     private stampedId(model: FragmentModel, id: any): void {
         if (!model.stampField) {
             return;
@@ -333,7 +374,8 @@ END;`;
             stamped = { model, ids: [] };
             this.stamped.push(stamped);
         }
-        if (!stamped.ids.includes(id)) {
+        const text = writeLayout(id, 'oracle');
+        if (!stamped.ids.some((it) => writeLayout(it, 'oracle') === text)) {
             stamped.ids.push(id);
         }
     }
@@ -355,9 +397,15 @@ END;`;
  * The declarations every writing block holds: its state, and the procedures its body calls. The offered stamp is bound
  * as `$x_stamp`. A node's or relationship's properties are taken as a CLOB, as drivine4j holds them: a PL/SQL
  * `VARCHAR2` holds 32,767 bytes, and a long text is bound as a CLOB. With `lowers`, it declares `lower_node` too, for a
- * block that writes lowercased copies.
+ * block that writes lowercased copies, lowering each by the graph's `<graph>_lower` with `casingStored`, else written out,
+ * for a session that may not call the graph's functions of casing (see lowerNode).
  */
-export function prelude(graph: OracleGraph, declarations: string[], lowers: boolean = false): string {
+export function prelude(
+    graph: OracleGraph,
+    declarations: string[],
+    lowers: boolean = false,
+    casingStored: boolean = true
+): string {
     const nodes = graph.nodes;
     const edges = graph.edges;
     const T = Stamps.TOKEN;
@@ -438,7 +486,7 @@ ${declarations.map((it) => `    ${it}`).join('\n')}
         kept_text VARCHAR2(4000);
     BEGIN
         SELECT props, labels INTO old_props, old_labels FROM ${nodes} WHERE nid = p FOR UPDATE;
-        SELECT JSON_MERGEPATCH(old_props, JSON(p_props)) INTO new_props FROM dual;
+        SELECT JSON_MERGEPATCH(old_props, JSON(p_props EXTENDED)) INTO new_props FROM dual;
         labels := JSON_ARRAY_T.parse(JSON_SERIALIZE(old_labels));
         FOR i IN 0 .. labels.get_size - 1 LOOP
             IF has(removals, labels.get_string(i)) THEN relabelled := TRUE; ELSE kept.append(labels.get_string(i)); END IF;
@@ -447,14 +495,14 @@ ${declarations.map((it) => `    ${it}`).join('\n')}
             IF NOT has(kept, additions.get_string(i)) THEN kept.append(additions.get_string(i)); relabelled := TRUE; END IF;
         END LOOP;
         IF p_record IS NOT NULL THEN
-            props := JSON_OBJECT_T.parse(JSON_SERIALIZE(new_props RETURNING CLOB));
+            props := JSON_OBJECT_T(new_props);
             IF p_replace OR NOT props.has(p_record) THEN recorded := JSON_ARRAY_T();
             ELSE recorded := props.get_array(p_record); END IF;
             FOR i IN 0 .. additions.get_size - 1 LOOP
                 IF NOT has(recorded, additions.get_string(i)) THEN recorded.append(additions.get_string(i)); END IF;
             END LOOP;
             props.put(p_record, recorded);
-            new_props := JSON(props.to_clob());
+            new_props := props.to_json;
         END IF;
         SELECT CASE WHEN JSON_EQUAL(old_props, new_props) THEN 1 ELSE 0 END INTO same FROM dual;
         -- An object type's methods are PL/SQL's: called in SQL, they are refused (ORA-40573).
@@ -490,11 +538,11 @@ ${declarations.map((it) => `    ${it}`).join('\n')}
         END;
         IF e IS NULL THEN
             INSERT INTO ${edges} (src, dst, type, props) VALUES (CASE WHEN p_dir = 'IN' THEN p_to ELSE p_from END,
-                CASE WHEN p_dir = 'IN' THEN p_from ELSE p_to END, p_type, JSON(NVL(p_props, '{}')));
+                CASE WHEN p_dir = 'IN' THEN p_from ELSE p_to END, p_type, JSON(NVL(p_props, '{}') EXTENDED));
             relink(p_from);
             relink(p_to);
         ELSIF p_props IS NOT NULL THEN
-            SELECT JSON_MERGEPATCH(old_props, JSON(p_props)) INTO new_props FROM dual;
+            SELECT JSON_MERGEPATCH(old_props, JSON(p_props EXTENDED)) INTO new_props FROM dual;
             SELECT CASE WHEN JSON_EQUAL(old_props, new_props) THEN 1 ELSE 0 END INTO same FROM dual;
             IF same = 0 THEN
                 UPDATE ${edges} SET props = new_props WHERE eid = e;
@@ -527,38 +575,51 @@ ${declarations.map((it) => `    ${it}`).join('\n')}
                 END IF;
             END LOOP;
         END IF;
-    END;${lowers ? `\n\n${lowerNode(nodes)}` : ''}`;
+    END;${lowers ? `\n\n${lowerNode(graph, casingStored)}` : ''}`;
 }
 
 /**
  * `lower_node`: writes on the node the lowercased copy of each property `p_keys`, a JSON array, names, from what it
- * holds, and removes the copy of one that holds nothing, which an empty text is on Oracle. Oracle lowercases it, as it
- * lowercases what a lookup compares the copy with: see LowerCopies. It is read and written as a CLOB, so a text past
- * what a VARCHAR2 holds has its copy too. It is called once a write's change is told, so the copies are no part of it.
+ * holds, and removes the copy of one that holds nothing, which an empty text is on Oracle. The store's `<graph>_lower`
+ * lowercases it, compiled `toLower()`'s lowering, as a lookup lowercases what it compares the copy with, never Oracle's
+ * own `LOWER` (liberation-data/drivine-cypher-spec#953): see LowerCopies. The module writes that lowering (its
+ * `storeStatements` `lowering` with `into`, drivine4j's `OracleDdl.loweredInto`) with `casingStored`, a call of the
+ * function, or the lowering written out, the same SQL a lookup compiled without the functions lowers its value by, for a
+ * session that may not call them (drivine-cypher-spec#919). It is read into a CLOB first and written as one, so a text
+ * past what a VARCHAR2 holds has its copy too. It is called once a write's change is told, so the copies are no part of
+ * it.
  */
-function lowerNode(nodes: string): string {
+function lowerNode(graph: OracleGraph, casingStored: boolean): string {
+    const nodes = graph.nodes;
     return `    -- Writes the lowercased copy of each property p_keys names from what the node holds, and removes the copy of one
     -- that holds nothing. Called once the write's change is told: the copies are no part of it.
     PROCEDURE lower_node(p NUMBER, p_keys VARCHAR2) IS
-        held CLOB;
+        held JSON;
         o JSON_OBJECT_T;
         lowered JSON_ARRAY_T := JSON_ARRAY_T.parse(p_keys);
         k VARCHAR2(4000);
+        c VARCHAR2(4000);
+        t CLOB;
         v CLOB;
     BEGIN
-        SELECT JSON_SERIALIZE(props RETURNING CLOB) INTO held FROM ${nodes} WHERE nid = p;
-        o := JSON_OBJECT_T.parse(held);
+        SELECT props INTO held FROM ${nodes} WHERE nid = p;
+        o := JSON_OBJECT_T(held);
         FOR i IN 0 .. lowered.get_size - 1 LOOP
             k := lowered.get_string(i);
+            -- k is the property as the node holds it; its copy is named for the user's name, $mail for $$mail.
+            c := '${LowerCopies.PREFIX}' || CASE WHEN SUBSTR(k, 1, 2) = '$$' THEN SUBSTR(k, 2) ELSE k END;
             v := NULL;
-            IF o.has(k) AND NOT o.get(k).is_null THEN v := LOWER(o.get_clob(k)); END IF;
+            IF o.has(k) AND NOT o.get(k).is_null THEN
+                t := o.get_clob(k);
+                ${oracleLowering(graph.name, 't', casingStored, 'v')}
+            END IF;
             -- Oracle keeps an empty text as null, so an empty property has no copy.
-            IF v IS NULL OR LENGTH(v) = 0 THEN o.remove('${LowerCopies.PREFIX}' || k);
-            ELSE o.put('${LowerCopies.PREFIX}' || k, v); END IF;
+            IF v IS NULL OR LENGTH(v) = 0 THEN o.remove(c);
+            ELSE o.put(c, v); END IF;
         END LOOP;
         -- An object type's methods are PL/SQL's: called in SQL, they are refused (ORA-40573).
-        held := o.to_clob();
-        UPDATE ${nodes} SET props = JSON(held) WHERE nid = p;
+        held := o.to_json;
+        UPDATE ${nodes} SET props = held WHERE nid = p;
     END;`;
 }
 

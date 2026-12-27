@@ -2,7 +2,7 @@ import { Direction } from '@/annotation/Metadata';
 import { labelExpression, quoteName } from '@/backend/Cypher';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { DrivineError } from '@/DrivineError';
-import { FragmentModel } from '@/model/FragmentModel';
+import { FragmentModel, IdentifiedFragment } from '@/model/FragmentModel';
 import { GroupAggregate, GroupKey, GroupQuery } from '@/manager/Groups';
 import { NODE_ALIAS } from '@/backend/CypherBackend';
 import { scopeOf } from '@/dsl/ModelScope';
@@ -36,8 +36,7 @@ export class GroupStatement {
         renderer: ConditionWriter
     ): GroupQuery<any, any> {
         const scope = scopeOf({ kind: 'NODE_FRAGMENT', model });
-        const name = (property: unknown, what: string): string =>
-            typeof property === 'string' ? property : rootProperty(pathOf(property), scope, what);
+        const name = (property: unknown, what: string): string => storedName(property, scope, what);
         const cypher = (where: string | Where | undefined): string | undefined =>
             where === undefined || typeof where === 'string'
                 ? where
@@ -67,7 +66,7 @@ export class GroupStatement {
     static build(
         source: FragmentModel,
         query: GroupQuery<any, any>,
-        pathTargets: Map<string, FragmentModel>
+        pathTargets: Map<string, IdentifiedFragment>
     ): GraphStatement {
         const keys: [string, GroupKey][] = Object.entries(query.keys);
         const aggregates: [string, GroupAggregate][] = Object.entries(query.aggregates ?? {});
@@ -121,7 +120,7 @@ export class GroupStatement {
             const index = Number(column.slice(1));
             const key = column.startsWith('k') ? keys[index][1] : undefined;
             return key?.kind === 'path'
-                ? `${column}.${quoteName(pathTargets.get(keys[index][0])!.nodeIdProperty!)}`
+                ? `${column}.${quoteName(pathTargets.get(keys[index][0])!.nodeIdProperty)}`
                 : column;
         };
         const ordered = (query.orderBy ?? []).map(([name, direction]: [string, string]) => {
@@ -185,6 +184,11 @@ function integer(value: number, what: string): number {
         throw new DrivineError(`${what} must be a whole number of at least 0.`);
     }
     return value;
+}
+
+/** Internal: the stored name of a group key's or an aggregate's property: given as it, or as a reference to a root property. */
+export function storedName(property: unknown, scope: Scope, what: string): string {
+    return typeof property === 'string' ? property : rootProperty(pathOf(property), scope, what);
 }
 
 function pathOf(ref: unknown): readonly string[] {

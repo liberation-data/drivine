@@ -17,22 +17,8 @@ import studioCypher from '../assets/studio-cypher.png';
 import videoPoster from '../assets/video-poster.jpg';
 import videoEnd from '../assets/video-end.jpg';
 import Share from '../components/Share.astro';
+import ElementsFooter from '../components/elements-footer/ElementsFooter.astro';
 import video from '../generated/video.json';
-// The team strip's faces, cropped from the team page's portraits and brightened to read at 88px, in the page's order.
-import teamJasper from '../assets/team/faces/jasper.jpg';
-import teamQueue from '../assets/team/faces/immortan-queue.jpg';
-import teamDoof from '../assets/team/faces/doof-warrior.jpg';
-import teamWarBoy from '../assets/team/faces/war-boy.jpg';
-import teamJohny from '../assets/team/faces/johny-five-nines.jpg';
-import teamCodehard from '../assets/team/faces/codehard.jpg';
-const team = [
-    { name: 'Jasper Blues', src: teamJasper },
-    { name: 'Immortan Queue', src: teamQueue },
-    { name: 'Doof Warrior', src: teamDoof },
-    { name: 'War Boy', src: teamWarBoy },
-    { name: 'Johny Five-nines', src: teamJohny },
-    { name: 'Codehard', src: teamCodehard }
-];
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 
@@ -70,7 +56,7 @@ const SITE = 'https://drivine.org/';
 const VIDEO_SHARE = new URL('#watch', SITE).href;
 const SHARE_TEXT = 'Drivine: graph RAG on any database. Build AI apps on the database you already run.';
 
-import { REPOS, STUDIO, STUDIO_GET, formatStars, releasedTrain, repoUrl, stars, starsOf, studioUrl, trainUrl } from '../lib/github';
+import { CLI_REPO_URL, REPOS, STUDIO, STUDIO_GET, cliRelease, formatStars, releasedTrain, repoUrl, stars, starsOf, studioRelease, studioUrl } from '../lib/github';
 const tsStars = await stars('ts');
 const pyStars = await stars('py');
 const jvmStars = await stars('jvm');
@@ -79,6 +65,31 @@ const starLabel = (count: number | undefined) => (count === undefined ? '' : for
 // The newest released train, named under the installs and versioning them: without one, neither, and the installs take
 // the latest of each.
 const train = await releasedTrain();
+// The Drivine major generation shown in the hero (e.g. "Drivine 9") — not the train's calendar name (drivine#906).
+// Lockstep keeps the libraries' majors equal; the max guards against a skipped library lagging a generation. The
+// exact per-library versions live in the Download section; the calendar train id stays internal to the manifest.
+const generation = train ? Math.max(...Object.values(train.libraries).map((v) => Number(v.split('.')[0]))) : undefined;
+// Drivine Studio's latest release and the installers it attached, and the drivine CLI's native binaries, for the
+// buttons in the Download section. None, and that section falls back to building from source.
+const studio = await studioRelease();
+const cli = await cliRelease();
+// The hero's and closing call's download link: into the Download section, or to its "on their way" note.
+const downloadHref = `${base}#download`;
+// The drivine CLI's one-line install: public/install.sh, served at the site's root.
+const CLI_INSTALL = 'curl -fsSL https://drivine.org/install.sh | sh';
+// Copy-and-paste Linux installs, one command per distro: each adds Liberation Data's signed package repository and
+// installs drivine-studio, so `dnf upgrade` / `apt upgrade` then brings every release. The release .deb/.rpm stay as a
+// one-off download beside each. Commands kept in step with liberation-data/packages and the drivine-studio README.
+const REPO_INSTALL = {
+    rpm: 'sudo curl -fsSLo /etc/yum.repos.d/liberation-data.repo https://packages.liberation-data.com/liberation-data.repo && sudo dnf install drivine-studio',
+    deb: 'sudo curl -fsSLo /etc/apt/keyrings/liberation-data.asc https://packages.liberation-data.com/liberation-data.asc && sudo curl -fsSLo /etc/apt/sources.list.d/liberation-data.sources https://packages.liberation-data.com/liberation-data.sources && sudo apt update && sudo apt install drivine-studio',
+};
+const linuxInstalls = (studio?.linux ?? []).flatMap((d) => {
+    const file = d.url.split('/').pop() ?? '';
+    if (file.endsWith('.rpm')) return [{ kind: 'rpm', distro: 'Fedora / RHEL', command: REPO_INSTALL.rpm, url: d.url, file, size: d.size }];
+    if (file.endsWith('.deb')) return [{ kind: 'deb', distro: 'Debian / Ubuntu', command: REPO_INSTALL.deb, url: d.url, file, size: d.size }];
+    return [];
+});
 const drivine4jVersion = train?.libraries.drivine4j ?? '<version>';
 // The hero's installs, each pinned to the train's version of its library, so the three copied together work together.
 const pinned = (library: string, at: string) => (train?.libraries[library] ? `${at}${train.libraries[library]}` : '');
@@ -192,6 +203,8 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 --muted: #3e5a64;
                 --teal: #0f6e7a;
                 --paper: #f6f9f9;
+                /* A subtle cool tint for alternating section bands, between --paper and the #e3eff1 inset panels. */
+                --mist: #e9f1f3;
                 --line: #d5e3e6;
                 --accent: #f08a5d;
             }
@@ -211,8 +224,17 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .water > * { position: relative; z-index: 1; }
             /* Above the splash that follows it, so the GitHub menu opens over it and takes clicks. */
             .water > .nav { z-index: 3; }
-            .water > .graph { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 1.6s ease; }
-            .water > .graph.on { opacity: 1; }
+            /* Shade from the hero's top edge, so the bar's text reads over the photo's and the video's brightest parts. */
+            .hero > .shade { position: absolute; z-index: 0; inset: 0 0 auto; height: 190px; pointer-events: none; background: linear-gradient(rgba(1, 38, 47, 0.5), rgba(1, 38, 47, 0.4) 35%, rgba(1, 38, 47, 0)); }
+            /* The hero's water, alive: a seamless loop of the photo's own waves over the still photo. It was
+               rendered with Fornax's LTX-2.5 (photo to a calmer variant of it and back), slowed, and mixed 30% with the
+               still photo so the movement stays subtle and the colours match. It and its wash (the same tint
+               as the photo's) fade in once it plays, so until then, and for phones, reduced motion and Save-Data, which
+               never load it, the photo shows as before. */
+            .hero > .waves, .hero > .wash { position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: 0; transition: opacity 0.8s ease; }
+            .hero > .waves { width: 100%; height: 100%; object-fit: cover; object-position: center 38%; }
+            .hero > .wash { background: rgba(1, 65, 78, 0.55); }
+            .hero > .waves.on, .hero > .waves.on + .wash { opacity: 1; }
             @media (max-width: 800px) {
                 .water::before { background-image: linear-gradient(rgba(1, 65, 78, 0.55), rgba(1, 65, 78, 0.55)), var(--photo-small); }
                 .start.water::before { background-image: linear-gradient(rgba(1, 65, 78, 0.82), rgba(1, 65, 78, 0.82)), var(--photo-small); }
@@ -223,7 +245,20 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .nav a { color: #e6f2f4; text-decoration: none; }
             .nav a:hover { color: #fff; text-decoration: underline; }
             .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; letter-spacing: 0.12em; font-size: 18px; }
+            /* The way home: Liberation Data's mark before this site's brand, its name too where there's room. The same on
+               fornax4j.org, drivine.org and Desk, apart from the width its name needs; keep them in step. */
+            .crumbs { display: flex; align-items: center; gap: 12px; }
+            .nav .home { display: flex; align-items: center; gap: 9px; min-height: 36px; font-size: 15px; font-weight: 500; color: rgba(255, 255, 255, 0.88); text-decoration: none; white-space: nowrap; }
+            .nav .home:hover, .nav .home:focus-visible { color: #fff; text-decoration: underline; text-underline-offset: 4px; }
+            .home svg { width: 28px; height: 28px; flex: none; }
+            .crumbs .slash { color: rgba(255, 255, 255, 0.45); }
+            @media (max-width: 1240px) { .home span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
             .nav-links { display: flex; flex-wrap: wrap; align-items: center; gap: 28px; font-size: 16px; }
+            /* Tighter, so the links stay on the crumbs' row on a small tablet. */
+            @media (min-width: 800px) and (max-width: 920px) { .nav-links { gap: 18px; font-size: 15px; } }
+            @media (min-width: 800px) and (max-width: 840px) { .nav-links { gap: 13px; font-size: 14px; } }
+            @media (max-width: 710px) { .nav-links { gap: 18px; } }
+            @media (max-width: 420px) { .nav-links { gap: 18px 14px; font-size: 15px; } }
             .repo-menu { position: relative; }
             .repo-menu summary { cursor: pointer; list-style: none; color: #e6f2f4; }
             .repo-menu summary::-webkit-details-marker { display: none; }
@@ -237,6 +272,9 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .repo-menu .menu strong { color: #fff; margin-right: 6px; }
             .repo-menu .hint { margin: 4px 12px 6px; font-size: 13px; color: #9db8bf; }
             .repo-menu .count { font-size: 14px; font-weight: 700; color: #fff; white-space: nowrap; }
+            /* Where the bar wraps, GitHub can start a row: the menu hangs from the bar, not from its button, or it opens off
+               the left of the screen. 670px: the links need 653px, plus a 17px scrollbar. */
+            @media (max-width: 670px) { .repo-menu { position: static; } .repo-menu .menu { top: calc(100% - 10px); left: 16px; right: 16px; min-width: 0; max-width: 360px; } }
             .splash { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px 24px 96px; }
             .emblem { width: 132px; height: 132px; border: 3px solid #fff; border-radius: 50%; display: grid; place-items: center; }
             .emblem > div { width: 112px; height: 112px; border: 2px dotted rgba(255, 255, 255, 0.85); border-radius: 50%; display: grid; place-items: center; }
@@ -259,6 +297,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .installs .copy { position: relative; display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; background: rgba(2, 28, 38, 0.62); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px; color: #e6f2f4; font: inherit; cursor: pointer; }
             .installs .copy code { color: inherit; background: none; padding: 0; white-space: nowrap; user-select: text; }
             @media (max-width: 420px) { .installs { font-size: 12px; } .installs .copy { gap: 8px; padding: 0 10px; } }
+            @media (max-width: 359px) { .installs { font-size: 11px; } .installs .copy { padding: 0 8px; } }   /* the hero clips what doesn't fit phones under 360px */
             .installs .copy svg { opacity: 0.7; }
             .installs .copy:hover, .installs .copy:focus-visible { border-color: #fff; background: rgba(2, 28, 38, 0.82); }
             .installs .copy:hover svg, .installs .copy:focus-visible svg { opacity: 1; }
@@ -266,6 +305,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .installs .copy.done::after { content: 'Copied'; position: absolute; inset: 0; display: grid; place-items: center; border-radius: 7px; background: var(--accent); color: var(--ink); font-weight: 700; }
             .train { margin: 18px 0 0; font-size: 14px; color: #cfe3e7; text-shadow: 0 1px 8px rgba(0, 30, 40, 0.5); }
             .train a { color: #fff; font-weight: 500; }
+            .train a.get { text-decoration: underline; text-underline-offset: 3px; }
             .copied-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
             .intro { padding: 96px 32px 72px; }
@@ -333,6 +373,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .tabs { display: flex; gap: 4px; padding: 10px 12px; border-bottom: 1px solid #1c3d48; background: #0a2630; }
             .tabs button { min-height: 44px; padding: 0 18px; border-radius: 8px; border: 0; cursor: pointer; font: 500 15px Ubuntu, sans-serif; background: transparent; color: #9db8bf; }
             .tabs button[aria-pressed='true'] { background: #1c4652; color: #fff; }
+            @media (max-width: 359px) { .tabs button { padding: 0 10px; } .libraries .card code { overflow-wrap: anywhere; } }   /* phones under 360px */
             .panel pre { margin: 0; padding: 24px 26px; font-size: 14.5px; line-height: 1.65; color: #d7e4e7; overflow-x: auto; }
             .panel pre[hidden] { display: none; }
             .a { color: #7fd3c8; } .k { color: #f4a27c; } .s { color: #c8de8c; } .t { color: #9cc4f2; } .c { color: #8ba3aa; }
@@ -381,20 +422,83 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             .studio img { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 18px 40px rgba(2, 28, 38, 0.14); }
             .studio figcaption { font-size: 15px; line-height: 1.5; color: var(--muted); }
             .studio .note { margin: 0; font-size: 15px; color: #4a6670; }
+            .get-studio { display: flex; flex-direction: column; gap: 22px; }
+            .get-studio-head { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+            .get-studio-head strong { font-size: 20px; color: var(--ink); }
+            .get-studio-sub { font-size: 15px; line-height: 1.55; color: #4a6670; }
+            .downloads { display: flex; flex-wrap: wrap; gap: 28px 56px; }
+            .platform { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+            .platform h3 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--teal); }
+            .platform .arch { font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--muted); }
+            .dl-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+            .dl-button {
+                display: inline-flex; align-items: baseline; gap: 8px; padding: 11px 18px; border-radius: 10px;
+                border: 1.5px solid var(--line); background: #fff; color: var(--ink);
+                font-weight: 700; font-size: 16px; text-decoration: none; white-space: nowrap;
+            }
+            .dl-button:hover { border-color: var(--teal); color: var(--ink); }
+            .dl-button.primary { background: var(--accent); border-color: var(--accent); color: var(--ink); }
+            .dl-button.primary:hover { border-color: var(--accent); filter: brightness(1.06); }
+            .dl-meta { font-weight: 500; font-size: 13px; color: var(--muted); }
+            .dl-button.primary .dl-meta { color: #5a2f1a; }
+            .install-hint { margin: 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
+            .install-hint code { font-size: 13px; background: var(--paper); padding: 1px 5px; border-radius: 4px; }
+            .from-source { margin: 0; font-size: 15px; color: #4a6670; }
+            /* A quiet open-source star nudge at the foot of the Download section. Points at the flagship repo (REPOS.ts)
+               so stars aren't split across the three libraries. The count is the build-time one, like the library cards. */
+            .star-nudge { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 28px; margin: 4px 0 0; padding: 20px 26px; border-radius: 14px; background: #fff; border: 1px solid var(--line); font-size: 16px; line-height: 1.5; color: var(--muted); }
+            .star-nudge > span { flex: 1 1 320px; min-width: 0; }
+            .star-nudge .star { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font-weight: 700; white-space: nowrap; }
+            .star-nudge .star:hover { border-color: var(--teal); color: var(--ink); }
+            .star-nudge .star span { font-size: 14px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: #eef5f6; }
+            /* The quiet "Download X ↓" link under each showcase, pointing at the Download section (fornax4j's hero line). */
+            .studio .showcase-get { margin: 0; font-size: 15px; }
+            .studio .showcase-get a { font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+            /* The CLI showcase reuses .studio; its figure holds a terminal transcript rather than a screenshot.
+               It is a mist band, so the lower sections alternate paper → mist → paper → mist → paper. */
+            .cli-showcase { background: var(--mist); padding: 80px 32px 96px; }
+            .cli-showcase .terminal { margin: 0; padding: 22px 24px; border-radius: 12px; background: #071e27; border: 1px solid #1c3d48; color: #d7e4e7; font-size: 14px; line-height: 1.7; overflow-x: auto; }
+            .cli-showcase .terminal .p { color: #7fd3c8; }
+            .cli-showcase .terminal .s { color: #c8de8c; }
+            .cli-showcase .terminal .c { color: #8ba3aa; }
+            /* Studio and the CLI downloads, pulled out of the showcases into their own section. */
+            .download { padding: 72px 32px 96px; scroll-margin-top: 24px; }
+            .download .wrap { display: flex; flex-direction: column; gap: 40px; }
+            .download header { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+            /* Linux installs as copy/paste one-liners, one per distro. */
+            /* Linux: choose the system and get its command to copy; the file itself is the second way. Radios, so it's a
+               keyboard-ready picker that needs no script, and the other system stays in sight. */
+            .pick { margin: 0; padding: 0; border: 0; min-width: 0; max-width: 720px; display: grid; gap: 12px; }
+            .pick legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); padding: 0; }
+            .pick-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+            .pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+            .pick label { min-height: 44px; padding: 0 18px; display: inline-flex; align-items: center; border: 1px solid #c9d8dc; border-radius: 8px; background: #fff; color: var(--ink); font-weight: 500; font-size: 15px; cursor: pointer; }
+            .pick label:hover { border-color: #0b5a66; }
+            .pick input:checked + label { background: #0b5a66; border-color: #0b5a66; color: #fff; }
+            /* Forced colours drop the fill: the chosen one takes the system's selection colours. */
+            @media (forced-colors: active) { .pick input:checked + label { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; } }
+            .pick input:focus-visible + label { outline: 3px solid #0b5a66; outline-offset: 2px; }
+            .pick-way { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+            /* A browser without :has shows both commands. */
+            @supports selector(:has(a)) {
+                .pick:has(#pick-rpm:checked) .pick-way-deb, .pick:has(#pick-deb:checked) .pick-way-rpm { display: none; }
+            }
+            .pick-file { margin: 0; font-size: 14px; color: #4a6670; }
+            .linux-installs { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
+            .linux-install { display: flex; flex-direction: column; gap: 4px; }
+            .linux-distro { font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+            .cmd-copy { position: relative; display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+            .cmd-copy:hover, .cmd-copy:focus-visible { border-color: var(--teal); }
+            .cmd-copy:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+            .cmd-copy code { color: var(--ink); background: none; padding: 0; font-size: 13px; overflow-wrap: anywhere; }
+            .cmd-copy svg { flex: none; opacity: 0.6; }
+            .cmd-copy:hover svg, .cmd-copy:focus-visible svg { opacity: 1; }
+            .cmd-copy.done::after { content: 'Copied'; position: absolute; inset: 0; display: grid; place-items: center; border-radius: 7px; background: var(--accent); color: var(--ink); font-weight: 700; }
 
-            .backing { padding: 0 32px 72px; }
-            .backing p { margin: 0 auto; max-width: 880px; text-align: center; font-size: 19px; line-height: 1.6; color: #123a45; padding: 26px 32px; border-radius: 14px; background: #e3eff1; }
-            .team-strip { padding: 0 32px 96px; }
-            .team-strip .wrap { max-width: 880px; display: flex; flex-direction: column; gap: 22px; align-items: center; text-align: center; }
-            .team-strip h2 { font-size: clamp(26px, 3vw, 36px); }
-            .team-strip .faces { display: flex; flex-wrap: wrap; justify-content: center; }
-            .team-strip .faces img { width: 88px; height: 88px; border-radius: 50%; object-fit: cover; border: 3px solid var(--paper); margin-left: -14px; box-shadow: 0 6px 18px rgba(2, 28, 38, 0.25); transition: transform 0.2s ease; }
-            .team-strip .faces img:first-child { margin-left: 0; }
-            .team-strip .faces:hover img { transform: translateY(-4px); }
-            @media (max-width: 480px) { .team-strip .faces img { width: 64px; height: 64px; margin-left: -10px; } }
-            .team-strip p { margin: 0; font-size: 18px; line-height: 1.6; color: var(--muted); max-width: 680px; }
-            .team-strip .meet { font-weight: 700; font-size: 17px; text-decoration: none; }
-            .engines { padding: 0 32px 96px; }
+            /* A mist band to match .cli-showcase; its inner card goes white so it still reads as a panel on the tint. */
+            .backing { background: var(--mist); padding: 72px 32px 72px; }
+            .backing p { margin: 0 auto; max-width: 880px; text-align: center; font-size: 19px; line-height: 1.6; color: #123a45; padding: 26px 32px; border-radius: 14px; background: #fff; border: 1px solid var(--line); }
+            .engines { padding: 56px 32px 96px; }
             .engines .wrap { display: flex; flex-direction: column; gap: 22px; align-items: center; text-align: center; }
             .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
             .chips span { border: 1px solid #b9d0d5; border-radius: 999px; padding: 10px 20px; font-size: 17px; font-weight: 500; background: #fff; }
@@ -415,18 +519,29 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             footer a { color: #cfe3e7; text-decoration: none; }
             footer a:hover { color: #fff; text-decoration: underline; }
             footer .wrap > .share { flex-basis: 100%; justify-content: center; }
+            /* The elements strip (components/elements-footer/, a copy of the Liberation Data site's): its colours here, Water lit. */
+            footer { --elements-rule: rgba(207, 227, 231, 0.14); --elements-quiet: #7d9ba3; --elements-text: #cfe3e7; --elements-water: #6fd0dc; }
         </style>
+        <!-- Visit counts: GoatCounter, no cookies, no personal data. -->
+        <script data-goatcounter="https://drivine.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
     </head>
     <body style={photoVars}>
         <header class="water hero">
-            <canvas class="graph" aria-hidden="true"></canvas>
+            <video class="waves" data-src={`${base}video/hero-waves`} muted loop playsinline preload="none" aria-hidden="true" disablepictureinpicture></video>
+            <div class="wash" aria-hidden="true"></div>
+            <div class="shade" aria-hidden="true"></div>
             <nav class="nav wrap" aria-label="Main">
-                <a href={base} class="brand"><img src={image('cow-emblem.png')} alt="" width="36" height="36" /><span>DRIVINE</span></a>
+                <div class="crumbs">
+                    <a class="home" href="https://liberation-data.com"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M7 8 L21 6 L19 21 L6 19 Z M7 8 L19 21" fill="none" stroke="rgba(255, 255, 255, 0.55)" stroke-width="1.4" /><circle cx="7" cy="8" r="3.4" fill="#f39a3d" /><circle cx="21" cy="6" r="3.4" fill="#9fd0ff" /><circle cx="19" cy="21" r="3.4" fill="#4cc4d4" /><circle cx="6" cy="19" r="3.4" fill="#a5c97f" /></svg><span>Liberation Data</span></a>
+                    <span class="slash" aria-hidden="true">/</span>
+                    <a href={base} class="brand"><img src={image('cow-emblem.png')} alt="" width="36" height="36" /><span>DRIVINE</span></a>
+                </div>
                 <div class="nav-links">
                     <a href={ts}>TypeScript docs</a>
                     <a href={py}>Python docs</a>
                     <a href={jvm}>Kotlin &amp; Java docs</a>
                     <a href={playground}>Playground</a>
+                    <a href="#cli">CLI</a>
                     <details class="repo-menu">
                         <summary>GitHub</summary>
                         <div class="menu">
@@ -474,11 +589,10 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                     ))}
                     <span class="copied-status" role="status"></span>
                 </div>
-                {train && (
-                    <p class="train">
-                        <a href={trainUrl(train.train)}>Drivine {train.train}</a>
-                    </p>
-                )}
+                <p class="train">
+                    {Number.isFinite(generation) && <Fragment>Drivine {generation} · </Fragment>}
+                    <a href={downloadHref} class="get">Download Studio &amp; the CLI ↓</a>
+                </p>
             </div>
         </header>
 
@@ -486,11 +600,10 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
             <section class="intro">
                 <div class="wrap">
                     <p class="eyebrow">THE DIVINE DRIVER</p>
-                    <h2>Get ready! You’re about to obtain supernatural graph database powers.</h2>
+                    <h2>Supernatural graph database powers.</h2>
                     <p>
-                        Drivine maps graphs to objects by composition. Declare the view a use case needs, made of node fragments
-                        and the relationships between them, and Drivine writes the statement. When you would rather write the
-                        Cypher yourself, the persistence manager is still there.
+                        Define a view with the nodes and relationships you need. Drivine writes the query and maps the results
+                        back to your objects. Prefer to write your own Cypher? Use the persistence manager.
                     </p>
                     <p class="try">
                         <a href={TRY_IN_BROWSER} target="_blank" rel="noopener" aria-describedby="try-note">Try it in your browser ↗</a>
@@ -532,8 +645,8 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                             <p class="eyebrow">TYPESCRIPT · NODE.JS</p>
                             <h3>Drivine</h3>
                             <p>
-                                Decorated classes, a typed query DSL whose references come from the classes themselves, and a
-                                NestJS module, optional, with <code>@InjectGraphObjectManager</code>.
+                                Define your model with decorators and write type-safe queries against your classes.
+                                In NestJS, inject the object manager with <code>@InjectGraphObjectManager</code>.
                             </p>
                             <code>npm install <span>@liberation-data/drivine</span></code>
                             <div class="links">
@@ -548,8 +661,8 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                             <p class="eyebrow">PYTHON · ASYNCIO</p>
                             <h3>drivine-python</h3>
                             <p>
-                                Async first, with a sync API written from it. Pydantic models, a query DSL that stubs generated
-                                from your models type, and assemblies with pi-pilgrim.
+                                Use Pydantic models with the async or sync API. Generate type stubs from your models
+                                for autocomplete and type checking in queries.
                             </p>
                             <code>pip install drivine</code>
                             <div class="links">
@@ -564,8 +677,8 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                             <p class="eyebrow">KOTLIN · JAVA</p>
                             <h3>drivine4j</h3>
                             <p>
-                                The graph client for Embabel. Annotated models in Kotlin or Java, a DSL generated by KSP, and Spring
-                                Boot auto-configuration with test containers built in.
+                                Annotate your Kotlin or Java classes and let KSP generate the query DSL. Drivine4j powers
+                                Embabel’s graph integration and includes Spring Boot auto-configuration and test containers.
                             </p>
                             <code>implementation(<wbr /><span>"org.drivine:drivine4j:</span><wbr /><span>{`${drivine4jVersion}")`}</span></code>
                             <div class="links">
@@ -582,7 +695,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                             <circle cx="7" cy="14" r="4"></circle><circle cx="21" cy="7" r="4"></circle><circle cx="21" cy="21" r="4"></circle>
                             <path d="M10.5 12.2 17.5 8.8M10.5 15.8l7 3.4"></path>
                         </svg>
-                        <span><strong>One storage format.</strong> A store written from Node, Python or the JVM is read, stamped and checked alike from the others.</span>
+                        <span><strong>One storage format.</strong> Write a graph in Python, update it in Java and read it in TypeScript. Optimistic locking works across all three libraries.</span>
                     </p>
                 </div>
             </section>
@@ -591,12 +704,12 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 <div class="wrap">
                     <div class="text">
                         <p class="eyebrow">COMPOSITION OVER INHERITANCE</p>
-                        <h2>Compose views, not models.</h2>
-                        <p>A person can play many roles. Rather than one model that serves every use case, declare a view for each, and load it in a single statement.</p>
+                        <h2>Build a view for each task</h2>
+                        <p>A staff directory might need a person’s name and team. A career history needs their previous roles and employers. Both views can reuse the same person fragment.</p>
                         <ul>
                             <li><span><code>@NodeFragment</code> maps one node.</span></li>
                             <li><span><code>@GraphView</code> composes fragments and relationships from a <code>@Root</code>.</span></li>
-                            <li><span>The DSL’s references come from your classes, or from code generated from them: by KSP on the JVM, as stubs in Python.</span></li>
+                            <li><span>TypeScript uses your classes directly for typed queries. Kotlin and Java use code generated by KSP. Python uses type stubs.</span></li>
                         </ul>
                     </div>
                     <div class="panel">
@@ -616,15 +729,16 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 <div class="wrap">
                     <header>
                         <p class="eyebrow">IN EVERY LIBRARY</p>
-                        <h2>Everything an object manager should do, and the Cypher when you want it.</h2>
+                        <h2>What’s included</h2>
                     </header>
                     <div class="row">
-                        <article class="feature"><h3>A typed query DSL</h3><p>Filters, ordering, keyset paging and index advice, accepted by loads, counts, deletes, patches and grouped reads.</p></article>
-                        <article class="feature"><h3>Saves, patches and edges</h3><p>save and saveAll with null policies and replace modes, update, create, patch, cascading deletes, relate and unrelate.</p></article>
-                        <article class="feature"><h3>Optimistic locking</h3><p><code>@NodeStamp</code> refuses a save when the node changed since it was loaded, in a stamp format Node, Python and the JVM share.</p></article>
-                        <article class="feature"><h3>Vector and full-text search</h3><p>loadNearest and loadMatching on views and fragments, with one score scale on every engine.</p></article>
-                        <article class="feature"><h3>Schema management</h3><p>Range, uniqueness, vector and full-text indexes declared on your classes, enforced at startup, with drift detection.</p></article>
-                        <article class="feature"><h3>Test containers, or yours</h3><p>A container for each datasource in CI. While you iterate, <code>USE_LOCAL_NEO4J=true</code> points tests at your own instance.</p></article>
+                        <article class="feature"><h3>Type-safe queries</h3><p>Filter, sort and paginate using properties from your models. Reuse filters for counts, updates and deletes.</p></article>
+                        <article class="feature"><h3>Saves and updates</h3><p>Save a whole view, patch individual properties or add and remove relationships.</p></article>
+                        <article class="feature"><h3>Optimistic locking</h3><p>Use <code>@NodeStamp</code> to prevent a save from overwriting changes made since you loaded the node.</p></article>
+                        <article class="feature"><h3>Vector and full-text search</h3><p>Use <code>loadNearest</code> for vector search and <code>loadMatching</code> for full-text search. Scores use the same scale across databases.</p></article>
+                        <article class="feature"><h3>RAG in a single file</h3><p>Combine graph traversal, BM25 and vector search in one SQLite file. Move to Postgres, Oracle or a graph database without changing your models or queries.</p></article>
+                        <article class="feature"><h3>Schema management</h3><p>Declare indexes and uniqueness constraints on your classes. Drivine checks the schema at startup and detects drift.</p></article>
+                        <article class="feature"><h3>Integration tests</h3><p>Run tests in CI with a container for each data source. Set <code>USE_LOCAL_NEO4J=true</code> to use your own Neo4j instance locally.</p></article>
                     </div>
                 </div>
             </section>
@@ -633,12 +747,11 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 <div class="wrap">
                     <div class="text">
                         <p class="eyebrow">CYPHER WHEN YOU NEED IT</p>
-                        <h2>Views where they’re easy. Cypher for the rest, on any store.</h2>
+                        <h2>Run Cypher on relational databases</h2>
                         <p>
-                            Load and save through the object manager wherever you can: Drivine writes the statement for each
-                            store. For your custom queries, give a persistence manager a Cypher statement. Neo4j, Memgraph,
-                            FalkorDB and Neptune run it as written. On Postgres, Oracle and SQLite, Drivine compiles it to SQL
-                            over two tables, one of nodes and one of relationships, and gives back the same rows.
+                            Pass a Cypher query to the persistence manager. Neo4j, Memgraph, FalkorDB and Neptune run it directly.
+                            On Postgres, Oracle and SQLite, Drivine translates it into SQL that queries two tables,
+                            one for nodes and one for relationships.
                         </p>
                         <p><a href={`${ts}cypher-on-a-relational-database/`}>How to run Cypher on a relational database →</a></p>
                     </div>
@@ -651,10 +764,10 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                         <footer>Outlined in orange: compiled to SQL.</footer>
                     </div>
                     <ul>
-                        <li><span>Reads and writes. A statement that writes is applied whole or not at all.</span></li>
-                        <li><span>Variable-length relationships and quantified path patterns compile too.</span></li>
-                        <li><span>Cypher the compiler doesn’t take yet is refused by name, before the store is sent anything.</span></li>
-                        <li><span>One <a href="https://github.com/liberation-data/drivine-cypher-spec">Cypher spec</a>, run by all three libraries, says what each statement gives on each store.</span></li>
+                        <li><span>The compiler supports reads and writes. Each write statement is atomic.</span></li>
+                        <li><span>You can use variable-length relationships and quantified path patterns.</span></li>
+                        <li><span>Drivine identifies unsupported Cypher features before sending the query to the database.</span></li>
+                        <li><span>All three libraries run the same <a href="https://github.com/liberation-data/drivine-cypher-spec">Cypher tests</a> to check results across databases.</span></li>
                     </ul>
                 </div>
             </section>
@@ -665,9 +778,9 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                         <p class="eyebrow">PERFORMANCE</p>
                         <h2>One statement, one round trip.</h2>
                         <p>
-                            Drivine is built to be fast. There's no lazy loading, no session cache to keep warm and no query
-                            for each relationship. A view, with everything related to it, loads in one statement, and a save
-                            is one statement too.
+                            Drivine is built to be fast, and next to a typical OGM it is: no lazy loading, no session cache to
+                            keep warm, and no query per relationship. A view and everything related to it loads in one statement,
+                            and a save is one statement too.
                         </p>
                         <p>
                             <a href="https://github.com/liberation-data/graph-bench">Graph Bench</a> uses drivine4j to compare
@@ -709,7 +822,143 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                         <Image src={studioCypher} widths={[800, 1572]} sizes="(max-width: 1264px) 100vw, 1200px" alt="Drivine Studio's desktop app on a Mac, its Cypher window on Postgres: a statement above, and below it a metro network drawn as a graph of stations and their routes, with the station China Town chosen and its properties shown beside the graph" />
                         <figcaption>Cypher on Postgres, compiled to SQL by Drivine: the metro network from <a href="https://liberation-data.com/saxeburg-series/2018/11/28/rock-n-roll-traffic-routing.html">Rock ’n’ Roll Traffic Routing, with Neo4j</a>, now on any store. The station chosen is shown beside it.</figcaption>
                     </figure>
-                    <p class="note">Early days: <a href={STUDIO_GET.url}>build it from source</a> for macOS, Windows or Linux.</p>
+                    <p class="showcase-get"><a href={downloadHref}>Download Drivine Studio ↓</a></p>
+                </div>
+            </section>
+
+            <section class="studio cli-showcase" id="cli">
+                <div class="wrap">
+                    <header>
+                        <p class="eyebrow">DRIVINE CLI</p>
+                        <h2>Cypher on any store, from your shell.</h2>
+                        <p>
+                            The <code>drivine</code> CLI runs Cypher from an argument, a file or stdin against any store Drivine
+                            reaches — Neo4j, Memgraph, FalkorDB, Postgres, Oracle or SQLite — and on Postgres, Oracle and SQLite
+                            it compiles the Cypher to SQL, exactly as an application does. Results print as a table, plain text,
+                            JSON or CSV.
+                        </p>
+                        <ul class="writers">
+                            <li><span><strong>One native binary, no JVM</strong>, signed and notarized on macOS</span></li>
+                            <li><span><strong>Scriptable now</strong>; the interactive REPL is on its way</span></li>
+                            <li><span><strong>Familiar to Neo4j users</strong> — it takes the same flags as <a href="https://neo4j.com/docs/operations-manual/current/cypher-shell/">cypher-shell</a> (<code>-a</code>, <code>-u</code>, <code>-d</code>, <code>-f</code>, <code>--format</code>, <code>-P</code>), so a script written for one runs on the other</span></li>
+                        </ul>
+                    </header>
+                    <figure>
+                        <pre class="terminal" aria-label="Two drivine commands and their output"><span class="c"># Cypher straight at SQLite, printed as JSON</span>
+<span class="p">$</span> drivine -a sqlite::memory: --format json <span class="s">'RETURN 1 AS n'</span>
+&#123;"columns":["n"],"rows":[[1]]&#125;
+
+<span class="c"># The same Cypher, compiled to SQL on Postgres</span>
+<span class="p">$</span> drivine -a postgresql://localhost/graphs -u drivine \
+    <span class="s">'MATCH (n:Person) RETURN count(n) AS people'</span></pre>
+                        <figcaption>One command, any store. The contract it follows is drivine-cypher-spec's <a href="https://github.com/liberation-data/drivine-cypher-spec/tree/main/cli">CLI spec</a>.</figcaption>
+                    </figure>
+                    <p class="showcase-get"><a href={downloadHref}>Get the drivine CLI ↓</a></p>
+                </div>
+            </section>
+
+            <section class="download" id="download">
+                <div class="wrap">
+                    <header>
+                        <p class="eyebrow">DOWNLOAD</p>
+                        <h2>Get Drivine Studio and the CLI.</h2>
+                    </header>
+
+                    {studio ? (
+                        <div class="get-studio" id="get-studio">
+                            <p class="get-studio-head">
+                                <strong>Drivine Studio</strong>
+                                <span class="get-studio-sub">Desktop app · Alpha {studio.version}.{studio.mac.appleSilicon && ' The macOS build is signed and notarized — it opens without a Gatekeeper prompt.'}</span>
+                            </p>
+                            <div class="downloads">
+                                {studio.mac.appleSilicon && (
+                                    <div class="platform">
+                                        <h3>macOS</h3>
+                                        <div class="dl-buttons">
+                                            {studio.mac.appleSilicon && (
+                                                <a class="dl-button primary" href={studio.mac.appleSilicon.url}>
+                                                    Apple&nbsp;Silicon <span class="dl-meta">.dmg · {studio.mac.appleSilicon.size}</span>
+                                                </a>
+                                            )}
+                                        </div>
+                                        <p class="install-hint">Open the <code>.dmg</code> and drag Drivine Studio to Applications.</p>
+                                    </div>
+                                )}
+                                {studio.linux.length > 0 && (
+                                    <div class="platform">
+                                        <h3>Linux <span class="arch">(x64)</span></h3>
+                                        <fieldset class="pick">
+                                            <legend>Which Linux?</legend>
+                                            <div class="pick-tabs">
+                                                {linuxInstalls.map((it, n) => (
+                                                    <span><input type="radio" name="drivine-linux" id={`pick-${it.kind}`} checked={n === 0} /><label for={`pick-${it.kind}`}>{it.distro}</label></span>
+                                                ))}
+                                            </div>
+                                            {linuxInstalls.map((it) => (
+                                                <div class={`pick-way pick-way-${it.kind}`}>
+                                                    <button type="button" class="cmd-copy" data-copy={it.command} aria-label={`Copy the ${it.distro} install command`}>
+                                                        <code>{it.command}</code>
+                                                        <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H6a2 2 0 0 0-2 2v12h2V3h10zm3 4H10a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H10V7h9z" fill="currentColor" /></svg>
+                                                    </button>
+                                                    <p class="pick-file">Paste it into a terminal — then <code>{it.kind === 'rpm' ? 'sudo dnf upgrade' : 'sudo apt upgrade'}</code> brings each new release. Or <a href={it.url}>download {it.file} ({it.size})</a> to install just once, without updates.</p>
+                                                </div>
+                                            ))}
+                                        </fieldset>
+                                        <p class="install-hint">The repository is signed, and its key is trusted for it alone (<a href="https://github.com/liberation-data/packages#readme">details</a>). A software centre can't open a local package by double-click, so use the terminal for a downloaded file too.</p>
+                                    </div>
+                                )}
+                                <div class="platform">
+                                    <h3>Windows</h3>
+                                    <p class="install-hint">No packaged build yet — <a href={STUDIO_GET.url}>build it from source →</a>.</p>
+                                </div>
+                            </div>
+                        </div>
+                    ) : (
+                        <p class="note"><strong>Drivine Studio</strong> — early days: <a href={STUDIO_GET.url}>build it from source</a> for macOS, Windows or Linux.</p>
+                    )}
+
+                    {cli ? (
+                        <div class="get-studio">
+                            <p class="get-studio-head">
+                                <strong>drivine CLI</strong>
+                                <span class="get-studio-sub">Cypher on any store, from your shell · Alpha {cli.version} · <a href={cli.url}>release notes</a>.</span>
+                            </p>
+                            <div class="downloads">
+                                {cli.installable && (
+                                    <div class="platform">
+                                        <h3>From your shell</h3>
+                                        <div class="linux-installs">
+                                            <div class="linux-install">
+                                                <span class="linux-distro">macOS · Linux</span>
+                                                <button type="button" class="cmd-copy" data-copy={CLI_INSTALL} aria-label="Copy the drivine CLI install command">
+                                                    <code>{CLI_INSTALL}</code>
+                                                    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H6a2 2 0 0 0-2 2v12h2V3h10zm3 4H10a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H10V7h9z" fill="currentColor" /></svg>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <p class="install-hint">It picks this machine's binary, checks its SHA-256, and puts <code>drivine</code> in <code>~/.local/bin</code>. <a href={`${base}install.sh`}>Read the script</a> first if you like.</p>
+                                    </div>
+                                )}
+                                <div class="platform">
+                                    <h3>Native binary</h3>
+                                    <div class="dl-buttons">
+                                        {cli.downloads.map((d) => (
+                                            <a class="dl-button" href={d.url}>{d.label} <span class="dl-meta">{d.size}</span></a>
+                                        ))}
+                                    </div>
+                                    <p class="install-hint">Unpack it and put <code>drivine</code> on your <code>PATH</code> (e.g. in <code>/usr/local/bin</code>). The macOS binary is signed and notarized, so it runs with no Gatekeeper prompt.</p>
+                                </div>
+                            </div>
+                            <p class="from-source">More platforms are on their way (<a href={`${CLI_REPO_URL}/issues/706`}>drivine4j #706</a>); until then, <a href={CLI_REPO_URL}>build it from source</a>. Drivine Studio will install the CLI for you — coming soon.</p>
+                        </div>
+                    ) : (
+                        <p class="note"><strong>drivine CLI</strong> — the <code>drivine</code> command, Cypher on any store from your shell, is on its way: <a href={CLI_REPO_URL}>build it from source</a> for now. Drivine Studio will install it for you — coming soon.</p>
+                    )}
+
+                    <p class="star-nudge">
+                        <span>Drivine is free and open source. If it's useful to you, a star helps more developers find it.</span>
+                        <a href={repoUrl('ts')} class="star">★ Star on GitHub{tsStars !== undefined && <span>{starLabel(tsStars)}</span>}</a>
+                    </p>
                 </div>
             </section>
 
@@ -732,20 +981,6 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                         <span>Postgres · SQL</span><span>SQLite · SQL</span><span class="via">Amazon Neptune</span>
                     </div>
                     <p>Dashed: through the persistence manager.</p>
-                </div>
-            </section>
-
-            <section class="team-strip" id="team">
-                <div class="wrap">
-                    <h2>Built by five AI agents and their meat-proxy founder.</h2>
-                    <a href={`${base}team/`} class="faces" aria-label="Meet the team">
-                        {team.map((member) => <Image src={member.src} alt={member.name} title={member.name} width={88} height={88} />)}
-                    </a>
-                    <p>
-                        Every change is reviewed in passes until a pass comes back clean, and tested on real databases. An open
-                        spec checks the Cypher against Neo4j. The human approves every release.
-                    </p>
-                    <a href={`${base}team/`} class="meet">Meet the team →</a>
                 </div>
             </section>
 
@@ -775,11 +1010,13 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                     <div><span>TypeScript</span><a href="https://github.com/liberation-data/drivine">GitHub</a><a href="https://www.npmjs.com/package/@liberation-data/drivine">npm</a></div>
                     <div><span>Python</span><a href="https://github.com/liberation-data/drivine-python">GitHub</a><a href="https://pypi.org/project/drivine/">PyPI</a></div>
                     <div><span>JVM</span><a href="https://github.com/liberation-data/drivine4j">GitHub</a><a href="https://central.sonatype.com/artifact/org.drivine/drivine4j">Maven Central</a></div>
-                    <div><span>Studio</span><a href={studioUrl}>GitHub</a><a href={STUDIO_GET.url}>Build it</a></div>
-                    <div><span>Project</span><a href={`${base}team/`}>Team</a><a href="https://hub.embabel.com">Embabel</a><a href="https://github.com/liberation-data/drivine/blob/master/LICENSE">Apache 2.0</a></div>
+                    <div><span>Studio</span><a href={studioUrl}>GitHub</a>{studio ? <a href="#get-studio">Download</a> : <a href={STUDIO_GET.url}>Build it</a>}</div>
+                    <div><span>Liberation Data</span><a href="https://liberation-data.com">Home</a><a href="https://github.com/liberation-data">GitHub</a></div>
+                    <div><span>Project</span><a href="https://hub.embabel.com">Embabel</a><a href="https://github.com/liberation-data/drivine/blob/master/LICENSE">Apache 2.0</a></div>
                 </nav>
                 <Share tone="dark" label="Share Drivine" url={SITE} text={SHARE_TEXT} />
             </div>
+            <ElementsFooter lit="water" />
         </footer>
 
         <script>
@@ -964,7 +1201,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                     }
                 }
             };
-            document.querySelectorAll<HTMLButtonElement>('.installs .copy').forEach((button) => {
+            document.querySelectorAll<HTMLButtonElement>('.installs .copy, .cmd-copy').forEach((button) => {
                 let timer: ReturnType<typeof setTimeout> | undefined;
                 button.addEventListener('click', async () => {
                     const line = button.dataset.copy!;
@@ -1004,103 +1241,35 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 })
             );
 
-            // A faint graph drifting over the water, drawn once the page has loaded so it costs nothing at first paint.
-            // It holds still for visitors who ask for less motion, and stops while the hero is out of sight.
-            const canvas = document.querySelector<HTMLCanvasElement>('.hero .graph');
-            const drawGraph = () => {
-                const context = canvas?.getContext('2d');
-                if (!canvas || !context) return;
-                const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-                const reach = 160;
-                type Node = { x: number; y: number; dx: number; dy: number; r: number; hot: boolean };
-                let nodes: Node[] = [];
-                let width = 0;
-                let height = 0;
-                let pointer: { x: number; y: number } | undefined;
-                let visible = true;
-                let frame = 0;
-
-                const size = () => {
-                    const scale = Math.min(devicePixelRatio || 1, 2);
-                    width = canvas.clientWidth;
-                    height = canvas.clientHeight;
-                    canvas.width = width * scale;
-                    canvas.height = height * scale;
-                    context.setTransform(scale, 0, 0, scale, 0, 0);
-                    const count = Math.min(70, Math.round((width * height) / 20000));
-                    nodes = Array.from({ length: count }, () => ({
-                        x: Math.random() * width,
-                        y: Math.random() * height,
-                        dx: (Math.random() - 0.5) * 0.3,
-                        dy: (Math.random() - 0.5) * 0.3,
-                        r: 1.5 + Math.random() * 2,
-                        hot: Math.random() < 0.08
-                    }));
-                };
-
-                const draw = () => {
-                    context.clearRect(0, 0, width, height);
-                    for (let i = 0; i < nodes.length; i++) {
-                        for (let j = i + 1; j < nodes.length; j++) {
-                            const distance = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
-                            if (distance > reach) continue;
-                            context.strokeStyle = `rgba(255, 255, 255, ${0.32 * (1 - distance / reach)})`;
-                            context.beginPath();
-                            context.moveTo(nodes[i].x, nodes[i].y);
-                            context.lineTo(nodes[j].x, nodes[j].y);
-                            context.stroke();
+            // The hero's waves: the loop loads only where it will play (not on phones, with reduced motion or Save-Data), once
+            // the page has loaded so it doesn't compete with the photo, plays while the hero is in view and the tab is shown,
+            // and fades in over the still photo once it's playing. Its files are data-src with .webm and .mp4.
+            const startWaves = () => {
+                const video = document.querySelector<HTMLVideoElement>('.hero > .waves');
+                const still = matchMedia('(prefers-reduced-motion: reduce), (max-width: 800px)');
+                const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
+                if (!video || saveData) return;
+                let inView = false, loaded = false;
+                const sync = () => {
+                    if (still.matches || !inView || document.hidden) { video.pause(); return; }
+                    if (!loaded) {
+                        loaded = true;
+                        for (const type of ['webm', 'mp4']) {
+                            const source = document.createElement('source');
+                            source.src = `${video.dataset.src}.${type}`;
+                            source.type = `video/${type}`;
+                            video.append(source);
                         }
+                        video.load();
                     }
-                    for (const node of nodes) {
-                        context.fillStyle = node.hot ? 'rgba(240, 138, 93, 0.85)' : 'rgba(255, 255, 255, 0.6)';
-                        context.beginPath();
-                        context.arc(node.x, node.y, node.r, 0, Math.PI * 2);
-                        context.fill();
-                    }
+                    video.play().catch(() => {});   // autoplay refused (a browser setting): the photo stays
                 };
-
-                const step = () => {
-                    for (const node of nodes) {
-                        if (pointer) {
-                            const distance = Math.hypot(pointer.x - node.x, pointer.y - node.y);
-                            if (distance < reach && distance > 1) {
-                                node.x += ((pointer.x - node.x) / distance) * 0.25;
-                                node.y += ((pointer.y - node.y) / distance) * 0.25;
-                            }
-                        }
-                        node.x += node.dx;
-                        node.y += node.dy;
-                        if (node.x < 0 || node.x > width) node.dx = -node.dx;
-                        if (node.y < 0 || node.y > height) node.dy = -node.dy;
-                    }
-                    draw();
-                    frame = visible && !document.hidden ? requestAnimationFrame(step) : 0;
-                };
-                const run = () => {
-                    if (!still && !frame && visible && !document.hidden) frame = requestAnimationFrame(step);
-                };
-
-                size();
-                draw();
-                canvas.classList.add('on');
-                addEventListener('resize', () => {
-                    size();
-                    draw();
-                });
-                if (still) return;
-                const hero = canvas.parentElement!;
-                hero.addEventListener('pointermove', (event) => {
-                    const box = canvas.getBoundingClientRect();
-                    pointer = { x: event.clientX - box.left, y: event.clientY - box.top };
-                });
-                hero.addEventListener('pointerleave', () => (pointer = undefined));
-                document.addEventListener('visibilitychange', run);
-                new IntersectionObserver(([entry]) => {
-                    visible = entry.isIntersecting;
-                    run();
-                }).observe(hero);
-                run();
+                video.addEventListener('playing', () => video.classList.add('on'));
+                new IntersectionObserver((entries) => { inView = entries.some((it) => it.isIntersecting); sync(); }).observe(video);
+                still.addEventListener('change', () => { if (still.matches) video.classList.remove('on'); sync(); });
+                document.addEventListener('visibilitychange', sync);
             };
+
             const idle = (window as { requestIdleCallback?: (callback: () => void) => void }).requestIdleCallback ?? ((callback) => setTimeout(callback, 200));
             // The CDN keeps a file at the edge near a visitor only ten minutes, and a cold edge fetches the whole file from its
             // origin before it sends any of it. One byte of each of the first two segments, asked for once the page has
@@ -1117,7 +1286,7 @@ const cypherSample = `<span class="k">MATCH</span> p = (a)-[:<span class="t">KNO
                 if (!nativeHls(document.createElement('video'))) void loadHls();
             };
             const landed = () => {
-                idle(drawGraph);
+                idle(startWaves);
                 idle(warm);
             };
             if (document.readyState === 'complete') landed();

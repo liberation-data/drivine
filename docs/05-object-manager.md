@@ -82,6 +82,40 @@ tags: Set<string>;                               // neither: TypeScript records 
 
 Loading a set without `@EmptyWhenAbsent` as a `Set` is a change from 3.2, which loaded it as the array the store held.
 
+**Dates.** A field declared a `Date` loads as a `Date` on every store, as Neo4j's and Memgraph's drivers give one, in a
+fragment, a view's root and its relationships, a nested view, a relationship fragment, a path's end and a `@NodeId`,
+through `load`, `loadAll`, `loadNearest`, `loadMatching`, `edges.loadRelated` and `update`
+([#807](https://github.com/liberation-data/drivine/issues/807)). Oracle, Postgres, SQLite and FalkorDB hold a date as
+its ISO 8601 text, which loaded as that text before. Drivine knows a field is declared a `Date` as it knows a field
+holds a set: where TypeScript records its type, for a decorated field, whatever the decorator, or where the class
+initializes the field with a `Date`. A field neither decorated nor initialized, or declared with a union such as
+`Date | null`, loads as the store gives it: a `Date` on Neo4j and Memgraph, its text elsewhere. So does a list of dates
+(`Date[]`), which TypeScript records as an `Array`, and a row a `QuerySpecification`'s `.transform` maps, which is not
+the object manager's. A null loads as null, and a text that is no ISO 8601 date, or a day the month hasn't, as the text.
+
+```typescript
+@GraphProperty('due_at') due: Date;   // decorated: loads as a Date
+openedAt = new Date(0);               // initialized: loads as a Date
+seenAt: Date;                         // neither: a Date on Neo4j and Memgraph, its text on the other stores
+```
+
+On Oracle, Postgres and SQLite, a save writes each property it leaves as a load gave it exactly as the store held it,
+byte for byte ([#811](https://github.com/liberation-data/drivine/issues/811)). So an undecorated `Date` field, which
+loads as its text, is saved back as the date, not as a string, and a datetime keeps the nanoseconds and the offset a
+`Date` can't hold, a field declared a `Date` included. This holds for every save of an object a load made: `save`,
+`save` with `from`, `saveAll`, `update` and `patchAll`, of a fragment and of a view, its root, its related nodes, its
+nested views and its relationship fragments, a list of dates among them. A property is unchanged where its value
+deep-equals what the load gave, a `Date` by its time; one changed, in place or given anew, is written as any value is,
+and every property is still written. These cases aren't recognised, and their undecorated dates are saved as their text:
+
+- An object copied out of what a load returned, by a spread or `structuredClone`, is a new object to the save. Save the
+  loaded object, or give it as `from`. `from` stands for a view's root only: a related node of a view's copy must be
+  the one the load gave, not a copy of it.
+- An entry of a `@PropertyBag` is written as the load gave it, so a date in a bag is saved as its text.
+- A set is unchanged only in the order the load gave its items: the same items in another order are written afresh.
+- A new `Date` in an undecorated field is saved as a date but loads as its text, so it can't round-trip. Declare a
+  field that holds a date with a decorator, or initialize it with a `Date`.
+
 `save`, `patch`, `patchAll` and `edges.relate` all write a set as the list of its items, and a `@JsonPacked` one as the
 JSON text of that list, which is also what a `where` compares a packed set field with. In 3.2, `patch` wrote a packed
 set as `{}`, and on Postgres and Oracle so did `patch` and `relate` any set, losing its items; a `where` comparing a
@@ -90,10 +124,33 @@ packed field with a set compared it with `{}`, and matched nothing.
 **Whole numbers past 2^53.** A `bigint` is written as the whole number it is, with every digit, wherever a save,
 `patch`, `patchAll` or `edges.relate` writes a value: a property, a list's item, a property bag, a `@JsonPacked` field,
 a relationship's property and a `@NodeId`. A `where` compares a field with one as that number too. Before #739, a
-`bigint` threw `Do not know how to serialize a BigInt` on Oracle, Postgres and SQLite.
+`bigint` threw `Do not know how to serialize a BigInt` on Oracle, Postgres and SQLite. A JavaScript number past 2^53
+that is whole is written with its digits too, as a statement binds it: 2^60 as `1152921504606846976`, not as its
+shortest text, `1152921504606847000`.
+
+**Floats, bytes, typed arrays, NaN and the infinities.** On Oracle, Postgres and SQLite, wherever a save, `patch`,
+`patchAll` or `edges.relate` writes a value, it is held as a `CREATE` given the same value holds it: the shared
+compiler's module writes it for the store
+([drivine-cypher-spec#329](https://github.com/liberation-data/drivine-cypher-spec/issues/329)), so a value saved and
+one a Cypher statement wrote read back alike.
+
+- **Floats.** On Oracle every float is held as a binary double, so a `cypherFloat(2)` saved reads back by Cypher as the
+  float `2.0`, not the number `2`. On Postgres a whole float is held with its fraction (`2.0`). A JavaScript number that
+  is whole is an integer, as in a statement's parameters: give `cypherFloat(n)` for a whole float. -0 is the float
+  `-0.0` (`0.0` on Postgres), as no integer is -0. A `@NodeId` that is a float is found by a load, a delete,
+  `edges.relate` and `loadRelated` as the store holds it, as a save finds it: compared as the JSON number `1.0E-7`
+  (not JavaScript's text `1e-7`), and on Oracle as the binary double held.
+- **Bytes and typed arrays.** Bytes (a `Uint8Array`, an `Int8Array`, a `Buffer`) are held as the list of their signed
+  values, as drivine4j and Neo4j hold them (`[1, 2, -1]` for 1, 2, 255). A `Float32Array` or a `Float64Array`, such as
+  an embedding, is the list of its numbers, each a float; another typed array is the list of its numbers.
+- **NaN and the infinities.** Oracle holds them, as binary doubles, and SQLite holds an infinity (as `9e999`). Where the
+  store's JSON holds no such number, Postgres's NaN and infinities and SQLite's NaN, the value, at any depth, is refused
+  with a `DrivineError` with the message a `CREATE` given it is refused with, such as "A statement that writes is given
+  NaN or an infinity, which Postgres's `jsonb` holds as no number: it would store another value in its place." The
+  refusal comes before anything is written, `patchAll`'s first statement included.
 
 A load gives a field's whole numbers the type the model declares, not one their size picks. A field declared a
-`bigint` loads each as a `bigint`, with the digits Postgres and SQLite kept. Three things declare it:
+`bigint` loads each as a `bigint`, with the digits Postgres, SQLite, Neo4j and Memgraph kept. Three things declare it:
 
 - a decorated field TypeScript records as `bigint`, such as `@NodeId() id: bigint`;
 - a field the class initializes with a `bigint`, such as `count: bigint = 0n`;
@@ -217,11 +274,12 @@ export class SessionStarter {
 ```
 
 A node of the ordered hop without the property comes last, whichever way the path is read. Targets whose first nodes
-hold equal values come in no set order. The property should hold values of one type: every backend reads the order the
-same way where it does, a text of digits such as `'0100'` is ordered as text, and an empty text is a text, the lowest
-one. Where it holds texts on some nodes and
-numbers on others, every backend reads every text before every number lowest first, and after them highest first, as
-Neo4j's ORDER BY does. A group key's path names no order: `pathKey` refuses one.
+hold equal values come in no set order. A text of digits such as `'0100'` is ordered as text, and an empty text as a
+text, the lowest one. On Neo4j and the SQL backends a date is ordered by its moment, an offset's included, not by its
+text. Where the property holds values of several kinds, Neo4j, Memgraph and the SQL backends order them by kind as
+Cypher's ORDER BY does: lowest first a map, a list, a temporal value, a text, a boolean, then a number, and the other
+way highest first. On Neo4j and Memgraph the path is sorted by the engine's own ORDER BY. FalkorDB orders them as its
+own ORDER BY does. A group key's path names no order: `pathKey` refuses one.
 
 #### 6. Aggregates: Counting and Summarising Without Loading
 
@@ -248,6 +306,51 @@ const one = await gom.load(PersonCareer, uuid);                          // unde
 const open = await gom.loadAll(Issue, (q) => ({ where: q.state.eq('open') }));
 const raw = await gom.loadAll(Issue, 'n.state = $state', { state: 'open' }); // a predicate of your own, over n
 ```
+
+On Oracle, Postgres and SQLite a node is found by its id as the store's range index and uniqueness constraint over the
+id are made, so a lookup by id reads that index, and a `Date` id is one node however often it is saved. On every store,
+the graph engines too (#838), an id given as text to `load`, `update`, `patch`, `delete` or `edges` is read as the
+`@NodeId` field's type, as TypeScript records it, and bound as a save writes the field:
+`'6'` finds the node whose number id is 6 (a `bigint` id's 6n), an ISO 8601 text the node whose `Date` id is that moment
+(in UTC where the text has no offset), and `'true'` the node whose boolean id is true. A `string` id is the text given,
+so `'6'` doesn't find a node of the same labels whose id is the number 6. Text that is no value of the type, such as
+`'abc'` for a number id, finds no node: nothing is run, and a DEBUG line says why. A null id finds none either, and runs
+nothing.
+
+On Oracle, Postgres and SQLite an id may be held as a temporal value another writer stored, such as Cypher's
+`date('2026-01-05')` or a drivine4j `Instant` id. A class that declares such an id a `string`, `number`, `bigint` or
+`boolean` can't load the node: the read gives the id as its text, which a lookup by id doesn't find, as it compares the
+id's kind as well, so a save of what was loaded would make a second node. Each read that maps the node (`load`,
+`loadAll`, `loadNearest`, `loadMatching`, `edges.loadRelated`, `update`, a grouped read's path key, and a view's root,
+related nodes, nested views, relationship fragments and path ends) refuses it by name, before anything is written
+([#813](https://github.com/liberation-data/drivine/issues/813)): `Holiday's @NodeId id is declared a string, but the
+node whose id is '2026-01-05' holds it as a date: declare id as a date to load it.`
+
+Declare such an id a `Date`, or `any`. An id declared `any`, `unknown` or a union, which TypeScript records no scalar
+type for, is not refused, and loads as the text the store gives. An id declared a `Date` loads as a `Date`, whether it
+is held as a `datetime`, a `date`, a `localdatetime`, or a `datetime` at another offset or finer than a millisecond (as
+a drivine4j `Instant` may be). Either way the save finds the node and writes its id back as the store held it, byte for
+byte, while the id is unchanged since the load: it binds the stored value the id was loaded from wherever it binds the
+id, as it does an unchanged property ([#815](https://github.com/liberation-data/drivine/issues/815)). So an `any` id and
+a `Date` id round-trip onto their node, by `save`, `save` with `from`, `saveAll`, `update` and `patchAll`, as a view's
+root or related node, and a stale save is told apart from a deleted node. A `Date` a load gave as the id finds the node
+when it is given to `load`, `update`, `patch`, `delete` or `edges` too.
+
+What the load gave is all the save knows. An id changed since the load, or of an object no load made, is written as
+given, so it never takes another node's stored id: a node whose id is held as a date and one whose id is the date's
+text stay two nodes, each saved onto its own. On Oracle, save such a pair one by one: Oracle reads both ids back as the
+date's text, so a `saveAll`, or a view's save, holding both hands both the same stamp, and one of them is then stale.
+And a new id, or an `any` id given as text, is written and looked up as
+TypeScript gives it:
+
+- A new id set through a JS `Date` is written as a `datetime` at UTC to the millisecond: a `date`, a `localdatetime` or
+  an offset id can't be made from TypeScript. Write one with Cypher.
+- Text given as an `any` id, to `load`, `update`, `patch`, `delete` or `edges`, is looked up as text, so it misses a
+  node whose id is held as a date. Load the node another way (`loadAll` with a `where`, a view), and save what loaded.
+- drivine-python is to refuse a union that would load the id as text, as it refuses a `str` id
+  ([drivine-python#560](https://github.com/liberation-data/drivine-python/issues/560)). TypeScript records a union as
+  `Object`, as it records `any`, so Drivine for TypeScript can't tell one from the other, and refuses neither: the same
+  intent, limited by the type information TypeScript keeps.
 
 #### Count
 
@@ -335,7 +438,10 @@ await gom.loadMatching(ChunkView, 'graph databases', { topK: 20, threshold: 0.5,
 
 The index is the fragment's `@FullTextIndex`: on a property for one field, or on the class,
 `@FullTextIndex({ properties: ['title', 'body'] })`, for several. Name one with `property` when the fragment declares
-more than one. The text is the engine's full-text language (Lucene on Neo4j): escape user input yourself.
+more than one. The text is the engine's full-text language (Lucene on Neo4j): escape user input yourself. FalkorDB's
+index reads another language, RediSearch's, so the text is read as Lucene's and given to FalkorDB rewritten in that
+language: it finds what Neo4j finds, any of the words, each matched as it is, not stemmed. A text with no word to look
+for, such as `-only`, is refused there, as on the SQL stores.
 
 **Full-text scores on Postgres, SQLite and Oracle without Oracle Text changed after 3.4.1.** A hit scored by how often
 the query's terms occur in it. It now scores by BM25, as Neo4j's index scores it (see
@@ -414,7 +520,33 @@ where: q.mentions.none((m) => m.resolvedId.eq(entityId))
 
 `gt`, `gte`, `lt` and `lte` are offered on numbers, texts and dates, and the text operators on texts alone.
 
-`eqIgnoreCase` and `containsIgnoreCase` lowercase the property, which no index reads. On a `@CaseInsensitive` field
+**A date is compared as Neo4j compares it on Oracle, Postgres and SQLite.** There the query DSL's conditions, `seek`
+cursors, orders, grouped reads and a `patch`'s `where` are the shared compiler's SQL for the Cypher the DSL writes for
+Neo4j ([drivine-cypher-spec#235](https://github.com/liberation-data/drivine-cypher-spec/issues/235)), so a `Date` is
+compared and ordered by the tag the store holds it as (see
+[Upgrading to 6.0](22-upgrading-to-6.md#values-are-held-as-layout-2-holds-them)), and any value as Cypher compares and
+orders it. A property whose name begins with `$` is read as the store holds it too. A grouped read orders its groups by
+a property key, or a path key by its node's id, as Cypher orders it, a date by its moment, and a text before a boolean
+before a number. Its `min` and `max` are the value of a node of the group, in Cypher's order, of any kind: a text, or
+a date, as well as a number; a date is a `Date` where the property is declared one (see
+[Grouped Reads](#grouped-reads-groups)). A raw `where` is still SQL, and compares a date as the SQL you
+write compares it; outside the DSL, a [Cypher statement](04-cypher-on-a-relational-database.md) compares dates as
+Neo4j does on every store:
+
+```typescript
+const ids = await pm.query<string>(
+    new QuerySpecification<string>(
+        cypherStatement('MATCH (t:Ticket) WHERE t.openedAt > $since RETURN t.id ORDER BY t.openedAt')
+    ).bind({ since: new Date('2026-01-01T00:00:00Z') })
+);
+```
+
+A date inside a `@JsonPacked` property is compared as the property's JSON text, as before, and Neo4j, Memgraph and
+FalkorDB compare dates in the query DSL as before.
+
+`eqIgnoreCase` and `containsIgnoreCase` lowercase the property and the value in the statement, `toLower(n.email) =
+toLower($p)`, so the store lowers both alike (on SQLite by the Cypher compiler's `drivine_lower`, as Neo4j's `toLower()`
+does). An index can't read a property wrapped in a function. On a `@CaseInsensitive` field
 whose index ignores case, they compare with a lowercased copy instead, which the index serves: see
 [Lookups That Ignore Case](#lookups-that-ignore-case).
 
@@ -435,8 +567,11 @@ await gom.loadAll(Account, (q) => ({ where: q.email.eqIgnoreCase('Ada@Example.co
 
 - **The copy.** Every save, create, update, `saveAll`, `patch` and `patchAll`, and the save of a view's related nodes,
   writes a lowercased copy of the property beside it, under `__drivine.lower.<property>` (the name it is stored under,
-  after `@GraphProperty`). The database lowercases it, as it lowercases the value a lookup compares with, so Drivine,
-  drivine4j and drivine-python store and match the same thing. A property with no value has no copy. A load doesn't
+  after `@GraphProperty`); on a SQL store, which holds a property named `$mail` as `$$mail`, the copy is still
+  `__drivine.lower.$mail`. It is lowercased as the store's `toLower()` lowercases the value a lookup compares with: the
+  engine's own on the graph engines, and on Oracle, Postgres and SQLite compiled `toLower()`'s, which lowers as Neo4j
+  does (`İ`, a final sigma, the letters newer than the database's tables), so Drivine, drivine4j and drivine-python
+  store and match the same thing. A property with no value has no copy. A load doesn't
   read it, and a flat `@PropertyBag` never holds it. The copy is no part of whether a save changed the node, so a save
   that only fills one in keeps the node's stamp. Cypher you send yourself writes no copy: see
   [below](#cypher-of-your-own).
@@ -448,15 +583,21 @@ await gom.loadAll(Account, (q) => ({ where: q.email.eqIgnoreCase('Ada@Example.co
   ([FalkorDB#551](https://github.com/FalkorDB/FalkorDB/issues/551)), so it is refused there; its range index works.
 - **Filling it in.** Ensuring an item that ignores case first fills the copy in on every node of the label that lacks
   it, 10,000 nodes a statement, and records that every node has it: on the store's `DrivineStore` node on the graph
-  engines, in the graph's catalog on Oracle and Postgres. An item made anew, or recreated, fills the copies in again.
+  engines, in the graph's catalog on Oracle, Postgres and SQLite, with the version of the lowering the copies were
+  written by. An item made anew, or recreated, fills the copies in again. On a SQL store a record of another lowering,
+  or of none, as an earlier version wrote, counts as not filled in: a lookup lowercases the property itself until the
+  next ensure, which fills in again only the nodes whose copy differs, and records the current lowering.
+  On Oracle, Postgres and SQLite every ensure also fills in again the copy of a property named with a `$`, though
+  recorded: an earlier version wrote none, or wrote it under the held name, `__drivine.lower.$$mail`, which no lookup
+  reads, so a node it saved is missed by a lookup until an ensure has run.
 - **The lookup.** Once the copy is recorded, `eqIgnoreCase` and `containsIgnoreCase` on the field compare with the copy:
   in a load, a count, a `deleteAll`, a grouped read and a patch's condition, on the root's own fields. Until then, and
-  for an empty value or a related node's field, they lowercase the property, as for any field: the same answer, without
-  the index. A manager knows at once what it recorded, and reads what another recorded at least once a minute.
+  for an empty value or a related node's field, they lowercase the property and the value, as for any field: the same
+  answer, without the index. A manager knows at once what it recorded, and reads what another recorded at least once a minute.
 - **A long text.** On Oracle the copy is written whole, as a CLOB, however long the text, but an index over it holds no
-  copy past 4,000 bytes. So a lookup by a value that may lowercase past that, one of more than 1,333 characters,
-  compares the copy as a CLOB on every node of the label instead of reading the index. Neo4j refuses to save a text too
-  large for its range index over the copy.
+  copy past 4,000 bytes. So a lookup by a value that lowercases past that compares the copy as a CLOB on every node of
+  the label instead of reading the index; a shorter one, however many characters, reads the index. Neo4j refuses to
+  save a text too large for its range index over the copy.
 - <a id="cypher-of-your-own"></a>**Cypher of your own keeps no copy, on any store.** Drivine runs a statement you send
   as written on the graph engines, and on Oracle, Postgres and SQLite compiles it to SQL and adds nothing to it. So a
   `SET`, `CREATE`, `MERGE` or `REMOVE` of the property leaves the copy as it was, or leaves the node without one, and so
@@ -575,8 +716,10 @@ const page = await gom.loadAll(SessionView, (q) => ({
 }));
 ```
 
-- **The ordered properties must not be null.** A row whose key is null meets no comparison, so it drops out of every
-  page after the first.
+- **The ordered properties must not be null in the data.** A row whose key is null meets no comparison, so it drops out
+  of every page after the first, without a word. The stores don't agree on where nulls sort either, so what is lost
+  differs from one to another. Order by properties that always have a value, or leave the nulls out in `where`
+  (`q.session.lastActivityAt.isNotNull()`).
 - `seek` is refused without a matching order, with a null cursor value, with `skip`, with an order that places its
   nulls, and with an expression.
 - **Index the cursor.** A keyset is cheap only where the engine can seek into an index and stop. The index mirrors the
@@ -656,6 +799,8 @@ const ratings = await gom.groups.load(Feedback, (q) => ({
 // [{ page: '/install', votes: 3, likes: 2 }, …]: each row is typed by its keys and aggregates
 ```
 
+The `createdAt.gte(march)` above compares a `Date` as Neo4j does on every store: see [Operators](#operators).
+
 | Filter | Removes |
 | --- | --- |
 | `where` | nodes, before anything is grouped |
@@ -679,6 +824,9 @@ const top = await gom.groups.load(Message, (q) => ({
 top.map((it) => [it.user.username, it.messages]);
 ```
 
+A path key's groups are ordered by its node's id, so its class needs a `@NodeId`. One with none is refused by
+name, before anything is run: `GuideUser has no @NodeId field, which a path key is ordered by.`
+
 The aggregates are `count(filter?)`, `sum(property, filter?)`, `avg`, `min` and `max`. `having` compares an aggregate
 with a number by `eq`, `neq`, `gt`, `gte`, `lt` or `lte`, its entries joined by AND.
 
@@ -691,7 +839,34 @@ What every engine agrees on:
 - An aggregate's filter never takes a node out of its group: a group none of whose nodes meet it still has 0.
 - Ties are broken by the keys, ascending, so a top 5 is the same five on every engine.
 
-Where Oracle differs: `min` and `max` of a text skip a value stored as `""`, which Oracle reads as no value.
+`min` and `max` of a text keep a value stored as `""`, as Cypher does, on Oracle too: the `min` of `""` and `"a"` is
+`""`.
+
+`min` and `max` of a property declared a `Date` are a `Date` on every store, the instant a load gives, as drivine4j
+gives a grouped value as the type its handle declares
+([#785](https://github.com/liberation-data/drivine/issues/785)). Drivine knows a property is declared a `Date` as it
+knows a field holds a [Set](#1-nodefragment-a-node): where TypeScript records its type, which it does for a decorated
+field, whatever the decorator, or where the class initializes the field with a `Date`. A field neither decorated nor
+initialized leaves no type at run time, and TypeScript records a union, such as `Date | null`, as `Object`: a `min` or
+`max` of such a field is given as the store gives it, a `Date` on Neo4j, the text FalkorDB holds, and Cypher's text of
+the date (`'2026-01-01T00:00:00Z'`) on Oracle, Postgres and SQLite. A key is given as the store gives it, as are
+`count`, `sum` and `avg`.
+
+```typescript
+@NodeFragment({ labels: ['Feedback'] })
+export class Feedback {
+    @NodeId() id: string;
+    page: string;
+    @GraphProperty('created_at') createdAt: Date;  // decorated: its min and max are Dates
+    updatedAt: Date;                                // neither decorated nor initialized: given as the store gives it
+}
+
+const [first] = await gom.groups.load(Feedback, (q) => ({
+    keys: { page: key(q.page) },
+    aggregates: { earliest: min(q.createdAt), latest: max(q.createdAt) }
+}));
+// first.earliest is a Date on every store
+```
 
 On Oracle and Postgres, a `sum` or an `avg` of decimals is worked out in exact decimal, so it is more accurate:
 0.1 + 0.2 is 0.3 there, where doubles give 0.30000000000000004. It differs from a graph engine's only around its 16th

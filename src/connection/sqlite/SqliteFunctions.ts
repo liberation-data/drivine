@@ -1,3 +1,4 @@
+import { heldKey } from '@/cypher/ValueLayout';
 import { SqliteGraph, hasLabels, path, textOf } from '@/backend/sqlite/SqliteGraph';
 import { Stopped } from '@/backend/sqlite/PlanStopped';
 import { SqlitePlanWriter } from '@/backend/sqlite/SqlitePlanWriter';
@@ -15,13 +16,16 @@ import { registerCypherFunctions, SqliteCypherFunctionNames } from '@/connection
  * - `drivine_write(graph, plan, shapes, mark, returns, patched_if)` carries out a plan of steps (see SqlitePlanWriter);
  * - `drivine_delete(graph, nids)` deletes the nodes a statement selected, and counts them;
  * - `drivine_lower_copies(graph, label, property, batch)` fills in the lowercased copies of a property;
- * - `drivine_similarity(embedding, vector, similarity)` scores an embedding against a vector;
- * - `drivine_regexp_count(text, expression)` counts a regular expression's matches, and `regexp` is SQLite's `REGEXP`;
- * - `drivine_lower(text)` lowers text as Unicode does: SQLite's own `lower` lowers only ASCII;
+ * - `drivine_regexp_count(text, expression)` counts a regular expression's matches;
  * - `drivine_epoch(text)` reads a moment as nanoseconds since the epoch, so moments compare exactly.
  *
- * Compiled Cypher calls the rest, by the names {@link SqliteCypherFunctionNames} gives (`EQUAL`, `CYPHER` …): see
- * registerCypherFunctions.
+ * Compiled Cypher calls the rest, by the names {@link SqliteCypherFunctionNames} gives (`CYPHER`, `FAIL` …), and the
+ * shared compiler's own, `regexp` (SQLite's `REGEXP`), `drivine_lower` and `drivine_upper` among them: see
+ * registerCypherFunctions. `drivine_lower` lowers text as Neo4j's `toLower()` and a full-text index do, as Java's
+ * `toLowerCase(Locale.ROOT)` lowers it (drivine-cypher-spec#916): SQLite's own `lower` lowers only ASCII. Its name is
+ * kept here for the SQL that calls it, and `drivine_upper`'s, Cypher's `toUpper`, beside it (drivine-cypher-spec#919).
+ * A vector search's `drivine_similarity(embedding, vector, similarity)` is the module's too since host version 14
+ * (drivine-cypher-spec#834), so nothing here registers one that would shadow it.
  *
  * A function that reads only its arguments is registered as deterministic, so SQLite may index an expression over it.
  * One that gives a count or a truth value gives an integer, as drivine4j's do: a JavaScript number SQLite holds as real.
@@ -30,11 +34,10 @@ export const SqliteFunctions = {
     WRITE: 'drivine_write',
     DELETE: 'drivine_delete',
     LOWER_COPIES: 'drivine_lower_copies',
-    SIMILARITY: 'drivine_similarity',
     REGEXP_COUNT: 'drivine_regexp_count',
     LOWER: 'drivine_lower',
+    UPPER: 'drivine_upper',
     EPOCH: 'drivine_epoch',
-    REGEXP: 'regexp',
     ...SqliteCypherFunctionNames,
 
     /** Registers every function on `db`, for the statements run on it. */
@@ -64,29 +67,16 @@ export const SqliteFunctions = {
                 Number(batch)
             )
         );
-        const score = similarity();
-        db.function(SqliteFunctions.SIMILARITY, { deterministic: true }, (embedding, vector, kind) =>
-            score(embedding, vector, kind)
-        );
         db.function(SqliteFunctions.REGEXP_COUNT, { deterministic: true }, (text, expression) => {
             if (text == null || expression == null) {
                 return BigInt(0);
             }
             return BigInt(String(text).match(patterns.of(String(expression), 'g'))?.length ?? 0);
         });
-        db.function(SqliteFunctions.REGEXP, { deterministic: true }, (expression, text) => {
-            if (expression == null || text == null) {
-                return null;
-            }
-            return BigInt(patterns.of(String(expression), '').test(String(text)) ? 1 : 0);
-        });
-        db.function(SqliteFunctions.LOWER, { deterministic: true }, (text) =>
-            text == null ? null : String(text).toLowerCase()
-        );
         db.function(SqliteFunctions.EPOCH, { deterministic: true }, (text) =>
             text == null ? null : epoch(String(text).trim())
         );
-        registerCypherFunctions(db, patterns);
+        registerCypherFunctions(db);
     }
 };
 
@@ -150,12 +140,15 @@ function lowerCopies(
     batch: number
 ): number {
     const graph = new SqliteGraph(name);
+    // The copy is named for the user's name, and the value read where the node holds it, $$mail for $mail
+    // (drivine-cypher-spec#355).
+    const held = heldKey(property);
     const copy = path(LowerCopies.of(property));
-    const lowered = (alias: string): string => `${SqliteFunctions.LOWER}(${textOf(alias, property)})`;
+    const lowered = (alias: string): string => `${SqliteFunctions.LOWER}(${textOf(alias, held)})`;
     return statements.update(
         [
             `UPDATE ${graph.nodes} AS n`,
-            `SET props = CASE WHEN ${textOf('n', property)} IS NULL THEN json_remove(n.props, ${copy}) ` +
+            `SET props = CASE WHEN ${textOf('n', held)} IS NULL THEN json_remove(n.props, ${copy}) ` +
                 `ELSE json_set(n.props, ${copy}, ${lowered('n')}) END`,
             `WHERE n.nid IN (`,
             `    SELECT m.nid FROM ${graph.nodes} m`,
@@ -164,65 +157,6 @@ function lowerCopies(
         ].join('\n'),
         batch
     );
-}
-
-/**
- * `drivine_similarity(embedding, vector, similarity)`: the score of the embedding against the vector, each a JSON array
- * of numbers, by `COSINE` or `EUCLIDEAN`, as the graph engines score it: `(1 + cos) / 2`, and `1 / (1 + d²)`. Null where
- * either is not an array of numbers, where they differ in size, or where a cosine is asked of a vector with no length.
- * Every row of a search is measured against the same vector, so the last one read is kept.
- */
-function similarity(): (...args: SqliteValue[]) => SqliteValue {
-    let lastText: string | undefined;
-    let last: number[] | undefined;
-    return (embeddingText, vectorText, kind) => {
-        const embedding = embeddingText == null ? undefined : vector(String(embeddingText));
-        const text = vectorText == null ? undefined : String(vectorText);
-        if (text !== lastText) {
-            last = text === undefined ? undefined : vector(text);
-            lastText = text;
-        }
-        if (!embedding || !last || embedding.length !== last.length) {
-            return null;
-        }
-        return kind === 'EUCLIDEAN' ? euclidean(embedding, last) : cosine(embedding, last);
-    };
-}
-
-/** `1 / (1 + d²)`, `d` the distance between `a` and `b`. */
-function euclidean(a: number[], b: number[]): number {
-    let sum = 0;
-    for (let i = 0; i < a.length; i++) {
-        const d = a[i] - b[i];
-        sum += d * d;
-    }
-    return 1 / (1 + sum);
-}
-
-/** `(1 + cos) / 2` of the angle between `a` and `b`; null where either has no length, and so no direction. */
-function cosine(a: number[], b: number[]): number | null {
-    let dot = 0;
-    let lengthA = 0;
-    let lengthB = 0;
-    for (let i = 0; i < a.length; i++) {
-        dot += a[i] * b[i];
-        lengthA += a[i] * a[i];
-        lengthB += b[i] * b[i];
-    }
-    if (lengthA === 0 || lengthB === 0) {
-        return null;
-    }
-    return (1 + dot / (Math.sqrt(lengthA) * Math.sqrt(lengthB))) / 2;
-}
-
-/** The JSON text as numbers, when it is an array of numbers and nothing else. */
-function vector(text: string): number[] | undefined {
-    try {
-        const value = JSON.parse(text);
-        return Array.isArray(value) && value.every((it) => typeof it === 'number') ? value : undefined;
-    } catch {
-        return undefined;
-    }
 }
 
 /**

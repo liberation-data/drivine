@@ -5,9 +5,10 @@ const PREFIX = '__drivine.lower.';
 /**
  * The lowercased copy a node keeps of each `@CaseInsensitive` property, so that a case-insensitive lookup is a plain
  * comparison an index can serve. The copy of `email` is stored under `__drivine.lower.email`, beside the stamp, and is
- * the database's own lowercasing of the property: `toLower` on the graph engines, `LOWER` on Oracle, `lower` on
- * Postgres. A lookup lowercases what it is given the same way, so the copy and the value compared with it are
- * lowercased alike, and drivine4j and drivine-python store and match the same thing.
+ * the property lowercased as the store's `toLower` lowers it: the engine's own on the graph engines, and compiled
+ * `toLower()`'s on the SQL stores, the store's `<graph>_lower` on Oracle and Postgres and `drivine_lower` on SQLite
+ * (liberation-data/drivine-cypher-spec#953). A lookup lowercases what it is given the same way, so the copy and the value
+ * compared with it are lowercased alike, and drivine4j and drivine-python store and match the same thing.
  *
  * Every write of the node by the object manager sets the copy from the property as stored once the write is done, and
  * removes it where the property has no value. Cypher you send yourself does not, on any store, since Drivine runs it as
@@ -20,7 +21,11 @@ export const LowerCopies = {
     /** The prefix of the property a copy is stored under. */
     PREFIX,
 
-    /** The property the copy of `property`, a stored name, is stored under. */
+    /**
+     * The property the copy of `property`, a stored name, is stored under. The name is the one after `@GraphProperty`,
+     * not as a SQL store's layout holds it: the copy of `$mail`, held as `$$mail`, is `__drivine.lower.$mail`
+     * (drivine-cypher-spec#355).
+     */
     of(property: string): string {
         return `${PREFIX}${property}`;
     },

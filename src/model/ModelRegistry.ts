@@ -19,6 +19,7 @@ import { AggregateModel, GraphViewModel, PathModel } from '@/model/GraphViewMode
 import { RelatedModel, RelationshipModel } from '@/model/RelationshipModel';
 import { RelationshipFragmentModel } from '@/model/RelationshipFragmentModel';
 import { VectorAnnotationCheck } from '@/schema/VectorAnnotationCheck';
+import { NodeIdIndexCheck } from '@/schema/NodeIdIndexCheck';
 
 /**
  * Builds the model of a decorated class from its decorators, once, and checks it. Models are built when first
@@ -188,6 +189,7 @@ export class ModelRegistry {
             labels: [...labels],
             nodeIdField,
             nodeIdProperty: nodeIdField ? graphProperties.get(nodeIdField) ?? nodeIdField : undefined,
+            nodeIdType: nodeIdField ? properties.get(nodeIdField)?.designType : undefined,
             stampField,
             propertyBags: this.propertyBags(type, properties),
             fullTextIndexes: [
@@ -220,6 +222,8 @@ export class ModelRegistry {
         // A catalog's vector index over a field without @VectorIndex is refused here as well as when the catalog is
         // applied, since either may come first.
         VectorAnnotationCheck.admit(model);
+        // A @NodeId no index serves is warned of, against what an enforce listed; never by reading the store here.
+        NodeIdIndexCheck.admit(model);
         return model;
     }
 
@@ -541,7 +545,8 @@ export class ModelRegistry {
                 ])
             ),
             sets: this.sets(type, properties),
-            bigInts: this.bigInts(type, properties)
+            bigInts: this.bigInts(type, properties),
+            dates: this.dates(type, properties)
         };
     }
 
@@ -568,6 +573,19 @@ export class ModelRegistry {
         return new Set([
             ...[...properties].filter(([, it]) => it.bigInt || it.designType === BigInt).map(([field]) => field),
             ...Object.keys(initialized).filter((field) => typeof initialized[field] === 'bigint')
+        ]);
+    }
+
+    /**
+     * The fields declared a `Date`: those TypeScript records as `Date`, and those the class initializes with one.
+     * TypeScript records the type of a decorated field only, and a union such as `Date | null` as Object, so a field
+     * neither decorated nor initialized, or declared with a union, can't be told from a text.
+     */
+    private dates(type: Function, properties: Map<string, PropertyMetadata>): Set<string> {
+        const initialized = initializedFields(type);
+        return new Set([
+            ...[...properties].filter(([, it]) => it.designType === Date).map(([field]) => field),
+            ...Object.keys(initialized).filter((field) => initialized[field] instanceof Date)
         ]);
     }
 
