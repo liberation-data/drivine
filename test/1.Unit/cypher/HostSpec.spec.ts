@@ -9,12 +9,18 @@ import { PostgresConnection } from '@/connection/postgres/PostgresConnection';
 import { PostgresResultMapper } from '@/connection/postgres/PostgresResultMapper';
 import { QuerySpecification } from '@/query/QuerySpecification';
 import { CompiledCypher } from '@/cypher/CompiledCypher';
-import { cypherCompilerModule, SharedCypherCompiler, SharedStore } from '@/cypher/SharedCypherCompiler';
+import {
+    cypherCompilerModule,
+    GraphVectorIndex,
+    SharedCypherCompiler,
+    SharedStore
+} from '@/cypher/SharedCypherCompiler';
+import { SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { CompiledSpecification } from '@/cypher/CompiledSpecification';
 import { CypherFloat } from '@/cypher/CypherFloat';
 import { writeLayout } from '@/cypher/ValueLayout';
 import { DrivineError } from '@/DrivineError';
-import { loadSpec, runsOn, valuesFor } from '../../cypher/CypherSpec';
+import { loadSpec, runsOn, specVectorIndexes, valuesFor } from '../../cypher/CypherSpec';
 import { compiledAs } from '../../CompiledAs';
 import { LOWERING } from '@/schema/LowerCopyCatalog';
 
@@ -99,14 +105,7 @@ interface Hold {
     pairs?: boolean;
 }
 
-const HELD: Record<string, Hold[]> = {
-    // Their pairs are vector.yaml's db.index.vector.queryNodes, which compiles only given the graph's vector indexes
-    // (GraphOptions.vectorIndexes) and packs its vector only given their side tables (vectorTables): Drivine for
-    // TypeScript gives the compiler neither yet, and gives vectorTables with the vectorIndexes of #980. The steps pass:
-    // the functions are the module's (host version 14), and the object manager's nearest search packs its vector (#994).
-    drivine_similarity: [{ issue: 980, pairs: true }],
-    drivine_vector_pack: [{ issue: 980, pairs: true }]
-};
+const HELD: Record<string, Hold[]> = {};
 
 /**
  * The note of a step held until the store's timestamps keep nine digits (layout 2), as drivine4j and the module hold it:
@@ -653,30 +652,43 @@ function paired(hostCase: HostCase): void {
     if (pairs.length === 0) {
         throw new Error(`${hostCase.name}: pairs no store case`);
     }
-    const steps = pairs.flatMap(([file, names]) => {
-        const cases = loadSpec(file).cases;
+    // Each paired step with its file's vector indexes: vector.yaml's statements search them by name.
+    const paired = pairs.flatMap(([file, names]) => {
+        const spec = loadSpec(file);
+        const indexes = specVectorIndexes(spec);
         return names.flatMap((name) => {
-            const found = cases.find((it) => it.name === name);
+            const found = spec.cases.find((it) => it.name === name);
             if (!found) {
                 throw new Error(`${hostCase.name}: ${file} has no case "${name}"`);
             }
-            return found.steps;
+            return found.steps.map((step) => ({ step, indexes }));
         });
     });
-    const compiled = (store: string, compile: (cypher: string, parameters: Record<string, any>) => CompiledCypher) =>
-        steps
-            .filter((it) => runsOn(it, store))
+    const steps = paired.map((it) => it.step);
+    const compiled = (
+        store: string,
+        compile: (cypher: string, parameters: Record<string, any>, indexes: GraphVectorIndex[]) => CompiledCypher
+    ) =>
+        paired
+            .filter((it) => runsOn(it.step, store))
             .flatMap((it) => {
                 try {
-                    return [compile(it.cypher, valuesFor(it.parameters ?? {}, Number))];
+                    return [compile(it.step.cypher, valuesFor(it.step.parameters ?? {}, Number), it.indexes)];
                 } catch {
                     return [];
                 }
             });
     let sqlite: CompiledCypher[] | undefined;
+    // On SQLite with each index's side table too, as a store made at this version records it (drivine-cypher-spec#834).
     const onSqlite = () =>
-        (sqlite ??= compiled('sqlite', (cypher, parameters) =>
-            new SharedCypherCompiler('sqlite', { name: 'g' }).compile(cypher, parameters)
+        (sqlite ??= compiled('sqlite', (cypher, parameters, indexes) =>
+            new SharedCypherCompiler('sqlite', {
+                name: 'g',
+                vectorIndexes: indexes,
+                vectorTables: Object.fromEntries(
+                    indexes.map((it) => [it.name!, new SqliteGraph('g').vectors(it.label, it.property)])
+                )
+            }).compile(cypher, parameters)
         ));
     const functions = [...new Set(hostCase.steps.map((it) => it.function).filter(Boolean))];
     for (const name of functions) {
