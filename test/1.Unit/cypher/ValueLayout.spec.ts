@@ -5,6 +5,7 @@ import { parseExactIntegers } from '@/utils/ExactIntegers';
 import { int } from 'neo4j-driver';
 import {
     heldKey,
+    userKey,
     HeldAsLoaded,
     readLayout,
     readLayoutAfter,
@@ -155,6 +156,14 @@ describe('writeLayout', () => {
     it("writes a save's properties, an undefined one as null, and a property's name as the layout holds it", () => {
         expect(writeProps({ $k: 1, gone: undefined }, 'sqlite')).toEqual('{"$$k":1,"gone":null}');
         expect([heldKey('$k'), heldKey('$$k'), heldKey('k$')]).toEqual(['$$k', '$$$k', 'k$']);
+    });
+
+    it("gives back a held name's user name, undoing heldKey, and a name that is no held one as it is", () => {
+        for (const name of ['k', '$k', '$$k', 'k$', '$', '']) {
+            expect(userKey(heldKey(name))).toEqual(name);
+        }
+        // drivine4j's plan gave a name unescaped: one $ alone is no held name, and keeps its $.
+        expect([userKey('$mail'), userKey('mail')]).toEqual(['$mail', 'mail']);
     });
 
     it('writes each float as the store holds one: a whole one with its fraction, and on Oracle as a double', () => {

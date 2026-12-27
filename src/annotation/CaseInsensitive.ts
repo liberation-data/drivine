@@ -5,8 +5,9 @@ import { definePropertyMetadata } from '@/annotation/Metadata';
  * `containsIgnoreCase`, or under a uniqueness constraint that ignores case.
  *
  * Every save of the node also writes a lowercased copy of the property beside it, under `__drivine.lower.<property>`,
- * the property the field is stored under. The database lowercases it, as it lowercases what the copy is compared with,
- * so drivine4j, drivine-python and Drivine store and match the same thing. A load doesn't read the copy, and a flat
+ * the property the field is stored under. It is lowercased as the store's `toLower()` lowercases what the copy is
+ * compared with, compiled `toLower()`'s lowering on Oracle, Postgres and SQLite (see LowerCopies), so drivine4j,
+ * drivine-python and Drivine store and match the same thing. A load doesn't read the copy, and a flat
  * `@PropertyBag` never holds it.
  *
  * A `@RangeIndex({ ignoreCase: true })` or `@Unique({ ignoreCase: true })` on the field is made over the copy, and

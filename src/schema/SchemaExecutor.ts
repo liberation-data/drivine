@@ -5,6 +5,7 @@ import { FalkorDbConnectionProvider } from '@/connection/falkordb/FalkorDbConnec
 import { DrivineError } from '@/DrivineError';
 import { QuerySpecification } from '@/query/QuerySpecification';
 import { NativeOperation } from '@/schema/SchemaGrammar';
+import type { CasingInline } from '@/backend/GraphStatement';
 import { ddlContended, ddlDeadlocked, whenNotContended } from '@/manager/Contention';
 import { waitsOutBusyLock } from '@/backend/oracle/OracleSchemaGrammar';
 import { transientOverBolt } from '@/backend/CypherGrammar';
@@ -52,25 +53,57 @@ export class SchemaExecutor {
      * its failure is thrown with its cause, as drivine4j runs it: the library runs a failed action again only as the
      * planner's `retry` says (drivine-cypher-spec's README). So a Postgres deadlock of an online build reaches the planner,
      * which waits until no build is under way on the node table and ensures again (drivine-cypher-spec#382), where running
-     * the build again at once would pass over the index it left invalid (#830).
+     * the build again at once would pass over the index it left invalid (#830). Given `casingInline`, on Oracle, the
+     * statement as written for a session that may not call the graph's functions of casing, the connection runs the form
+     * its session may (see CasingInline): the fill of the lowercased copies.
      */
     async run(
         statement: string | NativeOperation,
         bindings: Record<string, any> = {},
-        once: boolean = false
+        once: boolean = false,
+        casingInline?: CasingInline
     ): Promise<any[]> {
         await this.prepare?.();
         if (once) {
-            return this.runOnce(statement, bindings);
+            return this.runOnce(statement, bindings, casingInline);
         }
         const waitedOutBusy = typeof statement === 'string' && waitsOutBusyLock(statement);
         return whenNotContended(
-            async () => this.runOnce(statement, bindings),
+            async () => this.runOnce(statement, bindings, casingInline),
             (failure) => contended(failure, waitedOutBusy)
         );
     }
 
-    private async runOnce(statement: string | NativeOperation, bindings: Record<string, any>): Promise<any[]> {
+    /**
+     * Whether a session may call the Oracle graph `graph`'s functions of casing (OracleStoredFunctions' `casing`), asked
+     * on a connection of its own, as a statement asks of its own: a filter of the query DSL that calls them is rendered
+     * again to write the casing out where it may not, and the schema plan's sample of a refill's keys lowers them by
+     * `<graph>_lower_short` where it may, and writes the lowering out where it may not (drivine-cypher-spec#919). True on a
+     * connection of no Oracle store. drivine4j's `SchemaExecutor.casingStored`.
+     */
+    async casingStored(graph: string): Promise<boolean> {
+        if (this.provider.type !== DatabaseType.ORACLE) {
+            return true;
+        }
+        await this.prepare?.();
+        const connection = await this.provider.connect();
+        try {
+            // An Oracle connection asks (OracleConnection's casingStored); read by its shape, so this imports no driver.
+            const asking = connection as unknown as { casingStored?: (graph: string) => Promise<boolean> };
+            const callable = asking.casingStored ? await asking.casingStored(graph) : true;
+            await connection.release();
+            return callable;
+        } catch (e) {
+            await connection.release(e as Error);
+            throw e;
+        }
+    }
+
+    private async runOnce(
+        statement: string | NativeOperation,
+        bindings: Record<string, any>,
+        casingInline?: CasingInline
+    ): Promise<any[]> {
         if (typeof statement !== 'string') {
             return this.native(statement);
         }
@@ -79,7 +112,8 @@ export class SchemaExecutor {
             connection.buildingIndex();
         }
         try {
-            const rows = await connection.query(new QuerySpecification(statement).bind(bindings));
+            const spec = new QuerySpecification(statement).bind(bindings);
+            const rows = await connection.query(casingInline ? spec.writesCasingOutAs(casingInline) : spec);
             await connection.release();
             return this.provider.type === DatabaseType.POSTGRES || this.provider.type === DatabaseType.SQLITE
                 ? rows.map(columnValue)

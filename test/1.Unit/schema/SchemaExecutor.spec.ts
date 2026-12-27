@@ -305,4 +305,53 @@ describe('SchemaExecutor', () => {
         await new SchemaExecutor(provider).run('CREATE UNIQUE INDEX x ON y (z)');
         expect(buildingIndex).not.toHaveBeenCalled();
     });
+
+    describe("whether a session may call the Oracle graph's functions of casing (drivine-cypher-spec#919)", () => {
+        /** A provider of `type` whose connections answer the probe as `callable`, counting connections and releases. */
+        const asking = (
+            type: DatabaseType,
+            callable: boolean
+        ): { provider: ConnectionProvider; graphs: string[]; released: () => number } => {
+            const graphs: string[] = [];
+            let released = 0;
+            const provider = {
+                name: 'schema',
+                type,
+                connect: async () =>
+                    Promise.resolve({
+                        casingStored: async (graph: string) => {
+                            graphs.push(graph);
+                            return Promise.resolve(callable);
+                        },
+                        release: async () => {
+                            released++;
+                            return Promise.resolve();
+                        }
+                    } as unknown as Connection),
+                end: async () => Promise.resolve()
+            } as ConnectionProvider;
+            return { provider, graphs, released: () => released };
+        };
+
+        it("asks an Oracle connection of the graph's, after the store is prepared, and releases it", async () => {
+            for (const callable of [true, false]) {
+                const { provider, graphs, released }: ReturnType<typeof asking> = asking(DatabaseType.ORACLE, callable);
+                let prepared = 0;
+                const executor = new SchemaExecutor(provider, async () => {
+                    prepared++;
+                    return Promise.resolve();
+                });
+                expect(await executor.casingStored('g')).toBe(callable);
+                expect(graphs).toEqual(['g']);
+                expect(prepared).toEqual(1);
+                expect(released()).toEqual(1);
+            }
+        });
+
+        it('takes them as callable on any other store, asking nothing', async () => {
+            const { provider, graphs }: ReturnType<typeof asking> = asking(DatabaseType.POSTGRES, false);
+            expect(await new SchemaExecutor(provider).casingStored('g')).toBe(true);
+            expect(graphs).toEqual([]);
+        });
+    });
 });

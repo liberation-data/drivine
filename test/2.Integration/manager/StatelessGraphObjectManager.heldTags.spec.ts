@@ -57,8 +57,8 @@ const TEMPORALS = ['at', 'undecorated', 'undecoratedDays', 'undecoratedSince'];
 
 /**
  * The JSON text each HeldTag node's properties are stored as, by id, and the HELD_ATTENDS edge's, under `edge`, as the
- * store gives it back: Oracle's re-encoded, as the thin driver can't read a document updated in place
- * (oracle/node-oracledb#1796).
+ * store gives it back: Oracle's re-encoded, as the thin driver couldn't read a document updated in place before
+ * node-oracledb 26.1.0 (oracle/node-oracledb#1796).
  */
 async function storedText(pm: PersistenceManager, store: SqlStore): Promise<Record<string, string>> {
     const [nodes, edges] =

@@ -243,13 +243,13 @@ describe.each(cypherSqlStores().filter((it) => it.type !== DatabaseType.SQLITE))
         });
 
         it('finds for a text the statement works out, or an item of a list it writes, the node it is equal to though empty or long', async () => {
-            // Not an empty text worked out: on Oracle, a text function gives null for one, as SQL holds no empty text.
+            // An empty text worked out too: on Oracle a text function gives the empty text (drivine4j's #416).
             expect(
                 await query(
                     'UNWIND $rows AS row MATCH (a:Person {id: toString(row.s)}) RETURN a.k ORDER BY a.k',
-                    rowsOf(LONG, 'p5')
+                    rowsOf(LONG, '', 'p5')
                 )
-            ).toEqual([-15, 5]);
+            ).toEqual([-15, -13, 5]);
             expect(await query("UNWIND ['', 'p5'] AS s MATCH (a:Person {id: s}) RETURN a.k ORDER BY a.k")).toEqual([
                 -13, 5
             ]);

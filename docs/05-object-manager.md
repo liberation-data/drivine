@@ -150,7 +150,7 @@ one a Cypher statement wrote read back alike.
   refusal comes before anything is written, `patchAll`'s first statement included.
 
 A load gives a field's whole numbers the type the model declares, not one their size picks. A field declared a
-`bigint` loads each as a `bigint`, with the digits Postgres and SQLite kept. Three things declare it:
+`bigint` loads each as a `bigint`, with the digits Postgres, SQLite, Neo4j and Memgraph kept. Three things declare it:
 
 - a decorated field TypeScript records as `bigint`, such as `@NodeId() id: bigint`;
 - a field the class initializes with a `bigint`, such as `count: bigint = 0n`;
@@ -438,7 +438,10 @@ await gom.loadMatching(ChunkView, 'graph databases', { topK: 20, threshold: 0.5,
 
 The index is the fragment's `@FullTextIndex`: on a property for one field, or on the class,
 `@FullTextIndex({ properties: ['title', 'body'] })`, for several. Name one with `property` when the fragment declares
-more than one. The text is the engine's full-text language (Lucene on Neo4j): escape user input yourself.
+more than one. The text is the engine's full-text language (Lucene on Neo4j): escape user input yourself. FalkorDB's
+index reads another language, RediSearch's, so the text is read as Lucene's and given to FalkorDB rewritten in that
+language: it finds what Neo4j finds, any of the words, each matched as it is, not stemmed. A text with no word to look
+for, such as `-only`, is refused there, as on the SQL stores.
 
 **Full-text scores on Postgres, SQLite and Oracle without Oracle Text changed after 3.4.1.** A hit scored by how often
 the query's terms occur in it. It now scores by BM25, as Neo4j's index scores it (see
@@ -541,7 +544,9 @@ const ids = await pm.query<string>(
 A date inside a `@JsonPacked` property is compared as the property's JSON text, as before, and Neo4j, Memgraph and
 FalkorDB compare dates in the query DSL as before.
 
-`eqIgnoreCase` and `containsIgnoreCase` lowercase the property, which no index reads. On a `@CaseInsensitive` field
+`eqIgnoreCase` and `containsIgnoreCase` lowercase the property and the value in the statement, `toLower(n.email) =
+toLower($p)`, so the store lowers both alike (on SQLite by the Cypher compiler's `drivine_lower`, as Neo4j's `toLower()`
+does). An index can't read a property wrapped in a function. On a `@CaseInsensitive` field
 whose index ignores case, they compare with a lowercased copy instead, which the index serves: see
 [Lookups That Ignore Case](#lookups-that-ignore-case).
 
@@ -562,8 +567,11 @@ await gom.loadAll(Account, (q) => ({ where: q.email.eqIgnoreCase('Ada@Example.co
 
 - **The copy.** Every save, create, update, `saveAll`, `patch` and `patchAll`, and the save of a view's related nodes,
   writes a lowercased copy of the property beside it, under `__drivine.lower.<property>` (the name it is stored under,
-  after `@GraphProperty`). The database lowercases it, as it lowercases the value a lookup compares with, so Drivine,
-  drivine4j and drivine-python store and match the same thing. A property with no value has no copy. A load doesn't
+  after `@GraphProperty`); on a SQL store, which holds a property named `$mail` as `$$mail`, the copy is still
+  `__drivine.lower.$mail`. It is lowercased as the store's `toLower()` lowercases the value a lookup compares with: the
+  engine's own on the graph engines, and on Oracle, Postgres and SQLite compiled `toLower()`'s, which lowers as Neo4j
+  does (`İ`, a final sigma, the letters newer than the database's tables), so Drivine, drivine4j and drivine-python
+  store and match the same thing. A property with no value has no copy. A load doesn't
   read it, and a flat `@PropertyBag` never holds it. The copy is no part of whether a save changed the node, so a save
   that only fills one in keeps the node's stamp. Cypher you send yourself writes no copy: see
   [below](#cypher-of-your-own).
@@ -575,11 +583,17 @@ await gom.loadAll(Account, (q) => ({ where: q.email.eqIgnoreCase('Ada@Example.co
   ([FalkorDB#551](https://github.com/FalkorDB/FalkorDB/issues/551)), so it is refused there; its range index works.
 - **Filling it in.** Ensuring an item that ignores case first fills the copy in on every node of the label that lacks
   it, 10,000 nodes a statement, and records that every node has it: on the store's `DrivineStore` node on the graph
-  engines, in the graph's catalog on Oracle and Postgres. An item made anew, or recreated, fills the copies in again.
+  engines, in the graph's catalog on Oracle, Postgres and SQLite, with the version of the lowering the copies were
+  written by. An item made anew, or recreated, fills the copies in again. On a SQL store a record of another lowering,
+  or of none, as an earlier version wrote, counts as not filled in: a lookup lowercases the property itself until the
+  next ensure, which fills in again only the nodes whose copy differs, and records the current lowering.
+  On Oracle, Postgres and SQLite every ensure also fills in again the copy of a property named with a `$`, though
+  recorded: an earlier version wrote none, or wrote it under the held name, `__drivine.lower.$$mail`, which no lookup
+  reads, so a node it saved is missed by a lookup until an ensure has run.
 - **The lookup.** Once the copy is recorded, `eqIgnoreCase` and `containsIgnoreCase` on the field compare with the copy:
   in a load, a count, a `deleteAll`, a grouped read and a patch's condition, on the root's own fields. Until then, and
-  for an empty value or a related node's field, they lowercase the property, as for any field: the same answer, without
-  the index. A manager knows at once what it recorded, and reads what another recorded at least once a minute.
+  for an empty value or a related node's field, they lowercase the property and the value, as for any field: the same
+  answer, without the index. A manager knows at once what it recorded, and reads what another recorded at least once a minute.
 - **A long text.** On Oracle the copy is written whole, as a CLOB, however long the text, but an index over it holds no
   copy past 4,000 bytes. So a lookup by a value that lowercases past that compares the copy as a CLOB on every node of
   the label instead of reading the index; a shorter one, however many characters, reads the index. Neo4j refuses to

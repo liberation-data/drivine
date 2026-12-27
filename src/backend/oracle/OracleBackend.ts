@@ -263,14 +263,17 @@ END;`)
     }
 
     /**
-     * Re-encoded with JSON_TRANSFORM: a document updated in place, as every save updates one, comes back as OSON version
-     * 2, which the thin drivers can't read (oracle/node-oracledb#1796, oracle/python-oracledb#622).
+     * As its text in Oracle's extended JSON, read in the store layout (see OracleConnection's ownRow): a document updated
+     * in place, as every save updates one, is held as OSON version 2. node-oracledb reads it from 26.1.0, but
+     * python-oracledb's thin mode can't (oracle/python-oracledb#622), and encoded again with JSON_TRANSFORM it still came
+     * back so on Oracle 23.26.4 (#908, liberation-data/drivine-python#609). Text, no driver decodes it; the statement is
+     * the one drivine-python writes.
      */
     heldProperties(model: FragmentModel): GraphStatement {
         return IdKeyedStatement.of(
             new GraphStatement(
                 [
-                    `SELECT JSON_TRANSFORM(${NODE_ROW}.props, KEEP '$') AS "props"`,
+                    `SELECT JSON_SERIALIZE(${NODE_ROW}.props RETURNING CLOB EXTENDED) AS "props:json"`,
                     this.foundById(model, this.idPredicate(model, NODE_ROW), NODE_ROW)
                 ].join('\n')
             )
@@ -293,18 +296,28 @@ END;`)
      * on its filter and its order (see OracleFragments). An equality of a property the first property of a range index or
      * a uniqueness constraint of one of the root's labels is (`indexed`) is read through the index's expression, as the
      * module writes it for the labels the root is given (drivine4j#65): a label the module says the filter then implies
-     * (`impliedLabels`, drivine-cypher-spec#373) is not tested again by the statement (`labelsTested`, see `from`).
+     * (`impliedLabels`, drivine-cypher-spec#373) is not tested again by the statement (`labelsTested`, see `from`). With
+     * `casingStored` false, `toLower()` and `toUpper()` write the casing out rather than call the graph's functions of
+     * casing, as the module holds a fragment so compiled to its terms before them (drivine-cypher-spec#919): the object
+     * manager renders it so where the session may not call them (`callsStoredCasing`).
      */
-    renderQuery<T>(fn: QueryFn<T>, target: TargetModel, indexed: SchemaItem[] = []): RenderedQuery {
+    renderQuery<T>(
+        fn: QueryFn<T>,
+        target: TargetModel,
+        indexed: SchemaItem[] = [],
+        casingStored: boolean = true
+    ): RenderedQuery {
         const fragments = new SqlFragments('oracle', {
             name: this.graph.name,
-            indexedProperties: indexed.map((it) => [it.label, it.properties[0]] as const)
+            indexedProperties: indexed.map((it) => [it.label, it.properties[0]] as const),
+            casingStored
         });
         const query = FragmentQueryRenderer.render(fragments, fn, target, ROW_ALIAS);
         return {
             ...query,
             where: noted(query.where, fragments),
-            orderBy: noted(query.orderBy, fragments)
+            orderBy: noted(query.orderBy, fragments),
+            callsStoredCasing: fragments.callsStoredCasing
         };
     }
 
@@ -314,10 +327,18 @@ END;`)
     }
 
     /** The condition, as the shared module's fragments write it, what they ask of its statement noted on it. */
-    renderWhere<T>(fn: WhereFn<T>, target: TargetModel): { where: string; bindings: Record<string, any> } {
-        const fragments = new SqlFragments('oracle', { name: this.graph.name });
+    renderWhere<T>(
+        fn: WhereFn<T>,
+        target: TargetModel,
+        casingStored: boolean = true
+    ): { where: string; bindings: Record<string, any>; callsStoredCasing: boolean } {
+        const fragments = new SqlFragments('oracle', { name: this.graph.name, casingStored });
         const rendered = FragmentQueryRenderer.renderWhere(fragments, fn, target, ROW_ALIAS);
-        return { where: noted(rendered.where, fragments)!, bindings: rendered.bindings };
+        return {
+            where: noted(rendered.where, fragments)!,
+            bindings: rendered.bindings,
+            callsStoredCasing: fragments.callsStoredCasing
+        };
     }
 
     patchOne(model: FragmentModel, where?: string): GraphStatement {
@@ -335,9 +356,10 @@ END;`)
     groups(
         model: FragmentModel,
         query: GroupQuery<any, any>,
-        pathTargets: Map<string, IdentifiedFragment>
+        pathTargets: Map<string, IdentifiedFragment>,
+        casingStored: boolean = true
     ): GraphStatement {
-        return new OracleGroups(this.graph).build(model, query, pathTargets);
+        return Object.assign(new OracleGroups(this.graph), { casingStored }).build(model, query, pathTargets);
     }
 
     related(from: MatchedNode, type: string, direction: Direction, target: FragmentModel): GraphStatement {

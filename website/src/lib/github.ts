@@ -214,7 +214,6 @@ const cliPlatform = (name: string): string | undefined => {
         return undefined;
     }
     if (name.includes('macos-arm64') || name.includes('darwin-arm64')) return 'macOS · Apple Silicon';
-    if (name.includes('macos-x64') || name.includes('macos-intel') || name.includes('darwin-x64')) return 'macOS · Intel';
     if (name.includes('linux-x64') || name.includes('linux-amd64')) return 'Linux · x64';
     if (name.includes('linux-arm64') || name.includes('linux-aarch64')) return 'Linux · arm64';
     if (name.includes('windows') || name.endsWith('.exe')) return 'Windows · x64';

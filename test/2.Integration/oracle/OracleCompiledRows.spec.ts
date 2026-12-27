@@ -57,17 +57,12 @@ describeOnOracle("The rows of a compiled Oracle write in drivine4j's shape", () 
     });
 
     /**
-     * A canary for oracle/node-oracledb#1795: in thin mode an implicit result with a JSON column gives only the rows the
-     * driver prefetched, 2 by default, and no error. Fixed on node-oracledb's main (16346adb7f, 2026-11-03), in no
-     * release yet. When this fails because all 10 rows came back, the driver has the fix: check NJS-126 (OSON version
-     * 2) on that release, then raise Drivine's node-oracledb to it and drop `oracleRowsAsText` from
-     * SharedCypherCompiler, so a write's rows come back a row each ('each'), as drivine4j reads them
-     * (liberation-data/drivine#684). Until then, the shared compiler returns them in one row, as text ('one').
+     * oracle/node-oracledb#1795: in thin mode, before 26.1.0, an implicit result with a JSON column gave only the rows
+     * the driver prefetched, 2 by default, and no error. 26.1.0 reads them all. The shared compiler still returns a
+     * write's rows in one row, as text ('one', `oracleRowsAsText` in SharedCypherCompiler): read a row each, as JSON, a
+     * whole number past 2^53 loses its digits (liberation-data/drivine#908).
      */
-    it('should give only the prefetched rows of more, on a node-oracledb without the fix for #1795', async () => {
-        // Fewer than all, the first of them: as many as were prefetched, whatever prefetchRows is set to.
-        const rows = await run(block(10), 'each');
-        expect(rows.length).toBeLessThan(10);
-        expect(rows).toEqual(expected(rows.length));
+    it('should give all the rows of more than were prefetched', async () => {
+        expect(await run(block(10), 'each')).toEqual(expected(10));
     });
 });

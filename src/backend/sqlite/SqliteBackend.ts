@@ -2,7 +2,17 @@ import { ModuleStore, StampAndMarker } from '@/backend/StoreStatements';
 import { Direction } from '@/annotation/Metadata';
 import { MatchedNode } from '@/backend/EdgeStatements';
 import { FragmentGroup } from '@/backend/FragmentBatchStatement';
-import { CascadeDepthCheck, GraphBackend, MatchingSearch, NearestSearch, Page } from '@/backend/GraphBackend';
+import {
+    CascadeDepthCheck,
+    FullTextIndexLookup,
+    GraphBackend,
+    MatchingSearch,
+    NearestSearch,
+    Page,
+    VectorIndexLookup
+} from '@/backend/GraphBackend';
+import { CATALOG_KINDS, catalogProperties } from '@/backend/sql/SqlCatalog';
+import { fullTextIndexLookup } from '@/cypher/SharedCypherCompiler';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { PostgresSaveBuilder } from '@/backend/postgres/PostgresSaveBuilder';
 import { PostgresStatement } from '@/backend/postgres/PostgresStatement';
@@ -19,6 +29,7 @@ import { hasLabels, JSON_ROWS, nodeDocument, SqliteGraph, textOf } from '@/backe
 import { DSL_ROW, FragmentQueryRenderer } from '@/backend/sql/FragmentQueryRenderer';
 import { SqlFragments } from '@/cypher/SqlFragments';
 import { SqliteSearch } from '@/backend/sqlite/SqliteSearch';
+import { sideTable } from '@/backend/sqlite/SqliteVectorIndexes';
 import { SqliteViews } from '@/backend/sqlite/SqliteViews';
 import { sqliteContended } from '@/connection/sqlite/SqliteDriver';
 import { DrivineError } from '@/DrivineError';
@@ -188,6 +199,44 @@ export class SqliteBackend implements GraphBackend {
 
     nearest(target: TargetModel, search: NearestSearch): GraphStatement {
         return json(new SqliteSearch(this.graph).nearest(target, search));
+    }
+
+    /**
+     * What the catalog records of the vector index on the label's property: the size it was made for, and its side table,
+     * the record's `object_name`, where the table and its queue are there (see sideTable, which a compiled
+     * `db.index.vector.queryNodes` reads too; liberation-data/drivine-cypher-spec#834). A
+     * record of an earlier form, the record alone, or one whose table was dropped by hand, names none, and the search
+     * measures each node's JSON. No row where no index is recorded.
+     */
+    vectorIndex(label: string, property: string): VectorIndexLookup {
+        return {
+            statement: new PostgresStatement(
+                `SELECT CAST(c.details ->> '$.dimensions' AS INTEGER) AS "dimensions", ${sideTable('c')} AS "table" ` +
+                    `FROM ${this.graph.catalog} c ` +
+                    `WHERE c.kind = $kind AND c.label = $label AND c.properties = $properties`,
+                { kind: CATALOG_KINDS.VECTOR, label, properties: catalogProperties([property]) }
+            ),
+            found: (rows) =>
+                rows.length
+                    ? {
+                          ...(typeof rows[0].dimensions === 'number' ? { dimensions: rows[0].dimensions } : {}),
+                          ...(typeof rows[0].table === 'string' ? { table: rows[0].table } : {})
+                      }
+                    : undefined
+        };
+    }
+
+    /**
+     * The FTS5 table the full-text index was made as, by the shared module's lookup of the catalog: one row where it, its
+     * vocabulary and its queue are there, and none where it was made by an earlier version as a record alone, or dropped
+     * by hand, when the search reads every node of the label (liberation-data/drivine-cypher-spec#834).
+     */
+    fullTextIndex(label: string, properties: string[]): FullTextIndexLookup {
+        const lookup = fullTextIndexLookup('sqlite', this.graph.name, label, properties)!;
+        return {
+            statement: new PostgresStatement(lookup.statement, lookup.parameters),
+            found: (rows) => (rows.length ? { fts5: rows[0] } : {})
+        };
     }
 
     matching(target: TargetModel, search: MatchingSearch): GraphStatement {
@@ -429,9 +478,19 @@ export class SqliteBackend implements GraphBackend {
 
 /** A statement whose text values are each JSON, so the connection reads them as the values they are: see JSON_ROWS. */
 function json(statement: string | GraphStatement, bindings?: Record<string, any>): PostgresStatement {
-    return typeof statement === 'string'
-        ? new PostgresStatement(`${JSON_ROWS}\n${statement}`, bindings)
-        : new PostgresStatement(`${JSON_ROWS}\n${statement.text}`, statement.bindings);
+    if (typeof statement === 'string') {
+        return new PostgresStatement(`${JSON_ROWS}\n${statement}`, bindings);
+    }
+    const catchUp = statement.catchUp;
+    return new PostgresStatement(
+        `${JSON_ROWS}\n${statement.text}`,
+        statement.bindings,
+        undefined,
+        catchUp && {
+            ...catchUp,
+            ...(catchUp.without ? { without: () => json(catchUp.without!()) } : {})
+        }
+    );
 }
 
 /** An id as the JSON text a node on SQLite holds it as, as a save writes it (see writeLayout): what finds the node. */

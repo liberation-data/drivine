@@ -142,7 +142,10 @@ describeOnOracle('The functions an Oracle graph renumbers a year BC by', () => {
 
     it('are taken as neither where a session may call only one of them', async () => {
         const g = 'era_half';
-        await connection.execute(new OracleGraph(g).functions[1]);
+        const graph = new OracleGraph(g);
+        await connection.execute(
+            graph.functions.find((it) => it.startsWith(`CREATE OR REPLACE FUNCTION ${graph.era}(`))!
+        );
         expect(await OracleStoredFunctions.era(connection, database, g)).toBe(false);
     });
 

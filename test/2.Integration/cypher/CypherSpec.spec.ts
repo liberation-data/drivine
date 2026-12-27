@@ -14,14 +14,13 @@ import {
     TransactionContextHolder
 } from '@liberation-data/drivine';
 import { DrivineTestContainers, Environment } from '@/testing';
-import { CypherFloat, cypherFloat } from '@/cypher/CypherFloat';
 import {
     check,
     CypherCase,
-    exactWhole,
     loadSpec,
     runsOn,
     skipped,
+    sqlParametersFor,
     trimIndent,
     valuesFor
 } from '../../cypher/CypherSpec';
@@ -32,12 +31,12 @@ jest.setTimeout(120_000);
 const GRAPH = 'cypher';
 
 /**
- * The Neo4j the spec runs on, `neo4j:latest` as in drivine4j, so a new Neo4j that gives other rows shows up at once.
- * It is a container of its own: the spec's statements match labels other suites write (`Person`, `Movie`), and Neo4j
- * 5, which the other suites run on when `NEO4J_TEST_IMAGE` names it, refuses two of them (a date added to a text, and
- * an order by an aggregate of a variable no item names). `CYPHER_SPEC_NEO4J_IMAGE` picks another.
+ * The Neo4j the spec runs on, the test container's: 2026.11.0, whose answers the spec gives, as drivine4j pins its
+ * own. It is a container of its own: the spec's statements match labels other suites write (`Person`,
+ * `Movie`), and Neo4j 5, which the other suites run on when `NEO4J_TEST_IMAGE` names it, refuses two of them (a date
+ * added to a text, and an order by an aggregate of a variable no item names). `CYPHER_SPEC_NEO4J_IMAGE` picks another.
  */
-const SPEC_NEO4J_IMAGE = process.env.CYPHER_SPEC_NEO4J_IMAGE ?? 'neo4j:latest';
+const SPEC_NEO4J_IMAGE = process.env.CYPHER_SPEC_NEO4J_IMAGE ?? DrivineTestContainers.image(DatabaseType.NEO4J, {})!;
 
 /** The container of the spec's Neo4j, where it started one. */
 let neo4jContainer: DrivineTestContainers | undefined;
@@ -129,42 +128,25 @@ function parametersFor(store: Store, parameters: Record<string, any>): Record<st
     if (store.type === DatabaseType.NEO4J) {
         return valuesFor(parameters, (it) => neo4j.int(it.toString()));
     }
-    // The spec's whole numbers are bigints, so a number in it is a float: one that is whole (2.0) is bound as the float
-    // it is, which a JavaScript number alone can't say.
-    return wholeFloats(valuesFor(wholeFloatsMarked(parameters), exactWhole));
+    return sqlParametersFor(parameters);
 }
 
-/** What marks a whole float of the spec's while its parameters are read: no key of the spec's begins so. */
-const WHOLE_FLOAT = '\u0000wholeFloat';
+/**
+ * The time a spec case may take, by store, where it isn't the file's jest.setTimeout. Oracle plans a few of the spec's
+ * statements slowly: "Values worked out beside values stored, compared whole" takes about a minute on a fast machine, so
+ * the file's two minutes is close on CI's.
+ */
+const CASE_TIMEOUT: Record<string, number | undefined> = { oracle: 300_000 };
 
-/** `value` with each whole float in it, a number the spec wrote with a point (2.0), marked. */
-function wholeFloatsMarked(value: any): any {
-    if (typeof value === 'number' && Number.isInteger(value)) {
-        return { [WHOLE_FLOAT]: value };
-    }
-    if (Array.isArray(value)) {
-        return value.map(wholeFloatsMarked);
-    }
-    if (value !== null && typeof value === 'object') {
-        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, wholeFloatsMarked(item)]));
-    }
-    return value;
-}
-
-/** `value` with each marked whole float a CypherFloat, bound as the float it is. */
-function wholeFloats(value: any): any {
-    if (Array.isArray(value)) {
-        return value.map(wholeFloats);
-    }
-    if (value !== null && typeof value === 'object' && !(value instanceof CypherFloat)) {
-        const keys = Object.keys(value);
-        if (keys.length === 1 && keys[0] === WHOLE_FLOAT) {
-            return cypherFloat(value[WHOLE_FLOAT]);
-        }
-        return Object.fromEntries(keys.map((key) => [key, wholeFloats(value[key])]));
-    }
-    return value;
-}
+/**
+ * Held for drivine-cypher-spec#874: "Values worked out beside values stored, compared whole" ran past 5 minutes on
+ * Oracle on a CI runner at the compiler 0.67.2, though within them at 0.62 and on the test box: the first parse of
+ * its statements, which 0.66's proleptic Gregorian guards slowed. Given 15 minutes, that case alone, until #874 is fixed,
+ * then the 5 again: take this out with it.
+ */
+const HELD_FOR_874: Record<string, Record<string, number>> = {
+    oracle: { 'Values worked out beside values stored, compared whole': 900_000 }
+};
 
 /**
  * A Cypher statement written for a graph engine runs on a SQL store, compiled to its SQL, and gives the same rows: the
@@ -182,6 +164,19 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
         DatabaseRegistry.tearDown();
         await neo4jContainer?.stop();
     });
+
+    /**
+     * Ends the Oracle pool's sessions, which its next statement opens again. An Oracle session keeps the PGA it grew, and
+     * Oracle Free holds 2 GB of it for all sessions together: kept for the whole spec, the sessions the long literals and
+     * the hardest statements to plan grew ran the instance out of it, ORA-04036 and then ORA-00028, a few cases later
+     * (drivine-python#402 met the same, on the long literals). Ended after each file of the spec and after the long
+     * literals, the PGA goes back.
+     */
+    const endOracleSessions = async (): Promise<void> => {
+        if (store.type === DatabaseType.ORACLE) {
+            await DatabaseRegistry.getInstance().connectionProvider(store.connection)!.end();
+        }
+    };
 
     const query = async (cypher: string, parameters: Record<string, any> = {}): Promise<any[]> =>
         pm.query(
@@ -234,20 +229,25 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
 
     describe.each(['queries.yaml', 'writes.yaml', 'temporal.yaml'])('%s', (file) => {
         const spec = loadSpec(file);
+        afterAll(endOracleSessions);
         spec.cases.forEach((cypherCase) =>
-            it(cypherCase.name, async () => {
-                await clear();
-                if (spec.graph) {
-                    await query(spec.graph);
-                }
-                for (let i = 0; i < cypherCase.steps.length; i++) {
-                    if (runsOn(cypherCase.steps[i], store.name) && !skipped(file, cypherCase, i, store.name)) {
-                        await check(file, cypherCase, i, store.name, async (step) =>
-                            query(step.cypher, step.parameters ?? {})
-                        );
+            it(
+                cypherCase.name,
+                async () => {
+                    await clear();
+                    if (spec.graph) {
+                        await query(spec.graph);
                     }
-                }
-            })
+                    for (let i = 0; i < cypherCase.steps.length; i++) {
+                        if (runsOn(cypherCase.steps[i], store.name) && !skipped(file, cypherCase, i, store.name)) {
+                            await check(file, cypherCase, i, store.name, async (step) =>
+                                query(step.cypher, step.parameters ?? {})
+                            );
+                        }
+                    }
+                },
+                HELD_FOR_874[store.name]?.[cypherCase.name] ?? CASE_TIMEOUT[store.name]
+            )
         );
     });
 
@@ -464,6 +464,7 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
      * liberation-data/drivine4j#332, ported for #372. Not in the spec yet.
      */
     describe('long list and map literals', () => {
+        afterAll(endOracleSessions);
         /** The Cypher of the `i`th item of a long literal, and what it gives: of seven kinds in turn, a null among them. */
         const longItem = (i: number): [string, any] => {
             switch (i % 7) {
@@ -1943,9 +1944,8 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
             await query(
                 "CREATE (:F {k: 'a', x: 0.5}), (:F {k: 'a', x: 1.0}), (:F {k: 'a', x: 0.5}), (:F {k: 'b', x: 1}), (:F {k: 'b', x: 2})"
             );
-            // Postgres works a float out in exact decimal, by choice (liberation-data/drivine4j#327).
-            const [tenths, tenthsText] =
-                store.type === DatabaseType.POSTGRES ? [0.3, '0.3'] : [0.30000000000000004, '0.30000000000000004'];
+            // Each store sums floats as doubles, Postgres too since drivine-cypher-spec#793.
+            const [tenths, tenthsText] = [0.30000000000000004, '0.30000000000000004'];
             const cases: [string, Record<string, any>, any][] = [
                 // As NUMBERs on Oracle, 1e300 was dropped, and 0.1 + 0.2 was 0.3.
                 ['UNWIND [1e300, 1.0] AS x RETURN sum(x)', {}, 1e300],
@@ -2008,23 +2008,27 @@ describe.each(stores().map((it) => [it.name, it] as const))('The Cypher spec on 
                 }
             }
             expect(differing).toEqual([]);
-            // A sum of a text is refused, as Cypher refuses one: on a SQL store by the compiled statement, which names it on
-            // SQLite and Postgres; Oracle fails it with ORA-01722, the refusal's text read as a number.
+            // A sum of a text is refused, as Cypher refuses one: on a SQL store by the compiled statement, which names it,
+            // on Postgres and Oracle through the store's <graph>_fail (drivine-cypher-spec#400).
             const text = "UNWIND ['0.5', 2] AS x RETURN toString(sum(x))";
             await expect(query(text)).rejects.toThrow(
                 store.type === DatabaseType.NEO4J
                     ? 'can only handle numerical values'
-                    : store.type === DatabaseType.ORACLE
-                    ? 'ORA-01722'
                     : 'sum() and avg() take integers, floats and durations alone'
             );
-            // Not compiled to SQL yet, so they give no integer for a float.
-            const uncompiled: [string, any][] = [
+            // A percentile gives a float for floats, and the integer it picks for integers, on each store.
+            const percentiles: [string, any][] = [
                 ['UNWIND [2.0, 3.0] AS x RETURN toString(percentileDisc(x, 0.5))', '2.0'],
                 ['UNWIND [1.0, 3.0] AS x RETURN toString(percentileCont(x, 0.5))', '2.0'],
-                ['UNWIND [1.0, 3.0] AS x RETURN toString(stDevP(x))', '1.0'],
-                ['UNWIND [1.0, 3.0] AS x RETURN stDev(x)', 1.4142135623730951],
                 ['UNWIND [1, 3] AS x RETURN toString(percentileDisc(x, 0.5))', '1']
+            ];
+            for (const [statement, value] of percentiles) {
+                expect([statement, await query(statement)]).toEqual([statement, [value]]);
+            }
+            // Not compiled to SQL yet, so they give no integer for a float.
+            const uncompiled: [string, any][] = [
+                ['UNWIND [1.0, 3.0] AS x RETURN toString(stDevP(x))', '1.0'],
+                ['UNWIND [1.0, 3.0] AS x RETURN stDev(x)', 1.4142135623730951]
             ];
             for (const [statement, value] of uncompiled) {
                 if (store.type === DatabaseType.NEO4J) {

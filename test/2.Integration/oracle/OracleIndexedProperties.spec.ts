@@ -49,14 +49,17 @@ describeOnOracle("A Cypher statement on Oracle, compiled with the graph's labell
             const sid = String(
                 (await connection.query(new QuerySpecification("SELECT SYS_CONTEXT('USERENV', 'SID') FROM dual")))[0]
             );
-            const found = await connection.query(
-                new QuerySpecification({
-                    text: 'UNWIND $keys AS k MATCH (n:IxKeyed {key: k}) RETURN count(n)',
-                    language: 'CYPHER'
-                }).bind({ keys: Array.from({ length: 20 }, (_, i) => `k${i * 97}`) })
-            );
-            expect(found.map(Number)).toEqual([20]);
-            return oracleLastPlan(sid, 'BASIC +PREDICATE');
+            const run = async (): Promise<void> => {
+                const found = await connection.query(
+                    new QuerySpecification({
+                        text: 'UNWIND $keys AS k MATCH (n:IxKeyed {key: k}) RETURN count(n)',
+                        language: 'CYPHER'
+                    }).bind({ keys: Array.from({ length: 20 }, (_, i) => `k${i * 97}`) })
+                );
+                expect(found.map(Number)).toEqual([20]);
+            };
+            await run();
+            return await oracleLastPlan(sid, 'BASIC +PREDICATE', run);
         } finally {
             await connection.release();
         }

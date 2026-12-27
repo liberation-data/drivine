@@ -173,6 +173,46 @@ describe('drivine_write', () => {
         expect(JSON.parse(node('p1').props)['__drivine.lower.email']).toEqual('àda@x');
     });
 
+    it('should lowercase the copy as drivine_lower does, so the fill finds it current', () => {
+        // U+A7CE, a capital that JavaScript's Unicode gives a lowercase and drivine_lower, the module's, by Neo4j's own
+        // JVM's tables, leaves as it is: a copy lowered by JavaScript's toLowerCase() would match no lookup, and the fill
+        // would write it again (drivine-cypher-spec#916, #939).
+        const email = '\uA7CE@X';
+        expect(email.toLowerCase()).not.toEqual(db.prepare(`SELECT drivine_lower(?) AS l`).get(email)!.l);
+        const plan = new WritePlan();
+        plan.node(plan.shape(['Person'], 'id'), 'id', 'p1', 'p1', ['Person'], {
+            set: { email },
+            lower: ['email']
+        });
+        write(plan, 'EACH_STAMP');
+        const lowered = db.prepare(`SELECT drivine_lower(?) AS l`).get(email)!.l;
+        expect(JSON.parse(node('p1').props)['__drivine.lower.email']).toEqual(lowered);
+        expect(
+            db.prepare(`SELECT drivine_lower_copies(?, 'Person', 'email', 100) AS "written"`).get(graph.name)!.written
+        ).toEqual(0);
+    });
+
+    it("should name a $-named property's copy for the user's name, in a save and in the fill (drivine-cypher-spec#355)", () => {
+        const plan = new WritePlan();
+        plan.node(plan.shape(['Person'], 'id'), 'id', 'p1', 'p1', ['Person'], {
+            set: { $mail: 'ÀDA@X' },
+            lower: ['$mail']
+        });
+        plan.node(plan.shape(['Person'], 'id'), 'id', 'p2', 'p2', ['Person'], { set: { $mail: 'BOB@X' } });
+        written(plan, 'EACH_STAMP');
+        const props = (id: string): Record<string, any> => JSON.parse(node(id).props);
+        expect(props('p1')).toMatchObject({ $$mail: 'ÀDA@X', '__drivine.lower.$mail': 'àda@x' });
+        expect(Object.keys(props('p2'))).not.toContain('__drivine.lower.$mail');
+        const filled = db
+            .prepare(`SELECT drivine_lower_copies(?, 'Person', '$mail', 100) AS "written"`)
+            .get(graph.name)!;
+        expect(filled.written).toEqual(1);
+        expect(props('p2')['__drivine.lower.$mail']).toEqual('bob@x');
+        expect(Object.keys(props('p1')).filter((it) => it.startsWith('__drivine.lower.'))).toEqual([
+            '__drivine.lower.$mail'
+        ]);
+    });
+
     /** The plan's steps bound as a save binds them, each value in SQLite's layout: a date as its tag. */
     const written = (plan: WritePlan, returns: string): (string | number)[] =>
         JSON.parse(

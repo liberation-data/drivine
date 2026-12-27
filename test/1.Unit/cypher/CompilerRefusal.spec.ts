@@ -112,13 +112,12 @@ describe('The Cypher compiler refuses', () => {
         });
     });
 
-    it('toString() of a list whose items are all of one kind, as Neo4j refuses it', () => {
-        // drivine4j's #349: Postgres gave the list's JSON text, and Oracle null. Neo4j writes a map and a list of items of
-        // more than one kind (the spec's toString cases), and refuses a list of one. The spec's refusals hold the rest.
+    it('toString() of a list of any items, as Neo4j 2026.11 writes it', () => {
+        // drivine4j's #349: Postgres gave the list's JSON text, and Oracle null. Neo4j 2026.11 writes a list whose items
+        // are all of one kind too, as it writes a map and a list of mixed items (drivine-cypher-spec#899): the spec's
+        // "toString of a list or a map" pins what each store gives, and its refusals hold what is still refused.
         compilers.forEach(([, compiler]) => {
-            expect(() => compiler().compile('WITH [1, 2] AS l RETURN toString(l)')).toThrow(
-                'toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j.'
-            );
+            compiler().compile('WITH [1, 2] AS l RETURN toString(l)');
             compiler().compile('RETURN toString({a: 1})');
             compiler().compile("RETURN toString([1, 'a'])");
             // A value whose kind the statement leaves open is compiled, as Neo4j plans it.
@@ -155,6 +154,16 @@ describe('The Cypher compiler refuses', () => {
                     ['RETURN NOT $p', { p: 1 }, 'NOT takes a truth value, not an integer, as in Neo4j.'],
                     ['RETURN 1 IN $p', { p: 1 }, 'IN takes a list, not an integer, as in Neo4j.'],
                     ['RETURN $p.num', { p: 1 }, 'An integer has no properties, as in Neo4j.'],
+                    // A parameter given a map, read as a condition, through a WITH too (drivine-cypher-spec#532).
+                    ['WITH $p AS x RETURN x AND true', { p: { a: 1 } }, 'A map is not a condition, as in Neo4j.'],
+                    // Indexed by a key of the other kind through a WITH too, as Neo4j plans it (drivine-cypher-spec#487).
+                    [
+                        'WITH $p AS x RETURN x[0]',
+                        { p: { a: 1 } },
+                        'A map is indexed by a text, not an integer, as in Neo4j.'
+                    ],
+                    // IN of a map given through a WITH, as Neo4j refuses it when it plans the statement (drivine-cypher-spec#688).
+                    ['WITH $p AS x RETURN 1 IN x', { p: { a: 1 } }, 'IN takes a list, not a map, as in Neo4j.'],
                     // A value carried across a write is of the kind the statement made it.
                     ['WITH 1 AS x CREATE (n) RETURN x.num', {}, 'An integer has no properties.']
                 ] as const
@@ -182,13 +191,14 @@ describe('The Cypher compiler refuses', () => {
                         'WITH 1 AS x RETURN [x IN [{a: 1}] | x.a], [x IN [true] WHERE x], any(x IN [true] WHERE x), reduce(x = true, y IN [true] | x AND y)',
                         {}
                     ],
-                    // A CASE, a coalesce(), a list joined, an item of a list or a map written, or a parameter, is of no kind known.
+                    // A CASE, a coalesce(), a list joined, or an item of a list or a map written is of no kind known; a
+                    // parameter is of its value's kind, so a map's is indexed by its keys.
                     [
                         'WITH CASE WHEN true THEN {a: 1} ELSE 1 END AS x, coalesce(null, {a: 1}) AS y, [1] + [{a: 1}] AS z RETURN x.a, y.a, z[1]',
                         {}
                     ],
                     ["RETURN [{a: 1}][0].a, [true][0] AND true, {a: true}.a AND true, {a: [1]}['a'][0]", {}],
-                    ['WITH $p AS x RETURN x.a, x AND true, x[0], 1 IN x, properties(x)', { p: { a: 1 } }],
+                    ["WITH $p AS x RETURN x.a, x['a'], properties(x)", { p: { a: 1 } }],
                     ['WITH [1] AS l, {a: 1} AS m RETURN l[$i], m[$k]', { i: 0, k: 'a' }],
                     ['WITH {a: 1} AS m CREATE (n) RETURN m.a', {}],
                     // A name a WITH or an UNWIND binds again after a write is of the kind that one makes it.
@@ -247,17 +257,18 @@ describe('The Cypher compiler refuses', () => {
                 'MATCH (a) WITH a, 1 AS b ORDER BY size([(a)-->(x) | x]) RETURN b',
                 'MATCH (a) MATCH p = (a)-->() RETURN nodes(p)',
                 'MATCH ()-[r*]->() RETURN size(r)',
-                'MATCH (a) WITH collect(a) AS ns UNWIND ns AS n MATCH (n)-->(m) RETURN m'
+                'MATCH (a) WITH collect(a) AS ns UNWIND ns AS n MATCH (n)-->(m) RETURN m',
+                // A relationship bound before and matched again.
+                'MATCH ()-[r]->() WITH r MATCH ()-[r]->() RETURN r',
+                'MATCH (a)-[r]->() RETURN EXISTS { (a)-[r]->() } AS e'
             ].forEach((cypher) => compiler().compile(cypher));
             // Neo4j takes these too, and the compiler refuses them for what it does not compile yet, as before. So it refuses a
             // relationship bound before a CREATE or a MERGE that makes it again, as the spec has it, which Neo4j refuses as bound already.
             const boundBefore =
                 'A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.';
             [
-                ['MATCH ()-[r]->() WITH r MATCH ()-[r]->() RETURN r', boundBefore],
                 ['MATCH (a)-[r*]->() WITH r MATCH ()-[r*]->() RETURN r', boundBefore],
                 ['WITH [] AS r MATCH ()-[r*]-() RETURN r', boundBefore],
-                ['MATCH (a)-[r]->() RETURN EXISTS { (a)-[r]->() } AS e', boundBefore],
                 ['MATCH (a)-[r]->(b) MERGE (a)-[r]->(b)', boundBefore],
                 ['MATCH ()-[r]->() FOREACH (x IN [1] | CREATE ()-[r:T]->())', boundBefore],
                 [
@@ -450,7 +461,8 @@ describe('The Cypher compiler refuses', () => {
     });
 
     it.each([
-        ['a list comprehension', '[z IN [1] WHERE COUNT { (y)-->() } > z]'],
+        // A list alone is no condition since drivine-cypher-spec#546, as in Neo4j: its size is.
+        ['a list comprehension', 'size([z IN [1] WHERE COUNT { (y)-->() } > z]) > 0'],
         ['a reduce', 'reduce(s = 0, z IN [1] | s + COUNT { (y)-->() }) > 0'],
         ["a pattern's node properties", '(y)-[:S]->({k: COUNT { (y)-->() }})'],
         ["a pattern's relationship properties", '(y)-[:S {k: COUNT { (y)-->() }}]->()']
@@ -646,6 +658,10 @@ describe('The Cypher compiler refuses', () => {
         const where = (aggregate: string): string =>
             `${aggregate} aggregates, and a WHERE holds no aggregate unless its WITH aggregates, as in Neo4j: aggregate in a WITH first, ` +
             "and filter what it gives in that WITH's WHERE, as in WITH x, count(*) AS c WHERE c > 1.";
+        // A list comprehension's, a quantifier's or a reduce()'s own body is refused with its own message (drivine-cypher-spec#686).
+        const body = (aggregate: string): string =>
+            `${aggregate} aggregates, and a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce()'s step ` +
+            'holds no aggregate, as in Neo4j: aggregate in a WITH first, and read the list it gives, as in WITH collect(x) AS l RETURN [y IN l | y * 2].';
         const undefinedVariable = (variable: string): string =>
             `${variable} is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used.`;
         compilers.forEach(([store, compiler]) => {
@@ -655,8 +671,6 @@ describe('The Cypher compiler refuses', () => {
                 ['MATCH (n) WHERE count(*) > 1 RETURN n', 'count(*)'],
                 ['MATCH (a) WHERE a.x IN collect(a.y) RETURN a', 'collect()'],
                 ['MATCH (n) RETURN [(n)-->(m) WHERE count(m) > 1 | m] AS ms', 'count()'],
-                ['UNWIND [[1, 2]] AS l RETURN all(x IN l WHERE sum(x) > 1) AS a', 'sum()'],
-                ['UNWIND [[1, 2]] AS l RETURN [x IN l WHERE count(x) > 1 | x] AS a', 'count()'],
                 ['MATCH (a) ((x)-[:R]->(y) WHERE count(x) > 1)+ (b) RETURN a', 'count()'],
                 ['MATCH (n) WHERE EXISTS { (n)-->(m) WHERE count(m) > 1 } RETURN n', 'count()'],
                 ['MATCH (n) WHERE COUNT { (n)-->(m) WHERE count(m) > 1 } > 0 RETURN n', 'count()'],
@@ -673,6 +687,17 @@ describe('The Cypher compiler refuses', () => {
                     'MATCH (p:Person) RETURN p.name AS n UNION MATCH (m:Movie) WHERE count(*) > 1 RETURN m.title AS n',
                     'count(*)'
                 ],
+                // drivine4j's #497 (#496 here): a WITH whose only aggregate is in its WHERE groups nothing.
+                [
+                    'UNWIND [1, 2] AS i CALL (i) { UNWIND [i, i] AS x WITH x WHERE count(*) > 1 RETURN x } RETURN x',
+                    'count(*)'
+                ]
+            ].forEach(([cypher, aggregate]) =>
+                expect([store, cypher, refusal(compiler, cypher)]).toEqual([store, cypher, where(aggregate)])
+            );
+            [
+                ['UNWIND [[1, 2]] AS l RETURN all(x IN l WHERE sum(x) > 1) AS a', 'sum()'],
+                ['UNWIND [[1, 2]] AS l RETURN [x IN l WHERE count(x) > 1 | x] AS a', 'count()'],
                 ['UNWIND [x IN [1, 2] WHERE count(x) > 0 | x] AS y RETURN y', 'count()'],
                 ['MATCH (n) SET n.v = [x IN [1, 2] WHERE sum(x) > 0 | x]', 'sum()'],
                 ['MERGE (n:N) ON CREATE SET n.v = [x IN [1, 2] WHERE min(x) > 0 | x]', 'min()'],
@@ -686,18 +711,13 @@ describe('The Cypher compiler refuses', () => {
                 ['UNWIND [1] AS i WITH i ORDER BY size([x IN [1, 2] WHERE sum(x) > 0 | x]) RETURN i', 'sum()'],
                 ['MATCH (n) WHERE reduce(s = 0, x IN [1] | s + count(x)) > 0 RETURN n', 'count()'],
                 ['MATCH (n) WHERE (n)-->({v: [x IN [1] WHERE sum(x) > 0 | x]}) RETURN n', 'sum()'],
-                // drivine4j's #497 (#496 here): a WITH whose only aggregate is in its WHERE groups nothing; in the WHERE of one
-                // that groups, a comprehension's, a quantifier's, a reduce()'s or a pattern's own WHERE or body holds none either.
+                // In the WHERE of a WITH that groups, a comprehension's, a quantifier's or a reduce()'s own body holds none either (#496).
                 [
                     'UNWIND [1, 1, 2] AS i WITH DISTINCT i WHERE reduce(s = 0, x IN [1] | s + count(*)) > 0 RETURN i',
                     'count(*)'
-                ],
-                [
-                    'UNWIND [1, 2] AS i CALL (i) { UNWIND [i, i] AS x WITH x WHERE count(*) > 1 RETURN x } RETURN x',
-                    'count(*)'
                 ]
             ].forEach(([cypher, aggregate]) =>
-                expect([store, cypher, refusal(compiler, cypher)]).toEqual([store, cypher, where(aggregate)])
+                expect([store, cypher, refusal(compiler, cypher)]).toEqual([store, cypher, body(aggregate)])
             );
             // There, a variable from before the WITH is read only inside an aggregate, or where it is a key, written as its
             // item is: beside the spec's "Variable before a WITH that groups, in its WHERE", those drivine4j holds of its own.

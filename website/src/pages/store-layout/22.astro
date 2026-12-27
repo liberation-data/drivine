@@ -1,0 +1,159 @@
+---
+/**
+ * Store layout drivine:22, one page for all three libraries: Drivine for TypeScript, drivine4j and drivine-python each end
+ * the error they give for a graph that needs ensuring with this page's address, so it keeps it. It links the pages of the
+ * layouts before it, whose changes a graph of an earlier layout gains in the same step. A later layout gets a page of its
+ * own beside this one (`/store-layout/23/`), and this page stays, as `/store-layout/17/` to `/store-layout/21/` do.
+ */
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+---
+
+<StarlightPage
+    hasSidebar={false}
+    frontmatter={{
+        title: 'Store layout drivine:22',
+        description:
+            'What the Drivine release that brings layout drivine:22 changes in a graph on Postgres and Oracle, who may ensure it, and how to ensure a graph an earlier Drivine made.'
+    }}
+    headings={[
+        { depth: 2, slug: 'what-changed', text: 'What layout 22 changes' },
+        { depth: 2, slug: 'who-may-ensure-a-graph', text: 'Who may ensure a graph' },
+        { depth: 2, slug: 'ensure-the-graph', text: 'Ensure the graph' },
+        { depth: 2, slug: 'until-it-is-ensured', text: 'Until the graph is ensured' }
+    ]}
+>
+    <p>
+        The Drivine release that brings store layout <code>drivine:22</code> marks a graph on Postgres with it, where the
+        releases before it marked it <code>drivine:21</code> or lower. The layout adds no function to a graph: it replaces
+        two, on Postgres and on Oracle, and rewrites no data, so a graph an earlier Drivine made is read as it is once the
+        graph is ensured. A graph of an earlier layout gains in the same step what each layout since changed:
+    </p>
+    <ul>
+        <li>
+            <a href="/store-layout/21/">layout 21</a>: <code>duration.inMonths()</code> of a time of day beside a null,
+            on Postgres;
+        </li>
+        <li>
+            <a href="/store-layout/20/">layout 20</a>: <code>duration.between</code> and <code>duration.inMonths</code>
+            as Neo4j counts them, on Postgres;
+        </li>
+        <li>
+            <a href="/store-layout/19/">layout 19</a>: a duration scaled by a float or divided by a number as Neo4j works
+            it out, on Postgres and Oracle;
+        </li>
+        <li>
+            <a href="/store-layout/18/">layout 18</a>: <code>&lt;graph&gt;_to_float</code> on Postgres, and
+            <code>&lt;graph&gt;_text_float</code> on Oracle;
+        </li>
+        <li><a href="/store-layout/17/">layout 17</a>: <code>&lt;graph&gt;_list_text</code>, on Postgres and Oracle.</li>
+    </ul>
+    <p>
+        SQLite's functions are the library's own, and change with the release. SQLite, Neo4j, Memgraph and FalkorDB have
+        nothing to change.
+    </p>
+
+    <h2 id="what-changed">What layout 22 changes</h2>
+    <p>
+        The SQL stores give Neo4j 2026.11's answers where it changed them
+        (<a href="https://github.com/liberation-data/drivine-cypher-spec/issues/899">drivine-cypher-spec#899</a>). Two of
+        them are worked out by functions the graph keeps:
+    </p>
+    <ul>
+        <li>
+            <code>toString()</code> of a list that holds a map writes the map entry by entry, its keys in the order of their
+            code points, as Neo4j writes it: <code>UNWIND [[1, {'{'}a: 1{'}'}], 2] AS x RETURN toString(x)</code> gives
+            <code>[1, {'{'}a: 1{'}'}]</code>, where it failed by name. Where the list's items are known only as the
+            statement runs, as a property's or an <code>UNWIND</code>'s are, the graph's function
+            <code>&lt;graph&gt;_list_text</code> writes its text.
+        </li>
+        <li>
+            A duration scaled to a part of NaN fails as an overflow, as Neo4j 2026.11 fails it, where the SQL stores gave
+            <code>PT0S</code>: a duration of a day read from the store and divided by <code>0.0</code>, or multiplied by
+            NaN, among them. Divided by an infinity it is still <code>PT0S</code>. Where the duration is read from the
+            store, the graph's function <code>&lt;graph&gt;_temporal_arith</code> works the arithmetic out.
+        </li>
+    </ul>
+    <p>
+        The other answers Neo4j 2026.11 changed, among them <code>toString()</code> of a node, a relationship or a map, a
+        float divided by an integer zero, and a duration of a map with a field of NaN, are worked out by the statement
+        itself, and change with the release.
+    </p>
+    <ul>
+        <li>
+            <strong>Postgres:</strong> <code>&lt;graph&gt;_list_text</code> and <code>&lt;graph&gt;_temporal_arith</code>
+            are replaced. The node table's mark becomes <code>drivine:22</code>, and so do the names of the statements a
+            session prepares to find and save nodes (<code>drivine_find_…</code>, <code>drivine_made_…</code>), so a
+            session that outlives the upgrade doesn't reuse one prepared under layout 21.
+        </li>
+        <li>
+            <strong>Oracle:</strong> <code>&lt;graph&gt;_list_text</code> and <code>&lt;graph&gt;_temporal_arith</code>
+            are compiled again. The first line of each, a comment, <code>-- drivine:&lt;hash&gt;</code>, names its version:
+            ensuring the graph compiles again each of the graph's functions whose version isn't the release's.
+        </li>
+    </ul>
+
+    <h2 id="who-may-ensure-a-graph">Who may ensure a graph</h2>
+    <p>
+        Drivine ensures a graph on the first connection a provider makes to it: it makes or replaces what the graph needs,
+        and marks it. That takes rights that a user who only reads doesn't have:
+    </p>
+    <ul>
+        <li>
+            <strong>Postgres:</strong> <code>CREATE</code> on the graph's schema, and ownership of the graph's tables and
+            functions: ensuring adds its tables' indexes where they lack them, replaces its functions and comments on
+            <code>&lt;graph&gt;_node</code>, whose comment holds the layout. In practice, the user that made the graph.
+        </li>
+        <li>
+            <strong>Oracle:</strong> the graph's owner, with <code>CREATE PROCEDURE</code>, which the <code>RESOURCE</code>
+            role grants, as the graph's other functions take.
+        </li>
+    </ul>
+
+    <h2 id="ensure-the-graph">Ensure the graph</h2>
+    <ol>
+        <li>
+            Upgrade every application that uses the graph to the Drivine release that brings layout 22. An earlier
+            Drivine that connects with the rights to ensure the graph marks it as its own layout again.
+        </li>
+        <li>
+            Connect to the graph once as a user who may ensure it: start the application with that user's credentials,
+            or run any one statement through a provider built with them.
+        </li>
+        <li>
+            Check it. On Postgres,
+            <code>SELECT obj_description(to_regclass('&lt;graph&gt;_node'), 'pg_class');</code> gives
+            <code>drivine:22</code>. On Oracle, as the graph's owner,
+            <code
+                >SELECT object_name, status, last_ddl_time FROM user_objects WHERE object_name IN
+                (UPPER('&lt;graph&gt;_list_text'), UPPER('&lt;graph&gt;_temporal_arith'));</code
+            >
+            gives <code>VALID</code> for each, and the time the graph was ensured.
+        </li>
+    </ol>
+    <p>
+        Connections after that, a read-only user's among them, find the graph ensured. A function a graph of an earlier
+        layout gains, rather than has replaced, may need a grant, as <a href="/store-layout/17/">layout 17's</a> and
+        <a href="/store-layout/18/">layout 18's</a> pages say.
+    </p>
+
+    <h2 id="until-it-is-ensured">Until the graph is ensured</h2>
+    <ul>
+        <li>
+            <strong>Postgres:</strong> connections are handed out as before, and Drivine warns once that it couldn't
+            ensure the graph. Where a statement calls the graph's <code>&lt;graph&gt;_list_text</code>, a list that holds a
+            map fails by name, as it did before this layout. A duration read from the store and scaled to a part of NaN is
+            worked out by the <code>&lt;graph&gt;_temporal_arith</code> the graph holds, and gives <code>PT0S</code>. A
+            graph made before layout 21, 20, 19, 18 or 17 lacks that layout's change until it is ensured, as those layouts'
+            pages say. Every other statement runs as on an ensured graph.
+        </li>
+        <li>
+            <strong>Oracle:</strong> statements run, and call the functions the graph holds: Drivine checks that the
+            session may call them, not which version they are. Until the graph is ensured, a list that holds a map fails
+            by name where <code>&lt;graph&gt;_list_text</code> writes its text, and a duration read from the store and
+            scaled to a part of NaN gives <code>PT0S</code>. A graph made before layout 19, 18 or 17 runs as
+            <a href="/store-layout/19/#until-it-is-ensured">layout 19's</a>,
+            <a href="/store-layout/18/#until-it-is-ensured">18's</a> and
+            <a href="/store-layout/17/#until-it-is-ensured">17's</a> pages say.
+        </li>
+    </ul>
+</StarlightPage>

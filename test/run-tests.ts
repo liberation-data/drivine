@@ -10,6 +10,11 @@
  *
  * `npm test -- <jest arguments>` runs Jest on them alone, in one stage, as `npx jest` does.
  *
+ * Jest runs on Node with a stack of JEST_STACK_KB, which its workers take too: the shared compiler's regular expressions
+ * run on wasm, on JavaScript's stack, and the spec's host.yaml repeats a group 2,500 times, which needs more than Node's
+ * 984 KB (drivine-cypher-spec#320; its README, "Host functions and readers"). `npx jest` alone fails that step by name;
+ * package.json's test:unit, test:cov and the like run Jest through here, and test:debug gives node the same stack.
+ *
  * CI splits the run over jobs, each with containers of its own (.github/workflows/ci.yml), and leaves the suites
  * NIGHTLY names out of a pull request's run. DRIVINE_TEST_PART names a job's part:
  * - `parallel i/n`: shard i of n of stage 1 (Jest's `--shard`), without the Cypher spec and the nightly suites;
@@ -40,9 +45,17 @@ const SERIAL = [
     'test/2.Integration/manager/StatelessGraphObjectManager.idKind',
     'test/2.Integration/manager/StatelessGraphObjectManager.bm25',
     'test/2.Integration/manager/StatelessGraphObjectManager.rankingAgreement',
+    // Also clears every node labelled Doc on the graph engines, a label other suites' nodes carry too.
+    'test/2.Integration/cypher/SearchSpec',
     // Makes and drops indexes and constraints on every store: on Oracle, a drop waits on the tables other suites write,
     // and fails with ORA-00054 (#854).
     'test/2.Integration/manager/StatelessGraphObjectManager.caseInsensitive',
+    // Ensures lowercased copies and their indexes on every store, and drops them: on Oracle the ensure's block waits on
+    // the tables other suites write, and fails with ORA-00054, as the caseInsensitive suite's does.
+    'test/2.Integration/manager/StatelessGraphObjectManager.lowerCopies',
+    // Makes and drops an index on Oracle, where the drop waits on the tables other suites write, and fails with
+    // ORA-00054 (#893).
+    'test/2.Integration/oracle/OracleQueryDsl',
     // How long Oracle takes to plan a statement, which a parallel suite's own planning on the same database would add to.
     'test/2.Integration/oracle/OracleEraParse',
     // How a write's time grows with its rows, over two runs that a parallel suite's load would slow unevenly.
@@ -136,8 +149,16 @@ function stages(part: string | undefined): Stage[] {
     return parts[part];
 }
 
+/** Kilobytes of stack Jest and its workers run with: within the 8 MB a process's main thread has on macOS and Linux. */
+const JEST_STACK_KB = 4000;
+
 function jest(args: string[], env: Record<string, string> = {}): number {
-    return spawnSync('npx', ['jest', ...args], { stdio: 'inherit', env: { ...process.env, ...env } }).status ?? 1;
+    return (
+        spawnSync(process.execPath, [`--stack-size=${JEST_STACK_KB}`, require.resolve('jest/bin/jest'), ...args], {
+            stdio: 'inherit',
+            env: { ...process.env, ...env }
+        }).status ?? 1
+    );
 }
 
 async function main(): Promise<number> {

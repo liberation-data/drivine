@@ -67,9 +67,34 @@ export async function oraclePlan(connectionName: string, compiled: CompiledCyphe
  * runs the statement, and the invalidation left no child from before it valid, so that is the child that ran it. On a
  * later run, a child that statistics feedback planned again leaves the one it replaced not shareable, so the first
  * run's plan can't be read in place of the one the check is there to catch. With none or several, or when that child's
- * plan can't be fetched either, the read is tried again a few times, and then fails, listing the statement's children.
+ * plan can't be fetched either, the read is tried again a few times.
+ *
+ * Under a whole run's load, the child that ran the statement can be invalidated and loaded again before its plan is read,
+ * and then holds no plan lines, with no other child to read (`v$sql`: PLAN_LINES 0, INVALIDATIONS 1, LOADS 2), on
+ * node-oracledb 7.0.1 and 26.1.0 alike (#911). Where the caller gives `again`, the statement run
+ * once more on the same session, it is run, and the plan of that run is read as above, up to {@link LAST_PLAN_RUNS}
+ * times; the plan it checks is then that run's, and the plan returned says so first, as a caller that counts its runs
+ * is then behind. Else, or where each of those fails too, the read fails, listing the statement's children.
  */
-export async function oracleLastPlan(sid: string, format: string): Promise<string> {
+export async function oracleLastPlan(sid: string, format: string, again?: () => Promise<unknown>): Promise<string> {
+    for (let run = 0; ; run++) {
+        try {
+            const plan = await lastPlanRead(sid, format);
+            return run === 0 ? plan : `Read after running the statement again ${run} time(s), from the last.\n${plan}`;
+        } catch (e) {
+            if (!again || run >= LAST_PLAN_RUNS || !String((e as Error).message).startsWith(NO_PLAN)) {
+                throw e;
+            }
+            console.log(
+                `${(e as Error).message.split('\n')[0]} Running it again (${run + 1}), to read the plan of that run.`
+            );
+            await again();
+        }
+    }
+}
+
+/** One read of {@link oracleLastPlan}'s, tried a few times, with no run of the statement again. */
+async function lastPlanRead(sid: string, format: string): Promise<string> {
     const properties = ConnectionPropertiesFromEnv('ORACLE');
     const admin = await oracledb.getConnection({
         user: 'system',
@@ -119,7 +144,7 @@ export async function oracleLastPlan(sid: string, format: string): Promise<strin
             await new Promise((resolve) => setTimeout(resolve, LAST_PLAN_WAIT_MS));
         }
         throw new Error(
-            `No plan for the statement session ${sid} ran last, ${sqlId} child ${child} as v$session names it, ` +
+            `${NO_PLAN} session ${sid} ran last, ${sqlId} child ${child} as v$session names it, ` +
                 `after ${LAST_PLAN_READS} reads:\n${plan}\nIts children in v$sql:\n${childTable(children)}`
         );
     } finally {
@@ -127,11 +152,15 @@ export async function oracleLastPlan(sid: string, format: string): Promise<strin
     }
 }
 
+/** How {@link oracleLastPlan}'s failure to read a plan starts. */
+const NO_PLAN = 'No plan for the statement';
 /** What `DBMS_XPLAN.DISPLAY_CURSOR` shows for a child cursor that holds no plan. */
 const NO_CURSOR_PLAN = 'cannot fetch plan for SQL_ID';
 /** How many times {@link oracleLastPlan} reads a plan the cursor cache doesn't give it, and how long it waits between. */
 const LAST_PLAN_READS = 5;
 const LAST_PLAN_WAIT_MS = 200;
+/** How many times {@link oracleLastPlan} runs the statement again where no read of its plan gives one. */
+const LAST_PLAN_RUNS = 3;
 
 /** A child cursor of a statement, from `v$sql`, with how many lines of plan `v$sql_plan` holds for it. */
 interface CursorChild {

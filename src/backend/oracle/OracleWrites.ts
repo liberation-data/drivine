@@ -64,7 +64,14 @@ export class OracleWrites {
             ]
         );
         const made = called(block.text, this.graph.name);
-        return new LayoutBoundStatement(made.text, block.bindings, made.calls);
+        const inline = block.casingInline;
+        return new LayoutBoundStatement(
+            made.text,
+            block.bindings,
+            made.calls,
+            undefined,
+            inline && { graph: inline.graph, text: () => called(inline.text(), inline.graph).text }
+        );
     }
 
     /**
@@ -100,12 +107,13 @@ export class OracleWrites {
                 "    SELECT JSON_SERIALIZE(JSON_OBJECT('id' VALUE JSON(v_ids(i) EXTENDED), 'found' VALUE v_root IS NOT NULL, " +
                     "'changed' VALUE v_changed)) INTO v_out(v_out.COUNT) FROM dual;",
                 'END LOOP;',
-                // Rows from a collection, as text: a returned result set with a JSON column gives only its prefetched rows
-                // (oracle/node-oracledb#1795).
+                // Rows from a collection, as text: a returned result set with a JSON column gave only its prefetched rows
+                // before node-oracledb 26.1.0 (oracle/node-oracledb#1795), and 26.1.0 still reads a JSON value's whole
+                // number past 2^53, as an id may be, through a JavaScript number (liberation-data/drivine#908).
                 'OPEN c FOR SELECT column_value AS "result:json" FROM TABLE(v_out);'
             ]
         );
-        return new RowOrderedStatement(block.text, block.bindings);
+        return new RowOrderedStatement(block.text, block.bindings, undefined, undefined, block.casingInline);
     }
 
     /**
@@ -327,7 +335,8 @@ export class OracleWrites {
             return [];
         }
         this.lowers = true;
-        return [`${before}lower_node(v_root, ${this.pend(JSON.stringify(model.lowerCopied))});${after}`];
+        // The properties as the node holds them, `$$mail` for `$mail` (drivine-cypher-spec#355).
+        return [`${before}lower_node(v_root, ${this.pend(JSON.stringify(model.lowerCopied.map(heldKey)))});${after}`];
     }
 
     /** Binds the value for the next block, under a name of its own. */
@@ -337,10 +346,15 @@ export class OracleWrites {
         return `$${name}`;
     }
 
+    /**
+     * The block of `declarations` and `body`. One that writes lowercased copies is written twice: lowering each by the
+     * graph's `<graph>_lower`, and with the lowering written out, which a session runs where it may not call the graph's
+     * functions of casing (drivine-cypher-spec#919, see CasingInline).
+     */
     private block(declarations: string[], body: string[], bindings: Record<string, any> = {}): GraphStatement {
         const lowers = this.lowers;
         this.lowers = false;
-        const text = `${prelude(this.graph, declarations, lowers)}
+        const text = (casingStored: boolean): string => `${prelude(this.graph, declarations, lowers, casingStored)}
 BEGIN
 ${body.map((it) => `    ${it}`).join('\n')}
     DBMS_SQL.RETURN_RESULT(c);
@@ -349,7 +363,13 @@ END;`;
         for (const key of Object.keys(this.pending)) {
             delete this.pending[key];
         }
-        return new LayoutBoundStatement(text, all);
+        return new LayoutBoundStatement(
+            text(true),
+            all,
+            undefined,
+            undefined,
+            lowers ? { graph: this.graph.name, text: () => text(false) } : undefined
+        );
     }
 }
 

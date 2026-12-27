@@ -46,11 +46,36 @@ export interface MarkerStatements {
     constraint: string[];
 }
 
-/** On Oracle, the statement that finds whether a session may call each of the graph's functions, by compiler flag. */
+/**
+ * On Oracle and Postgres, the statement that finds whether a session may call each of the graph's functions, by compiler
+ * flag: on Postgres the one flag `listTextStored`, whose probe gives a row only where JIT won't fire on the function too.
+ */
 export interface StoredFunctions {
+    /** For each compiler flag, the statement that calls every function the flag lets the compiler call. */
     probes: Record<string, string>;
-    /** The Oracle error numbers that mean a probe's function may not be called. */
+    /**
+     * For each compiler flag, each function it gates by its name, and a statement that calls that one alone, so a session
+     * found to call none is told which it lacks (drivine-cypher-spec#346).
+     */
+    functions?: Record<string, Record<string, string>>;
+    /**
+     * The Oracle error numbers that mean a probe's function may not be called. Postgres's are SQLSTATEs, which nothing
+     * here reads: its one probe is asked once for a pool, and any error leaves its flag off.
+     */
     noFunction: number[];
+}
+
+/**
+ * On Postgres, the session the module's compiled statements are planned for (drivine-cypher-spec#697): JIT off, as the
+ * planned cost of the compiler's SQL, its untaken branches counted, passes any threshold, and JIT then compiles
+ * statements that gain nothing from it. A library opens each connection of its own with {@link options}, before any of
+ * the user's own, and runs {@link statements} on a connection the application hands it.
+ */
+export interface PostgresSession {
+    /** The startup options, `-c jit_above_cost=-1`. */
+    options: string;
+    /** The same settings as statements, for a connection opened elsewhere. */
+    statements: string[];
 }
 
 /**
@@ -71,13 +96,14 @@ export interface StoreStatements {
     functions?: string[];
     /** On Oracle, each function's version, as its `-- drivine:<hash>` says, by name. */
     versions?: Record<string, string>;
-    /** On Oracle, see {@link StoredFunctions}. */
+    /** On Oracle and Postgres, see {@link StoredFunctions}. */
     storedFunctions?: StoredFunctions;
     /**
      * On Oracle, the statements a library runs once on each connection as it opens it, before any other: text compared
-     * and sorted by its code points whatever the session's `NLS_COMP` and `NLS_SORT` (drivine-cypher-spec#372).
+     * and sorted by its code points whatever the session's `NLS_COMP` and `NLS_SORT` (drivine-cypher-spec#372). On
+     * Postgres, a {@link PostgresSession}.
      */
-    session?: string[];
+    session?: string[] | PostgresSession;
     /**
      * On Oracle, the query that lists the graph's labelled indexes, a row each, `{kind, label, properties}`: what a
      * library tells the compiler of as `indexedProperties` (drivine-cypher-spec#432, see `OracleIndexedProperties`).
@@ -144,6 +170,30 @@ export function markerItems(statements: StoreStatements, stored: string | null |
     const mark = statements.marker.itemsMark;
     const items = mark && stored.startsWith(mark) ? stored.slice(mark.length) : stored;
     return items === '' ? [] : items.split('\n');
+}
+
+/** Each lowering the module wrote, by graph, value, flag and variable: it writes them alike each time it is asked. */
+const lowerings = new Map<string, string>();
+
+/**
+ * On Oracle, the CLOB `value`, SQL, lowered as compiled `toLower()` lowers it, as the module writes it (its
+ * `storeStatements` `lowering` request, drivine-cypher-spec#919): with `casingStored`, a call of the graph's
+ * `<graph>_lower`; without, the module's casing written out, the same text, for a session that may not call the graph's
+ * functions of casing. With `into`, a CLOB variable, the PL/SQL statement that sets it to that, `value` then a CLOB
+ * variable too: `v := <graph>_lower(t);`, or `SELECT … INTO v FROM DUAL;`. The fill of the lowercased copies writes and
+ * compares each copy by the first, and the write block sets each copy by the second (drivine4j's `OracleDdl.lowered` and
+ * `loweredInto`), so no library writes the casing itself.
+ */
+export function oracleLowering(graph: string, value: string, casingStored: boolean, into?: string): string {
+    const key = [graph, value, casingStored, into ?? ''].join('\u0000');
+    let lowering = lowerings.get(key);
+    if (lowering === undefined) {
+        lowering = answer<{ lowering: string }>('oracle', graph, {
+            lowering: { value, casingStored, ...(into !== undefined ? { into } : {}) }
+        }).lowering;
+        lowerings.set(key, lowering);
+    }
+    return lowering;
 }
 
 function parameters(store: ModuleStore, graph: string | undefined, asking: Record<string, any>): Record<string, any> {

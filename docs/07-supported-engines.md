@@ -10,11 +10,16 @@ The same models, queries and DSL run on each graph store. Switch the engine with
 | Oracle 23.9 or later | `ORACLE` | yes | full | vector, Oracle Text |
 | Amazon Neptune | `NEPTUNE` | no: `PersistenceManager` only | full | no |
 | Postgres 14 or later | `POSTGRES` | yes | full | vector (pgvector), full-text |
-| SQLite 3.53.2 or later (3.45 without Cypher) | `SQLITE` | yes | one writer at a time | vector and full-text, by reading every node |
+| SQLite 3.53.2 or later (3.45 without Cypher) | `SQLITE` | yes | one writer at a time | vector (side table of packed embeddings); full-text (FTS5) |
 
 ### Neo4j
 
 The default. Port 7687. `DATABASE_NAME` selects the database, `neo4j` unless given.
+
+A whole number in a row is a number, or past 2^53 a `bigint` of its digits, as on the SQL stores, on Neo4j,
+Memgraph and Neptune alike ([#942](https://github.com/liberation-data/drivine/issues/942)): a node's `id(n)` on Neo4j's block
+format, the default of a new 2026.11 database, is past 2^53. A `bigint` bound as a parameter is sent as an integer, so
+one read can be given back. Before, one past 2^53 threw `… is not in safe range to convert to number`.
 
 ### Memgraph
 
@@ -52,6 +57,12 @@ Drivine needs 23.9 because Cypher's `randomUUID()` is Oracle's `UUID()`, a rando
 in 23.9. A provider reads the version the driver found on its first connection, which needs no grant. On an older
 Oracle, plain SQL still runs, and a Cypher statement is refused with the version found.
 
+Drivine takes `oracledb` 26.1.0 or later. On Oracle 23.26.4, a save that clears what it isn't given, and `update()`, of
+a class with a property bag or open labels failed with NJS-126 on an earlier `oracledb`, once a statement had updated
+the node, and the next statement on the pool could fail with ORA-01002. If your application overrides the `oracledb`
+Drivine bundles, as with npm's `overrides`, keep it at 26.1.0 or later
+([#908](https://github.com/liberation-data/drivine/issues/908)).
+
 ```bash
 DATABASE_TYPE=ORACLE
 DATABASE_HOST=localhost
@@ -78,17 +89,30 @@ store, and each sees and drops the indexes the others made, and makes none besid
 Beside the tables the graph is made with functions: `<graph>_nulls_equal`, by which a compiled Cypher statement
 compares two lists or maps that may hold a null (see the notes in
 [Cypher on Oracle and Postgres](#cypher-on-oracle-and-postgres)), `<graph>_era` and `<graph>_era_date`, which
-renumber a year before 1 between Cypher's numbering and Oracle's as a date or a moment is read and written, and
-`<graph>_temporal_arith`, which works out `+`, `-`, `*` and `/` of a temporal value read from the store. Making them
+renumber a year before 1 between Cypher's numbering and Oracle's as a date or a moment is read and written,
+`<graph>_temporal_arith`, which works out `+`, `-`, `*` and `/` of a temporal value read from the store,
+`<graph>_list_text`, which writes a list's text for `toString()`, `<graph>_text_float`, which reads a text for
+`toFloat()` as Neo4j does (`'1_000'`, `'0x10'`, `'1.5F'`), and `<graph>_fail`, which fails a statement refused only as a
+row reaches the refusal (`keys()` of a list, arithmetic of a truth value, a read of a node the statement deleted) with
+`ORA-20419` and the refusal's own message. Making them
 takes `CREATE PROCEDURE`, which the `RESOURCE` role grants, as well as the `CREATE TABLE` the tables take. A store an
 earlier version made gains those it lacks the next time a connection to the graph first connects. Where the user that
 makes the graph may not make a function, the graph is made without them, and Drivine logs a warning once for the graph
 when a statement would call one, and looks for it again a minute later. Without `<graph>_nulls_equal`, a statement that
 writes, or the step of a `reduce`, compares two lists or maps that hold a null and differ as JSON as false, where Cypher
-may give null (`[null] = [1]`), and a read declares the function itself. Without the era functions, a statement gives
+may give null (`[null] = [1]`), and a read declares the function itself. `<graph>_text_float` goes with it, as the
+compiler calls the two or neither: without one of them, as on a store made before `<graph>_text_float`, a read declares
+those it calls, and a statement that writes, or the step of a `reduce`, also reads a text in `toFloat()` that isn't a plain
+decimal (`'1_000'`, `'0x10'`) as null.
+Without the era functions, a statement gives
 the same rows, renumbering a year inline, but Oracle takes longer to plan one of temporal arithmetic: seconds, and over
-a minute for a moment two `CALL`s deep. A statement of the query DSL that would call one the session may not call is
-refused, saying which (see the notes below).
+a minute for a moment two `CALL`s deep. Without `<graph>_temporal_arith` or `<graph>_list_text`, which the compiler
+calls or not together, a Cypher statement works out temporal arithmetic and writes a list's text inline, which Oracle
+takes longer to plan. Without `<graph>_fail`, such a refusal fails the same statements at the same rows by reading its
+message as a number: `ORA-01722`, which names only the message's first character
+([drivine-cypher-spec#400](https://github.com/liberation-data/drivine-cypher-spec/issues/400)); ensure the graph once to
+have the message. A statement of the query DSL that would call one the session may not call is refused, saying
+which (see the notes below).
 
 **A graph an earlier Drivine wrote.** Oracle, Postgres and SQLite hold each value in store layout 2, as the shared
 compiler writes it, and as drivine4j and drivine-python write it: a `Date` a save writes, and a temporal value a Cypher
@@ -235,9 +259,33 @@ DATABASE_DEFAULT_GRAPH_PATH=drivine   # names the graph's tables; this is the de
 The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 49
 characters; Postgres folds it to lower case. The tables are made on the first connection, when they are not there, as on
 Oracle, whichever manager is first: a database you connect to through Drivine gets the graph's tables, even if you send
-it only plain SQL. A user who may only read connects to a graph that is already there and up to date. Postgres is a
+it only plain SQL. A user who may only read connects to a graph that is already there and up to date. A graph an
+earlier Drivine made lacks `<graph>_to_float`, which `toFloat()` of a text calls, until a user who may make functions
+first connects to it: until then a user who may not is warned on connecting, and a statement that calls it fails saying
+so (`toString()` of a list calls `<graph>_list_text` only where a pool's first connection finds it there and
+Postgres's JIT won't fire on it, and is otherwise written where it is read; see
+[store layout 18](https://drivine.org/store-layout/18/)). A statement refused only as a row reaches the refusal
+(`keys()` of a list, arithmetic of a truth value, a read of a node the statement deleted) fails with the refusal's own
+message once the store has `<graph>_fail`, which ensuring the graph makes where the user may make a function; a store
+without it, made before it and not ensured since, or a user without `EXECUTE` on it, fails the same statements at the
+same rows with `invalid input syntax for type integer: "<message> …"`, the message cast to a number
+([drivine-cypher-spec#400](https://github.com/liberation-data/drivine-cypher-spec/issues/400)). Postgres is a
 graph store like the others, so a schema catalog that names no database applies to it too, and makes its indexes at
 startup: to keep a database you use only for plain SQL free of them, narrow the catalog with `.forDatabase(...)`.
+
+Postgres JIT-compiles no statement of Drivine's (`jit_above_cost` at -1;
+[drivine-cypher-spec#697](https://github.com/liberation-data/drivine-cypher-spec/issues/697),
+[#841](https://github.com/liberation-data/drivine-cypher-spec/issues/841)). At Postgres's default, 100,000, it compiled
+the compiled statements over tens of thousands of rows for no gain, about 17 ms a call, and no threshold is safe, as a
+compiled statement's planned cost says little of its work. A pool of Drivine's opens each connection with
+`-c jit_above_cost=-1` as a startup option, before the `options` of the `PoolConfig` you give a
+`PostgresConnectionProvider` (`PGOPTIONS` where you give none), so a setting of your own wins. An `options` in a
+`connectionString` replaces them all, JIT's included, as `pg` reads the string over the config: give yours as `options`
+instead. PgBouncer refuses a connection whose startup carries options, unless its `ignore_startup_parameters` names
+`options`: on the first refusal Drivine says so, once, and from then on connects with your own options alone, and runs
+no `SET` in their place, which behind a pooler in transaction mode would reach other clients' statements. There, set
+the threshold on the database: `ALTER ROLE <user> SET jit_above_cost = -1`. `options` in `ignore_startup_parameters`
+stops the refusal, but PgBouncer then drops the options, JIT's and your own alike.
 
 **How a graph is stored.** drivine4j's store, byte for byte, so the JVM, Node and Python read and write one graph:
 `<graph>_node (nid, labels, props, stamp)` and `<graph>_edge (eid, src, dst, type, props)`, with `labels` and `props`
@@ -429,14 +477,35 @@ Notes:
   as that property, as text, as on Postgres. One whose name begins with `$`, ``n.`$k` ``, is read as it is held, under
   `$$k`. SQLite's own `->>` reads `true` as `1` and a number as a number.
 - Each connection registers the functions Drivine's statements call, by drivine4j's names: `drivine_write`,
-  `drivine_delete`, `drivine_lower_copies`, `drivine_similarity`, `drivine_epoch` (a moment as nanoseconds since the
-  epoch), `drivine_lower` (a Unicode `lower`), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls.
+  `drivine_delete`, `drivine_lower_copies`, `drivine_epoch` (a moment as nanoseconds since the epoch), `drivine_lower`
+  (the shared compiler's, lowering as Neo4j's `toLower()` does), `drivine_similarity` and `drivine_vector_pack` (the
+  shared compiler's too, scoring a vector search as the graph engines do, and packing an embedding as a vector index
+  holds it), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls.
 - A range index or a uniqueness constraint is a partial index, for the nodes of the label, over the property's class
   and key as store layout 2 holds it (a temporal value's kind and sort key, any other value as `->>` reads it), so a
   value is equal only to one of its kind.
-  A vector or a full-text index is recorded and not made: `loadNearest` measures every node of the label that holds an
-  embedding of the vector's size, and `loadMatching` reads every node of the label and scores by BM25, as Postgres
-  does.
+  A vector index is a side table of each node's embedding packed as 32-bit floats, with a queue of the nodes written
+  since it was caught up, kept by the node table's triggers. `loadNearest`, which the shared compiler plans, measures
+  each node of the label that holds an embedding of the vector's size: the nodes the table holds by their packed
+  embeddings, and each node queued since by its JSON, so it is right whatever the queue holds. It catches the table up
+  first, as a full-text search does (below), and where it can't, it runs as it is, only slower; a cursor runs it as it
+  is. A vector of another size than the index's, or an index whose table is gone, measures every node's JSON. Compiled
+  Cypher's `CALL db.index.vector.queryNodes(name, k, vector)` finds the index by its name or an alias in the catalog,
+  as the catalog is when the statement runs, so an index made with Neo4j's DDL (`CREATE VECTOR INDEX chunk_cos …`) is
+  found by that name, and one not made, or dropped, is refused as Neo4j refuses it. It reads the index's table the same
+  way, catching nothing up. A vector index an earlier version made, a record alone, is built in place at the next
+  `ensure`, keeping its name. A full-text index is an FTS5 table of its label's nodes' words, with its vocabulary, and the
+  label's count of nodes and total length, which `loadMatching` scores from by BM25, as Postgres does, and as it would
+  score every node of the label, to the last bit. The node table's triggers only queue each node written, so a search
+  first catches the table up with the queued nodes, then reads it, both in one snapshot of the file, in a transaction of
+  its own or a savepoint inside yours; it runs no catch-up where nothing is queued, so a read-only connection still
+  reads the index. Where the catch-up can't write, on a connection that may only read, or where another connection
+  holds the write lock or has written since the search's snapshot began, it doesn't wait: the search reads every node of
+  the label instead, slower and never stale, and the next search catches up. A cursor, which can't catch the table up,
+  reads every node of the label in the same way. After a bulk load, run one search, or `ensure` the index, before serving: the first catches the table up with
+  every node written since, at about 37 µs a node. A full-text index made by an earlier version is a record alone, and
+  a search of it reads every node of the label, as one with no index made
+  ([drivine-cypher-spec#834](https://github.com/liberation-data/drivine-cypher-spec/issues/834)).
 - `=~` and `matches` take Java's regular expression, matched against the whole value and read as Java reads it with
   `UNICODE_CHARACTER_CLASS`: SQLite's `regexp` is the shared compiler's matcher, on every runtime, Node and the browser
   bundle alike, not JavaScript's `RegExp`. So `\w`, `\d`, `\b` and `\s` are Unicode's, as on drivine4j, a class's `&&`
@@ -501,6 +570,12 @@ const names = await pm.query<string>(
   each repetition matched. On Oracle, whose recursive queries read nothing of the row they are in, its `WHERE` and
   properties read no variable from outside it, and hold a subquery only where no variable of its `MATCH` or before it
   is named, and that walks no variable-length relationship or quantified path pattern of its own; on Postgres they may.
+  A `rand()` or `randomUUID()` in a variable-length relationship's or a quantified path pattern's map or `WHERE` is
+  drawn once for each relationship of each row on Postgres and SQLite, so two paths of one row that step over the same
+  relationship share its draw, where Neo4j may draw it for each path: each path matches as often as in Neo4j, but two
+  such paths matching together can differ
+  ([drivine-cypher-spec#867](https://github.com/liberation-data/drivine-cypher-spec/issues/867)).
+  Oracle refuses such a statement.
 - A map or a list that holds a node or a relationship (`{x: r}`, `[r, 1]`) compares by what it holds, not by its
   properties, through a `WITH` or a `CALL { … }` too, as on a graph engine. Unwound by `UNWIND`, as a comprehension's
   or a reduce's variable, or carried past a write in the statement, it compares by its properties.
@@ -666,11 +741,10 @@ const names = await pm.query<string>(
   that reads the row, in the select list of a lateral view that begins a subquery's `FROM`, was worked out once for
   the statement and not for each row, so `WHERE 'b' IN keys(n)` found nothing
   ([#448](https://github.com/liberation-data/drivine/issues/448)).
-- On Postgres, float arithmetic, `sum()` and `avg()` are worked out in exact decimal (`numeric`), not as doubles, so
-  they are more accurate: `0.1 + 0.2` is `0.3`, where Neo4j gives `0.30000000000000004`. A result differs from a
-  graph engine's only around its 16th significant digit, and still comes back as a float. It shows only where a result
-  is compared for exact equality with one worked out in doubles, which is fragile with floats anyway. A float's text
-  carries no trailing zeros: `toString(4.0 / 2)` is `"2.0"`.
+- On Postgres, float arithmetic, `sum()` and `avg()` are worked out in doubles, as Neo4j works them
+  ([drivine-cypher-spec#793](https://github.com/liberation-data/drivine-cypher-spec/issues/793)): `0.1 + 0.2` is
+  `0.30000000000000004`, and an integer's arithmetic stays exact. A float's text carries no trailing zeros:
+  `toString(4.0 / 2)` is `"2.0"`.
 - On Postgres, text is compared and sorted by its code points, as Cypher does (`B, a, b`), not by the database's
   collation: in the `C` collation, whose byte order is code point order in a UTF-8 database, as `initdb` and Postgres's
   images make one. In a list the statement makes, such as `ORDER BY [n.last, n.first]`, a text is ordered by its code

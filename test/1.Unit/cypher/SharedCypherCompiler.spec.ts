@@ -429,7 +429,8 @@ describe('SharedCypherCompiler', () => {
     });
 
     it("says which of an Oracle graph's stored functions the last statement calls, and calls none the store doesn't keep", () => {
-        const cypher = "RETURN toString(date('-0044-03-15') + duration('P1D'))";
+        // A stored date's arithmetic: a literal date's is worked out as the statement compiles, and calls none.
+        const cypher = "MATCH (n:T) RETURN toString(n.day + duration('P1D'))";
         const stored = new SharedCypherCompiler('oracle', { name: 'g' });
         expect(stored.compile(cypher).sql).toContain('g_era(');
         expect(stored.callsStoredEra).toBe(true);
@@ -438,6 +439,26 @@ describe('SharedCypherCompiler', () => {
         const inline = new SharedCypherCompiler('oracle', { name: 'g', eraStored: false });
         expect(inline.compile(cypher).sql).not.toContain('_era');
         expect(inline.callsStoredEra).toBe(false);
+    });
+
+    it("works a stored moment's arithmetic out inline on an Oracle graph without the era functions or its own", () => {
+        // A statement of the spec's "Stored moments moved by a duration…", which CypherTemporalWithoutEra leaves out.
+        const cypher =
+            "MATCH (n:CyTemporal) WITH n.born + duration('P1DT2H') AS x RETURN [toString(min(x)), toString(max(x))]";
+        const stored = new SharedCypherCompiler('oracle', { name: 'g' });
+        expect(stored.compile(cypher).sql).toContain('g_era(');
+        expect(stored.callsStoredEra).toBe(true);
+        // A duration written in the statement moves a stored moment with the era functions alone: the compiler 0.67.2
+        // (drivine-cypher-spec#888) reads the least and greatest of it whole, and calls no stored arithmetic for it.
+        expect(stored.callsStoredTemporalArithmetic).toBe(false);
+        const inline = new SharedCypherCompiler('oracle', {
+            name: 'g',
+            eraStored: false,
+            temporalArithmeticStored: false
+        });
+        expect(inline.compile(cypher).sql).not.toMatch(/\bg_\w+\(/);
+        expect(inline.callsStoredEra).toBe(false);
+        expect(inline.callsStoredTemporalArithmetic).toBe(false);
     });
 
     it.each(STORES)('logs what the compiler warns of, as a warning, on %s', (store) => {

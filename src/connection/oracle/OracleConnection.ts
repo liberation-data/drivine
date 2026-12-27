@@ -12,11 +12,20 @@ import { CompiledSpecification, compiledSpecification, cypherParameters } from '
 import { CompiledRows } from '@/cypher/CompiledCypher';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
-import { OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
+import { missingStoreFunction } from '@/connection/StoreLayout';
+import { casingFunctions, listed, OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
 import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedProperties';
 import { DrivineError } from '@/DrivineError';
 import { StoredFunctionCalls } from '@/backend/GraphStatement';
 import { readLayoutAfter, readLayoutOf } from '@/cypher/ValueLayout';
+
+/** Of each flag of the graph's stored functions but failure's, whether a statement may be compiled with it. */
+interface StoredCallable {
+    nullsEqual: boolean;
+    era: boolean;
+    temporalArithmetic: boolean;
+    casing: boolean;
+}
 
 /** What every statement is run with: rows as objects, CLOBs read as text. */
 const EXECUTE_OPTIONS: oracledb.ExecuteOptions = {
@@ -54,6 +63,16 @@ export class OracleConnection implements Connection {
     }
 
     /**
+     * Whether this session may call the graph `graph`'s functions of casing (see OracleStoredFunctions' `casing`), the
+     * connection's own graph unless named: asked before a filter of the query DSL is rendered again with the casing
+     * written out, and by the schema plan, whose sample of a refill's keys lowers them by `<graph>_lower_short` where it
+     * may (drivine-cypher-spec#919).
+     */
+    async casingStored(graph: string = this.graph): Promise<boolean> {
+        return OracleStoredFunctions.casing(this.connection, this.database, graph);
+    }
+
+    /**
      * Runs the statement. A Cypher statement is compiled to SQL over the graph's tables, so a statement written for a
      * graph engine runs here and gives the same rows; one that writes is a PL/SQL block.
      */
@@ -68,7 +87,16 @@ export class OracleConnection implements Connection {
         if (!cypher && given._storedFunctions) {
             await this.callable(given._storedFunctions, spec);
         }
-        return this.run(spec, compiled?.spec ?? given, compiled);
+        // The fill of the lowercased copies and a block that writes them lower each copy by the graph's <graph>_lower, and
+        // are written a second time with the lowering written out: run so where the session may not call it
+        // (drivine-cypher-spec#919).
+        const written =
+            !cypher &&
+            given._casingInline &&
+            !(await OracleStoredFunctions.casing(this.connection, this.database, given._casingInline.graph))
+                ? given.casingWrittenOut()
+                : given;
+        return this.run(spec, compiled?.spec ?? written, compiled);
     }
 
     async openCursor<T>(spec: CursorSpecification<T>): Promise<OracleCursor<T>> {
@@ -112,33 +140,70 @@ export class OracleConnection implements Connection {
      * The Cypher statement `given` compiled for Oracle, with the graph's labelled indexes, so a key equality is read
      * through its index (see {@link OracleIndexedProperties}), calling the functions the graph's store keeps where the
      * statement needs one and the session may call it, and compiled again to call none of those it may not: see
-     * {@link OracleStoredFunctions}.
+     * {@link OracleStoredFunctions}. A refusal as a row reaches it calls the graph's `<graph>_fail`, so Oracle fails with
+     * `ORA-20419` and the compiler's message rather than `ORA-01722` (drivine-cypher-spec#400), where the session may
+     * call it.
      */
     private async compiled<T>(given: QuerySpecification<T>): Promise<CompiledSpecification<T>> {
         // Read once, for both compiles: an iterator in them gives its items only once (#662).
         const parameters = cypherParameters(given);
         const indexedProperties = await OracleIndexedProperties.of(this.connection, this.database, this.graph);
-        const compiler = new SharedCypherCompiler('oracle', { name: this.graph, indexedProperties });
+        const compiler = new SharedCypherCompiler('oracle', { name: this.graph, indexedProperties, failStored: true });
         const compiled = compiledSpecification(given, compiler, parameters);
-        // Each is asked of apart: a store an earlier version made may have the one and not the others.
+        const { nullsEqual, era, temporalArithmetic, casing }: StoredCallable = await this.storedCallable(compiler);
+        // Asked once at most, and only of a statement that calls it.
+        let failCallable: boolean | undefined;
+        const mayFail = async (): Promise<boolean> =>
+            (failCallable ??= await OracleStoredFunctions.fail(this.connection, this.database, this.graph));
+        const fail = !compiler.callsStoredFail || (await mayFail());
+        if (nullsEqual && era && temporalArithmetic && fail && casing) {
+            return compiled;
+        }
+        const again = (failStored: boolean): [SharedCypherCompiler, CompiledSpecification<T>] => {
+            const recompiler = new SharedCypherCompiler('oracle', {
+                name: this.graph,
+                indexedProperties,
+                nullsEqualStored: nullsEqual,
+                eraStored: era,
+                temporalArithmeticStored: temporalArithmetic,
+                casingStored: casing,
+                failStored
+            });
+            return [recompiler, compiledSpecification(given, recompiler, parameters)];
+        };
+        const [recompiler, recompiled] = again(fail);
+        // Compiled without a function it calls, a statement may refuse a row where it didn't, as a year read inline that
+        // the store can't hold: it calls the function of failure only where the session may call it.
+        if (!fail || !recompiler.callsStoredFail || (await mayFail())) {
+            return recompiled;
+        }
+        return again(false)[1];
+    }
+
+    /**
+     * Of each flag of the graph's stored functions but failure's, whether the statement `compiler` compiled last may be
+     * compiled with it: true where it calls none of the flag's functions, or the session may call them. Each is asked of
+     * apart, and only of a statement that calls one: a store an earlier version made may have the one and not the others.
+     */
+    private async storedCallable(compiler: SharedCypherCompiler): Promise<StoredCallable> {
+        // nulls_equal's flag gates the text's float, toFloat()'s, too (drivine-cypher-spec#624).
         const nullsEqual =
             !compiler.callsStoredNullsEqual ||
             (await OracleStoredFunctions.nullsEqual(this.connection, this.database, this.graph));
         const era =
             !compiler.callsStoredEra || (await OracleStoredFunctions.era(this.connection, this.database, this.graph));
-        if (nullsEqual && era) {
-            return compiled;
-        }
-        return compiledSpecification(
-            given,
-            new SharedCypherCompiler('oracle', {
-                name: this.graph,
-                indexedProperties,
-                nullsEqualStored: nullsEqual,
-                eraStored: era
-            }),
-            parameters
-        );
+        // The function of temporal arithmetic and the list's text, toString()'s, which the one flag gates: a store made
+        // before the list's text function (drivine-cypher-spec#346) lacks it until the graph is ensured again.
+        const temporalArithmetic =
+            !compiler.callsStoredTemporalArithmetic ||
+            (await OracleStoredFunctions.temporalArithmetic(this.connection, this.database, this.graph));
+        // The functions of casing, which toLower() and toUpper() call: compiled again without them, they write the casing
+        // out, the same text, which Oracle may take past PGA_AGGREGATE_LIMIT to parse where a statement groups and orders
+        // by one (drivine-cypher-spec#919).
+        const casing =
+            !compiler.callsStoredCasing ||
+            (await OracleStoredFunctions.casing(this.connection, this.database, this.graph));
+        return { nullsEqual, era, temporalArithmetic, casing };
     }
 
     /**
@@ -151,14 +216,19 @@ export class OracleConnection implements Connection {
         const missing = [
             ...(calls.nullsEqual &&
             !(await OracleStoredFunctions.nullsEqual(this.connection, this.database, calls.graph))
-                ? [`${calls.graph}_nulls_equal`]
+                ? OracleStoredFunctions.nullsEqualMissing(this.database, calls.graph)
                 : []),
             ...(calls.era && !(await OracleStoredFunctions.era(this.connection, this.database, calls.graph))
                 ? [`${calls.graph}_era`, `${calls.graph}_era_date`, `${calls.graph}_temporal_key`]
                 : []),
             ...(calls.temporalArithmetic &&
             !(await OracleStoredFunctions.temporalArithmetic(this.connection, this.database, calls.graph))
-                ? [`${calls.graph}_temporal_arith`]
+                ? OracleStoredFunctions.temporalArithmeticMissing(this.database, calls.graph)
+                : []),
+            // The object manager renders a filter of the query DSL again with the casing written out where the session
+            // may not call these (drivine-cypher-spec#919): a statement that still calls them is one it couldn't.
+            ...(calls.casing && !(await OracleStoredFunctions.casing(this.connection, this.database, calls.graph))
+                ? casingFunctions(calls.graph)
                 : [])
         ];
         if (missing.length) {
@@ -181,15 +251,23 @@ export class OracleConnection implements Connection {
     ): Promise<any[]> {
         const compiled = new OracleSpecCompiler(finalized).compile();
         const hrStart = timerStart();
-        const result = await this.connection.execute<any>(compiled.statement, compiled.parameters, {
-            ...EXECUTE_OPTIONS,
-            autoCommit: !this.inTransaction,
-            // Oracle keeps a cursor's memory while the driver keeps its statement, and a compiled Cypher statement holds
-            // megabytes of it: about 4 MB, and over 20 MB where it reads a text past 32 KB. Kept in the driver's cache, 30
-            // statements a session, a few dozen ran the instance out of PGA (ORA-04036, liberation-data/drivine4j#313).
-            // Closed, its memory goes back. Drivine's own statements, a few the same each time, are still kept.
-            keepInStmtCache: !cypher
-        });
+        let result;
+        try {
+            result = await this.connection.execute<any>(compiled.statement, compiled.parameters, {
+                ...EXECUTE_OPTIONS,
+                autoCommit: !this.inTransaction,
+                // Oracle keeps a cursor's memory while the driver keeps its statement, and a compiled Cypher statement holds
+                // megabytes of it: about 4 MB, and over 20 MB where it reads a text past 32 KB. Kept in the driver's cache, 30
+                // statements a session, a few dozen ran the instance out of PGA (ORA-04036, liberation-data/drivine4j#313).
+                // Closed, its memory goes back. Drivine's own statements, a few the same each time, are still kept.
+                keepInStmtCache: !cypher
+            });
+        } catch (e) {
+            // A store made before the list's text function, toString()'s, which the session couldn't be told of by the
+            // probe (a function dropped since), says what to do about it. Oracle's text's float, toFloat()'s, goes with
+            // nulls_equal's flag: where the session may not call it, the statement is compiled to call neither.
+            throw (cypher && missingStoreFunction(e, this.graph, spec)) || e;
+        }
         new StatementLogger(this.sessionId()).log(spec, hrStart);
         const rows =
             result.rows ?? implicitRows(result.implicitResults?.[0] as any[] | undefined, cypher !== undefined);
@@ -233,10 +311,18 @@ function readRow(row: Record<string, unknown>): Record<string, unknown> {
 
 /**
  * A row of the object manager's own statement (#741): each column the driver read, a JSON column as the object it
- * holds, read in the store layout (see readLayoutOf), as Postgres and SQLite read it. A user's own SQL is not.
+ * holds, read in the store layout (see readLayoutOf), as Postgres and SQLite read it; a column `<name>:json`, JSON as its
+ * text in Oracle's extended JSON, read so too, its floats as a write's rows' are (see withFloats), and named `<name>`.
+ * A user's own SQL is not.
  */
 function ownRow(row: Record<string, unknown>): Record<string, unknown> {
-    return Object.fromEntries(Object.entries(row).map(([key, value]) => [key, readLayoutOf(value)]));
+    return Object.fromEntries(
+        Object.entries(row).map(([key, value]) =>
+            key.endsWith(':json')
+                ? [key.slice(0, -':json'.length), value == null ? value : readLayoutAfter(String(value), withFloats)]
+                : [key, readLayoutOf(value)]
+        )
+    );
 }
 
 /** Oracle's names in its extended JSON for NaN and the infinities, and the numbers they are. */
@@ -275,8 +361,8 @@ function withFloats(value: any): any {
 /**
  * The rows a PL/SQL block returned. A block returns JSON as text, in a column named `<name>:json`, which is parsed here,
  * where `exact` each whole number past 2^53 a `bigint` (see parseExactIntegers), and named `<name>`: in thin mode, a
- * returned result set with a JSON column gives only its prefetched rows (oracle/node-oracledb#1795, 7.0.1 and 26.0.0
- * on Oracle 23.26).
+ * returned result set with a JSON column gave only its prefetched rows before node-oracledb 26.1.0
+ * (oracle/node-oracledb#1795), and a JSON value's whole number past 2^53 loses its digits (liberation-data/drivine#908).
  */
 function implicitRows(rows: any[] | undefined, exact: boolean): any[] {
     const parse = exact ? (text: string): any => readLayoutAfter(text, withFloats) : JSON.parse;
@@ -291,9 +377,4 @@ function implicitRows(rows: any[] | undefined, exact: boolean): any[] {
         }
         return out;
     });
-}
-
-/** The names, the last joined by `and`, the others by commas, as OracleStoredFunctions names the era functions. */
-function listed(names: string[]): string {
-    return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
 }

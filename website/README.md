@@ -4,9 +4,12 @@ The site at [drivine.org](https://drivine.org/), built with
 [Starlight](https://starlight.astro.build) and published by `.github/workflows/website.yml`.
 
 - `src/pages/index.astro`: the landing page. Its footer ends with the elements strip, Liberation Data's projects as the
-  four elements of Embabel Worlds (Water: Drivine, lit here); fornax4j.org's landing page has the same strip, so a
-  change to one goes to both. The top bar's crumb home to liberation-data.com is the same on fornax4j.org and Desk: a
-  change to one goes to all three.
+  four elements of Embabel Worlds (Water: Drivine, lit here). `src/components/elements-footer/` is a copy of the
+  strip's one source, the Liberation Data site's `shared/elements-footer/` (its README says how to copy it again):
+  change it there, not here. `scripts/check-elements-footer.mjs`, run by `.github/workflows/website.yml`, fails a pull
+  request while the copy differs from the source on its `master` in the line, the links, the names or the marks; on a
+  push or the daily build it only warns, so the deploy goes ahead. The top bar's crumb
+  home to liberation-data.com is the same on fornax4j.org and Desk: a change to one goes to all three.
 - `public/video/`: the landing page's explainer. The page plays it in YouTube's embed while `PLAY_ON_YOUTUBE` in
   `src/pages/index.astro` is true, and from these files when it's false (YouTube served it at 240p in some browsers for
   its first weeks; it plays 1080p now). They're built and served either way. `drivine-explainer.mp4` is re-encoded from
@@ -52,6 +55,12 @@ The site at [drivine.org](https://drivine.org/), built with
   run on SQLite by `test/2.Integration/website/PlaygroundExamples.spec.ts` at the root. Vite's dev server refuses a
   module from `public/`, so `astro.config.mjs` serves the bundle on it as it is; `npm run check:dev` (run by CI) checks
   that it does.
+- `src/pages/store-layout/17.astro`: store layout `drivine:17` at `/store-layout/17/`, what it adds to a graph on
+  Postgres and Oracle and how to ensure a graph an earlier release made. The releases before layout 18 end the error
+  they give for a graph that lacks `<graph>_list_text` with its address, so it stays; a later layout gets a page of its own beside it.
+- `src/pages/store-layout/18.astro`: store layout `drivine:18` at `/store-layout/18/`, what it adds to a graph on
+  Postgres (`<graph>_to_float`) and Oracle (`<graph>_text_float`) and how to ensure a graph an earlier release made. All three
+  libraries end the error they give for a graph that lacks `<graph>_to_float` or `<graph>_list_text` with its address, so it stays too.
 - The docs are generated, not written here: `scripts/import-readmes.mjs` turns this repository's `docs/` into the
   TypeScript docs (`/ts/`), drivine-python's into the Python docs (`/py/`) and drivine4j's into the Kotlin & Java docs
   (`/jvm/`). Each library's `docs/` holds its guide a file to each `##` section (or to a `#` title), after

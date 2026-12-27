@@ -1,9 +1,9 @@
 {
     "name": "@liberation-data/drivine",
-    "version": "8.0.0",
+    "version": "12.2.0",
     "description": "Best and fastest graph database client for TypeScript / Node.js. Provides a level of abstraction for building highly scalable applications, without compromising architectural integrity",
     "author": "Jasper Blues | Liberation Data",
-    "license": "LGPL-3.0-or-later or Apache-2.0",
+    "license": "Apache-2.0",
     "repository": {
         "type": "git",
         "url": "https://github.com/liberation-data/drivine.git"
@@ -37,7 +37,7 @@
     "scripts": {
         "build": "rm -fr dist && tsc -p tsconfig.build.json --strict && node scripts/rewrite-paths.js dist && cp package.json dist/ && cp README.md LICENSE dist/ && npm run build:browser",
         "build:browser": "esbuild src/browser/index.ts --bundle --platform=browser --format=esm --tsconfig=tsconfig.json --log-level=warning --outfile=dist/browser/index.mjs",
-        "check:browser": "node scripts/check-browser-bundle.mjs && node --expose-gc scripts/smoke-browser-bundle.mjs",
+        "check:browser": "node scripts/check-browser-bundle.mjs && node --expose-gc scripts/smoke-browser-bundle.mjs && node scripts/check-wasm-read-only.mjs",
         "format": "npm run format:src && npm run format:test",
         "format:src": "prettier --write \"src/**/*.ts\"",
         "format:src:check": "prettier --check \"src/**/*.ts\"",
@@ -50,12 +50,12 @@
         "lint:test": "eslint test --ext .ts",
         "test": "ts-node test/run-tests.ts",
         "bench:compiler": "node scripts/bench-compiler.js",
-        "test:watch": "jest --watch",
-        "test:cov": "jest --coverage",
-        "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register/transpile-only node_modules/.bin/jest --runInBand --detectOpenHandles",
-        "test:unit": "jest --coverage --testPathPatterns '1[.]Unit[/]'",
-        "test:integration": "jest --coverage --testPathPatterns '2[.]Integration[/]'",
-        "test:e2e": "jest --coverage --testPathPatterns '3[.]EndToEnd[/]'",
+        "test:watch": "ts-node test/run-tests.ts --watch",
+        "test:cov": "ts-node test/run-tests.ts --coverage",
+        "test:debug": "node --stack-size=4000 --inspect-brk -r tsconfig-paths/register -r ts-node/register/transpile-only node_modules/.bin/jest --runInBand --detectOpenHandles",
+        "test:unit": "ts-node test/run-tests.ts --coverage --testPathPatterns '1[.]Unit[/]'",
+        "test:integration": "ts-node test/run-tests.ts --coverage --testPathPatterns '2[.]Integration[/]'",
+        "test:e2e": "ts-node test/run-tests.ts --coverage --testPathPatterns '3[.]EndToEnd[/]'",
         "lint:ci": "eslint src test/1.Unit test/2.Integration/manager test/2.Integration/schema test/2.Integration/backend test/2.Integration/support test/2.Integration/oracle test/2.Integration/sql test/2.Integration/postgres test/2.Integration/sqlite test/2.Integration/testing test/2.Integration/security test/2.Integration/website test/2.Integration/cypher test/2.Integration/migration test/1.Unit/migration test/cypher test/jest-global-setup.ts test/jest-global-teardown.ts test/run-tests.ts test/TestEnvironment.ts test/CompiledAs.ts test/register-paths.ts sample"
     },
     "peerDependencies": {
@@ -70,13 +70,13 @@
         "typescript": ">= 5"
     },
     "dependencies": {
-        "@liberation-data/drivine-cypher-compiler": "0.54.2",
+        "@liberation-data/drivine-cypher-compiler": "0.71.0",
         "async-mutex": "^0.4.0",
         "dotenv": "^16.3.1",
         "falkordb": "^6.9.2",
         "find-config": "^1.0.0",
         "mississippi": "^4.0.0",
-        "oracledb": "^7.0.1",
+        "oracledb": "^26.1.0",
         "pg": "^8.11.3",
         "pg-cursor": "^2.10.3",
         "short-unique-id": "^5.0.3",
@@ -95,7 +95,7 @@
         "@types/jest": "^30.0.0",
         "@types/moment": "^2.13.0",
         "@types/node": "^20.8.9",
-        "@types/oracledb": "^7.0.3",
+        "@types/oracledb": "^26.0.1",
         "@types/pg": "^8.10.7",
         "@types/shortid": "^0.0.31",
         "@types/source-map-support": "^0.5.9",

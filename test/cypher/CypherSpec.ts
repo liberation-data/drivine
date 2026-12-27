@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { parse } from 'yaml';
+import { CypherFloat, cypherFloat } from '@/cypher/CypherFloat';
+import type { GraphVectorIndex } from '@/cypher/SharedCypherCompiler';
 
 /**
  * A file of the Cypher spec, in `test/cypher`: the statements each store runs, and what each gives. The three Drivine
@@ -11,7 +13,34 @@ export interface CypherSpec {
     label?: string;
     /** The Cypher that writes the graph each case starts from. */
     graph?: string;
+    /** The indexes a runner makes, each under its `name`, before each case (vector.yaml). */
+    indexes?: SpecIndex[];
     cases: CypherCase[];
+}
+
+/** An index a spec file has a runner make, as store.yaml's DDL or the schema API ensures it. */
+export interface SpecIndex {
+    kind: string;
+    label: string;
+    properties: string[];
+    name: string;
+    options?: { dimensions?: bigint | number; similarity?: string };
+}
+
+/**
+ * The vector indexes of `spec`, as the module's request gives a graph's (`graph.vectorIndexes`), each under its name: as
+ * drivine4j's `CypherSpec.vectorIndexes()`.
+ */
+export function specVectorIndexes(spec: CypherSpec): GraphVectorIndex[] {
+    return (spec.indexes ?? [])
+        .filter((it) => it.kind === 'VECTOR_INDEX')
+        .map((it) => ({
+            name: it.name,
+            label: it.label,
+            property: it.properties[0],
+            dimensions: Number(it.options?.dimensions),
+            similarity: (it.options?.similarity ?? 'COSINE') as GraphVectorIndex['similarity']
+        }));
 }
 
 export interface CypherCase {
@@ -55,12 +84,12 @@ interface Skip {
 
 /**
  * A JavaScript number holds no whole number beyond 2^53: these steps bind or expect one, such as 9007199254740993.
- * The SQL stores give one back as a bigint of its digits (liberation-data/drivine#735, on Oracle #737), so they run
- * them; the graph engines' drivers are left out.
+ * The SQL stores give one back as a bigint of its digits (liberation-data/drivine#735, on Oracle #737), and so do Neo4j
+ * and Memgraph (#942), so they run them; FalkorDB's and Neptune's are left out.
  */
 const BEYOND_2_53: Skip = {
     why: 'a number beyond 2^53',
-    on: ['graph'],
+    on: ['falkordb', 'neptune'],
     holds: (step) => /[0-9]{16}/.test(JSON.stringify(step, replacer))
 };
 
@@ -111,15 +140,22 @@ const SKIPPED: Record<string, Record<string, [number[], Skip][]>> = {
         'A float parameter with no fraction': [[[1, 3, 4, 7], WHOLE_FLOAT_PARAMETER]],
         // A division or a remainder by a float parameter of 0.0 (z or f), which a SQL store binds as the integer 0, so it
         // fails or gives null as one by an integer zero does, where a float zero gives NaN or an infinity.
-        'NaN worked out': [[[5, 6, 37], WHOLE_FLOAT_PARAMETER]],
+        'NaN worked out': [[[5, 6, 39], WHOLE_FLOAT_PARAMETER]],
         // toString($l) of l = [1.0, NaN, Infinity, -Infinity], whose 1.0 a SQL store binds as the whole number 1.
-        'NaN and the infinities as parameters': [[[11], WHOLE_FLOAT_PARAMETER]],
+        'NaN and the infinities as parameters': [[[16], WHOLE_FLOAT_PARAMETER]],
         // toInteger() of texts to the greatest and the least whole numbers, and to ±(2^53 + 1) with blanks around it,
         // which the rows give as numbers past 2^53.
         'toFloat() of a text, as Neo4j reads it': [[[23, 26], BEYOND_2_53]]
     },
     'writes.yaml': {
-        'Typical app round trip': [[[19, 20, 21], BEYOND_2_53]]
+        'Typical app round trip': [[[19, 20, 21], BEYOND_2_53]],
+        // Steps that give back a whole number of 2^53 or more, either sign, past a JavaScript number's safe ones
+        // (drivine-cypher-spec#595, #547): a row unwound, min and max of an integer and a float, and UNION's 2^53 and
+        // -2^53.
+        'An integer and a whole float past 2^53, equal as Neo4j finds them': [[[11], BEYOND_2_53]],
+        'An integer and a float near 2^53, compared exactly': [[[23], BEYOND_2_53]],
+        'An integer and a float below -2^53 and near 2^63, compared exactly': [[[4, 5, 6], BEYOND_2_53]],
+        "#547's UNION and collect(DISTINCT): numbers by their values": [[[1, 2, 19], BEYOND_2_53]]
     },
     'refusals.yaml': {
         // LIMIT $s of s = 2.0, which Cypher refuses as a float, and a SQL store binds as the whole number 2, so takes.
@@ -162,13 +198,29 @@ export const HELD: Record<string, Record<string, Hold[]>> = {
         'A regular expression with a backreference': [
             { issue: 'drivine-cypher-spec#240', steps: [1, 3, 4], on: ['sqlite'] }
         ],
-        // The module's regexp on wasm overflows the stack on a group repeated 2,500 times.
-        'A text past 4000 bytes': [
+        // The module's regexp on wasm refuses \R, a line break of any kind, where Neo4j answers it.
+        "A regular expression's escapes and classes": [
+            { issue: 'drivine-cypher-spec#352', steps: [6, 18], on: ['sqlite'] }
+        ]
+    },
+    'writes.yaml': {
+        // Answers that hold on Neo4j only where it gives a CREATE's nodes or relationships rising ids in the order it makes
+        // them, which it doesn't once it reuses the ids of those deleted before, as a database that has run other cases
+        // does. The steps that compare the ids themselves run as they are.
+        'Nodes ordered by their identity': [
             {
-                issue: 'drivine-cypher-spec#320',
-                steps: [4],
-                on: ['sqlite'],
-                mayPass: "the wasm stack's depth differs by platform: the step overflows it on macOS, not on CI's Linux"
+                issue: 'drivine-cypher-spec#983',
+                steps: [2, 3, 7, 8, 9, 10, 11, 12, 13, 14],
+                on: ['neo4j'],
+                mayPass: "Neo4j's ids come in CREATE order on a database whose freed ids it hasn't reused"
+            }
+        ],
+        'Relationships ordered by their identity': [
+            {
+                issue: 'drivine-cypher-spec#983',
+                steps: [2, 3, 4],
+                on: ['neo4j'],
+                mayPass: "Neo4j's ids come in CREATE order on a database whose freed ids it hasn't reused"
             }
         ]
     }
@@ -398,4 +450,45 @@ function replacer(_: string, value: any): any {
 /** A hold's issue as GitHub names it. */
 function issueName(issue: number | string): string {
     return typeof issue === 'number' ? `liberation-data/drivine#${issue}` : `liberation-data/${issue}`;
+}
+
+/** What marks a whole float of the spec's while its parameters are read: no key of the spec's begins so. */
+const WHOLE_FLOAT = '\u0000wholeFloat';
+
+/** `value` with each whole float in it, a number the spec wrote with a point (2.0), marked. */
+function wholeFloatsMarked(value: any): any {
+    if (typeof value === 'number' && Number.isInteger(value)) {
+        return { [WHOLE_FLOAT]: value };
+    }
+    if (Array.isArray(value)) {
+        return value.map(wholeFloatsMarked);
+    }
+    if (value !== null && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, wholeFloatsMarked(item)]));
+    }
+    return value;
+}
+
+/** `value` with each marked whole float a CypherFloat, bound as the float it is. */
+function wholeFloats(value: any): any {
+    if (Array.isArray(value)) {
+        return value.map(wholeFloats);
+    }
+    if (value !== null && typeof value === 'object' && !(value instanceof CypherFloat)) {
+        const keys = Object.keys(value);
+        if (keys.length === 1 && keys[0] === WHOLE_FLOAT) {
+            return cypherFloat(value[WHOLE_FLOAT]);
+        }
+        return Object.fromEntries(keys.map((key) => [key, wholeFloats(value[key])]));
+    }
+    return value;
+}
+
+/**
+ * A step's parameters as a SQL store takes them, every parameter bound as JSON. The spec's whole numbers are bigints, so
+ * a number in it is a float: one that is whole (2.0) is bound as the float it is, which a JavaScript number alone can't
+ * say, so `duration('P1D') / $z` with `z: 0.0` divides by a float zero and not an integer one.
+ */
+export function sqlParametersFor(parameters: Record<string, any>): Record<string, any> {
+    return wholeFloats(valuesFor(wholeFloatsMarked(parameters), exactWhole));
 }
