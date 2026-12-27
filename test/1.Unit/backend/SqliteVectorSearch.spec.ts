@@ -357,6 +357,20 @@ describe('A SQLite nearest search from the shared module', () => {
             expect(await queued()).toBe(0);
         });
 
+        it('should refuse a topK or a searchK too large for a JS number to hold exactly, as a full-text search does', async () => {
+            await expect(gom.loadNearest(Doc, [1, 0, 0], { topK: 2 ** 53 })).rejects.toThrow(
+                'topK must be a whole number from 1 to Number.MAX_SAFE_INTEGER.'
+            );
+            await expect(gom.loadNearest(Doc, [1, 0, 0], { topK: 1, searchK: 1e21 })).rejects.toThrow(
+                'searchK must be a whole number from topK (1) to Number.MAX_SAFE_INTEGER'
+            );
+            expect(
+                (await gom.loadNearest(Doc, [1, 0, 0], { topK: 1, searchK: Number.MAX_SAFE_INTEGER })).map(
+                    (it) => it.value.id
+                )
+            ).toEqual(['a']);
+        });
+
         it('should open a cursor over the search as it is, without the catch-up', async () => {
             await gom.save(make('e', [0, 0, 1]));
             const connection = await connect();

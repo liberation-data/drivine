@@ -1333,12 +1333,18 @@ export class StatelessGraphObjectManager {
                       } to search.`
             );
         }
-        if (!Number.isInteger(options.topK) || options.topK < 1) {
-            throw new DrivineError('topK must be a whole number of at least 1.');
+        // A whole number too large for a JS number to hold exactly is written as one it can, or in exponent form, as a
+        // full-text search's topK is checked.
+        if (!Number.isSafeInteger(options.topK) || options.topK < 1) {
+            throw new DrivineError('topK must be a whole number from 1 to Number.MAX_SAFE_INTEGER.');
         }
-        if (options.searchK !== undefined && (!Number.isInteger(options.searchK) || options.searchK < options.topK)) {
+        if (
+            options.searchK !== undefined &&
+            (!Number.isSafeInteger(options.searchK) || options.searchK < options.topK)
+        ) {
             throw new DrivineError(
-                `searchK must be a whole number of at least topK (${options.topK}): a narrower search only loses hits.`
+                `searchK must be a whole number from topK (${options.topK}) to Number.MAX_SAFE_INTEGER: a narrower ` +
+                    'search only loses hits.'
             );
         }
         return chosen[1];
