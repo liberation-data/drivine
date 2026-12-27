@@ -35,16 +35,15 @@ export function catalogMade(catalog: string): string {
 /**
  * The query of every record of a vector index in `catalog`, read as it is, not through the schema listing, which leaves
  * out a record whose object is gone so that `ensure` makes it again: a statement finds an index through its record
- * (vector.yaml). Each row's `name`, `label`, `properties` (a JSON array), `dimensions`, `similarity`, `aliases` (a JSON
- * array) and `table` (see sideTable), each as the record holds it, for the rules every SQL store shares to read
- * (VectorIndexes' recordOf). Ordered by name, an unnamed record first, then by label and properties, byte by byte, as
+ * (vector.yaml). Each row's `name`, `label`, `properties` (a JSON array) and `details` (a JSON object), raw, as the
+ * record holds them, for the rules every SQL store shares to read (VectorIndexes' recordOf), and `table` (see
+ * sideTable). Ordered by name, an unnamed record first, then by label and properties, byte by byte, as
  * SQLite's BINARY collation orders text, and as Postgres and Oracle order theirs.
  */
 export function vectorIndexRecords(catalog: string): string {
     return (
         `SELECT c.name AS "name", c.label AS "label", c.properties AS "properties", ` +
-        `c.details ->> '$.dimensions' AS "dimensions", c.details ->> '$.similarity' AS "similarity", ` +
-        `c.details -> '$.aliases' AS "aliases", ${sideTable('c')} AS "table" ` +
+        `c.details AS "details", ${sideTable('c')} AS "table" ` +
         `FROM ${catalog} c WHERE c.kind = ${sqlText(CATALOG_KINDS.VECTOR)} ORDER BY c.name, c.label, c.properties`
     );
 }

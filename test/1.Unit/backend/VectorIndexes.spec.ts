@@ -15,7 +15,7 @@ import {
     VectorIndexRow,
     wholeSize
 } from '@/backend/sql/VectorIndexes';
-import { vectorIndexRecords } from '@/backend/sqlite/SqliteVectorIndexes';
+import { sideTable, vectorIndexRecords } from '@/backend/sqlite/SqliteVectorIndexes';
 import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedProperties';
 import { OracleConnection } from '@/connection/oracle/OracleConnection';
 import { OracleResultMapper } from '@/connection/oracle/OracleResultMapper';
@@ -28,7 +28,10 @@ import { QuerySpecification } from '@/query/QuerySpecification';
 const SEARCH =
     "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score RETURN node.id, score";
 
-/** A record as a store reads it, of the label `label`: drivine4j's VectorIndexesTest's `record`. */
+/**
+ * A record as every store reads it, raw, of the label `label`, its details their JSON text: drivine4j's
+ * VectorIndexesTest's `record`.
+ */
 const record = (
     label: string | null,
     {
@@ -41,7 +44,7 @@ const record = (
     }: {
         name?: string | null;
         aliases?: string[];
-        dimensions?: string | null;
+        dimensions?: string | number | null;
         similarity?: string | null;
         properties?: string | null;
         table?: string | null;
@@ -50,9 +53,7 @@ const record = (
     name,
     label,
     properties,
-    dimensions,
-    similarity,
-    aliases: aliases ? JSON.stringify(aliases) : null,
+    details: JSON.stringify({ dimensions, similarity, ...(aliases ? { aliases } : {}) }),
     table
 });
 
@@ -189,31 +190,29 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             expect(names(found)).toEqual(['good_vec', 'null_embedding_vector']);
         });
 
-        it("reads aliases or properties that aren't JSON as none", () => {
+        it("reads aliases that aren't a list, properties that aren't JSON, and details that aren't a JSON object as none", () => {
             const found = of([
-                {
-                    name: 'a_vec',
-                    label: 'A',
-                    properties: '["embedding"]',
-                    dimensions: '3',
-                    similarity: 'COSINE',
-                    aliases: 'not json'
-                },
-                {
-                    name: 'b_vec',
-                    label: 'B',
-                    properties: 'embedding',
-                    dimensions: '3',
-                    similarity: 'COSINE',
-                    aliases: null
-                }
+                { name: 'a_vec', label: 'A', properties: '["embedding"]', details: '{"dimensions":3,"aliases":"a2"}' },
+                { name: 'b_vec', label: 'B', properties: 'embedding', details: '{"dimensions":3}' },
+                { name: 'c_vec', label: 'C', properties: '["embedding"]', details: 'not json' },
+                { name: 'd_vec', label: 'D', properties: '["embedding"]', details: '[3]' },
+                { name: 'e_vec', label: 'E', properties: '["embedding"]', details: null }
             ]);
             expect(names(found)).toEqual(['a_vec']);
         });
 
-        it('reads a list a driver has read already as its text', () => {
+        it('reads a list or a map a driver has read already as its text', () => {
             expect(
-                names(of([{ name: 'a_vec', label: 'A', properties: ['embedding'], dimensions: 3, aliases: ['a2'] }]))
+                names(
+                    of([
+                        {
+                            name: 'a_vec',
+                            label: 'A',
+                            properties: ['embedding'],
+                            details: { dimensions: 3, aliases: ['a2'] }
+                        }
+                    ])
+                )
             ).toEqual(['a_vec', 'a2']);
         });
 
@@ -234,30 +233,126 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             ]);
             of([record('Dot', { name: 'dot_vec', similarity: 'MANHATTAN' })], graph);
             expect(warnings().length).toBe(2);
+            of(
+                [
+                    {
+                        name: 'dot_vec',
+                        label: 'Dot',
+                        properties: '["e"]',
+                        details: '{"dimensions":3,"similarity":["COSINE"]}'
+                    }
+                ],
+                graph
+            );
+            expect(warnings()[2]).toContain(`measures by '["COSINE"]', which isn't a similarity Drivine knows`);
+        });
+    });
+
+    /**
+     * Every store reads a record's details raw, as their JSON text: Postgres `details::text`, Oracle JSON_SERIALIZE of
+     * its native JSON, SQLite the text it holds. So each reads them here, by one set of rules, and a value of a kind other
+     * than the one asked for is read alike on all three: no store's JSON function reads it its own way.
+     */
+    describe('the details, read raw on every store', () => {
+        /** The index the record of `details` gives, of the label `Chunk`, named `chunk_vec`: undefined where it is left out. */
+        const given = (details: string): VectorIndexes['indexes'] =>
+            of([{ name: 'chunk_vec', label: 'Chunk', properties: '["embedding"]', details }], `raw${Date.now()}`)
+                .indexes;
+        const measured = (details: string): string | undefined => {
+            const [index] = given(details);
+            return index?.similarity;
+        };
+        beforeEach(() => jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined));
+
+        it.each([
+            ['not there', '{"dimensions":3}', 'COSINE'],
+            ['null', '{"dimensions":3,"similarity":null}', 'COSINE'],
+            ['COSINE', '{"dimensions":3,"similarity":"COSINE"}', 'COSINE'],
+            ['EUCLIDEAN', '{"dimensions":3,"similarity":"EUCLIDEAN"}', 'EUCLIDEAN'],
+            ['cosine, matched exactly', '{"dimensions":3,"similarity":"cosine"}', undefined],
+            ['a name Drivine does not know', '{"dimensions":3,"similarity":"DOT"}', undefined],
+            ['a list', '{"dimensions":3,"similarity":["COSINE"]}', undefined],
+            ['a map', '{"dimensions":3,"similarity":{"name":"COSINE"}}', undefined],
+            ['a number', '{"dimensions":3,"similarity":1}', undefined],
+            ['a boolean', '{"dimensions":3,"similarity":true}', undefined]
+        ])('reads a similarity that is %s as the same measure, or none', (_, details, similarity) => {
+            expect(measured(details)).toEqual(similarity);
+        });
+
+        it('leaves out a record whose similarity is not a name, which still holds its name', () => {
+            const found = of(
+                [
+                    {
+                        name: 'list_vec',
+                        label: 'L',
+                        properties: '["e"]',
+                        details: '{"dimensions":3,"similarity":["COSINE"]}'
+                    },
+                    {
+                        name: 'good_vec',
+                        label: 'G',
+                        properties: '["e"]',
+                        details: '{"dimensions":3,"aliases":["list_vec","g2"]}'
+                    }
+                ],
+                `held${Date.now()}`
+            );
+            expect(names(found)).toEqual(['good_vec', 'g2']);
+        });
+
+        it.each([
+            ['3', '{"dimensions":3}', 3],
+            ['"3"', '{"dimensions":"3"}', 3],
+            ['3.0', '{"dimensions":3.0}', 3],
+            ['1.5', '{"dimensions":1.5}', undefined],
+            ['"1.5"', '{"dimensions":"1.5"}', undefined],
+            ['true', '{"dimensions":true}', undefined],
+            ['[3]', '{"dimensions":[3]}', undefined],
+            ['not there', '{}', undefined]
+        ])('reads dimensions of %s as a whole size, or none', (_, details, dimensions) => {
+            expect(given(details)[0]?.dimensions).toEqual(dimensions);
+        });
+
+        it.each([
+            ['a list', '{"dimensions":3,"aliases":["a1"," ","",2,null,"a2"]}', ['chunk_vec', 'a1', 'a2']],
+            ['not there', '{"dimensions":3}', ['chunk_vec']],
+            ['a map', '{"dimensions":3,"aliases":{"a1":true}}', ['chunk_vec']],
+            ['a text', '{"dimensions":3,"aliases":"a1"}', ['chunk_vec']],
+            ["a list's JSON text", '{"dimensions":3,"aliases":"[\\"a1\\"]"}', ['chunk_vec']]
+        ])('reads aliases that are %s as the names they list, or none', (_, details, aliases) => {
+            expect(given(details).map((it) => it.name)).toEqual(aliases);
         });
     });
 
     describe("each store's read", () => {
         it('reads every record as it is, ordered by name, an unnamed one first, byte by byte', () => {
             expect(postgresVectorIndexRecords('g_schema')).toEqual(
-                `SELECT c.name AS "name", c.label AS "label", c.properties AS "properties", ` +
-                    `c.details ->> 'dimensions' AS "dimensions", c.details ->> 'similarity' AS "similarity", ` +
-                    `c.details ->> 'aliases' AS "aliases" FROM g_schema c WHERE c.kind = 'VECTOR_INDEX' ` +
+                `SELECT c.name AS "name", c.label AS "label", c.properties AS "properties", c.details::text AS "details" ` +
+                    `FROM g_schema c WHERE c.kind = 'VECTOR_INDEX' ` +
                     `ORDER BY c.name COLLATE "C" NULLS FIRST, c.label COLLATE "C", c.properties COLLATE "C"`
             );
             expect(oracleVectorIndexRecords('g_schema')).toEqual(
                 `SELECT c.name AS "name", c.label AS "label", c.properties AS "properties", ` +
-                    `JSON_VALUE(c.details, '$.dimensions') AS "dimensions", ` +
-                    `JSON_VALUE(c.details, '$.similarity' DEFAULT '(not a name)' ON ERROR) AS "similarity", ` +
-                    `JSON_QUERY(c.details, '$.aliases' RETURNING CLOB) AS "aliases" FROM g_schema c ` +
+                    `JSON_SERIALIZE(c.details RETURNING CLOB) AS "details" FROM g_schema c ` +
                     `WHERE c.kind = 'VECTOR_INDEX' ORDER BY NLSSORT(c.name, 'NLS_SORT=BINARY') NULLS FIRST, ` +
                     `NLSSORT(c.label, 'NLS_SORT=BINARY'), NLSSORT(c.properties, 'NLS_SORT=BINARY')`
             );
             // SQLite's BINARY collation orders text byte by byte, and puts a null first.
-            expect(vectorIndexRecords('g_schema')).toContain(
-                `FROM g_schema c WHERE c.kind = 'VECTOR_INDEX' ORDER BY c.name, c.label, c.properties`
+            expect(vectorIndexRecords('g_schema')).toEqual(
+                `SELECT c.name AS "name", c.label AS "label", c.properties AS "properties", c.details AS "details", ` +
+                    `${sideTable('c')} AS "table" ` +
+                    `FROM g_schema c WHERE c.kind = 'VECTOR_INDEX' ORDER BY c.name, c.label, c.properties`
             );
-            expect(vectorIndexRecords('g_schema')).toContain(`c.properties AS "properties"`);
+        });
+
+        it("reads no store's details through its JSON functions", () => {
+            for (const sql of [
+                postgresVectorIndexRecords('g_schema'),
+                oracleVectorIndexRecords('g_schema'),
+                vectorIndexRecords('g_schema')
+            ]) {
+                expect(sql).not.toMatch(/->|json_extract|JSON_VALUE|JSON_QUERY/i);
+            }
         });
 
         interface Recording {
@@ -288,9 +383,7 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             name: 'A_e_vector',
             label: 'A',
             properties: '["e"]',
-            dimensions: '3',
-            similarity: null,
-            aliases: '["a_cos"]'
+            details: '{"dimensions":3,"similarity":null,"aliases":["a_cos"]}'
         };
         const read: VectorIndexes = {
             indexes: [
@@ -383,9 +476,7 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
                 name: 'Chunk_embedding_vector',
                 label: 'Chunk',
                 properties: '["embedding"]',
-                dimensions: '3',
-                similarity: 'COSINE',
-                aliases: '["chunk_cos"]'
+                details: '{"dimensions":3,"similarity":"COSINE","aliases":["chunk_cos"]}'
             }
         ];
 
@@ -494,9 +585,7 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
                     name: null,
                     label: 'Chunk',
                     properties: '["embedding"]',
-                    dimensions: '3',
-                    similarity: 'COSINE',
-                    aliases: '["chunk_cos"]'
+                    details: '{"dimensions":3,"similarity":"COSINE","aliases":["chunk_cos"]}'
                 }
             ];
             const execute = jest.fn(async (sql: string, _binds?: unknown[], _options?: unknown) => {

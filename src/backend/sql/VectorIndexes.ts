@@ -25,9 +25,9 @@ export interface VectorIndexes {
 export type CatalogValue = null | undefined | number | bigint | string | boolean | object;
 
 /**
- * A row of the catalog of a vector index, as the rules of names take it (see vectorIndexesOf): its own `name`, `label`,
- * the one `property` its list names, its `dimensions` (a number or its text), `similarity`, `aliases` (a JSON array, as
- * text or read) and, on SQLite, its side `table`.
+ * A record of a vector index, as the rules of names take it (see vectorIndexesOf): its own `name`, `label`, the one
+ * `property` its list names, and from its details, read, its `dimensions`, `similarity` and `aliases`, each as the JSON
+ * holds it; on SQLite, its side `table`.
  */
 export interface VectorIndexRecord {
     name?: CatalogValue;
@@ -39,8 +39,19 @@ export interface VectorIndexRecord {
     table?: CatalogValue;
 }
 
-/** A row of the catalog of a vector index as a store reads it: a {@link VectorIndexRecord}, with its `properties` list. */
-export type VectorIndexRow = Omit<VectorIndexRecord, 'property'> & { properties?: CatalogValue };
+/**
+ * A row of the catalog of a vector index as every SQL store reads it, raw: its `name`, `label`, `properties` (a JSON
+ * array, as its text) and `details` (a JSON object, as its text), as the record holds them, and on SQLite its side
+ * `table`. No store reads into the JSON itself: each store's JSON functions read a value of another kind than the one
+ * asked for differently, so the details are read here, once, by the same rules on every store (see recordOf).
+ */
+export interface VectorIndexRow {
+    name?: CatalogValue;
+    label?: CatalogValue;
+    properties?: CatalogValue;
+    details?: CatalogValue;
+    table?: CatalogValue;
+}
 
 /**
  * Whether `cypher` may search a vector index by name, `db.index.vector.queryNodes` in any case, so that the records are
@@ -52,12 +63,23 @@ export function searchesVectors(cypher: string): boolean {
 }
 
 /**
- * The row `row` as the rules of names take it (see vectorIndexesOf): its property the one its `properties` list names;
- * none where the list names none, more than one, or isn't a list, as drivine4j reads it.
+ * The row `row` as the rules of names take it (see vectorIndexesOf): its property the one its `properties` list names,
+ * none where the list names none, more than one, or isn't a list, as drivine4j reads it; and its `dimensions`,
+ * `similarity` and `aliases` as its details hold them, none where the details aren't a JSON object.
  */
 export function recordOf(row: VectorIndexRow): VectorIndexRecord {
-    const { properties, ...rest }: VectorIndexRow = row;
-    return { ...rest, property: onlyProperty(properties) };
+    const read = json(row.details);
+    const details: Record<string, unknown> =
+        typeof read === 'object' && read !== null && !Array.isArray(read) ? (read as Record<string, unknown>) : {};
+    return {
+        name: row.name,
+        label: row.label,
+        property: onlyProperty(row.properties),
+        dimensions: details.dimensions as CatalogValue,
+        similarity: details.similarity as CatalogValue,
+        aliases: details.aliases as CatalogValue,
+        table: row.table
+    };
 }
 
 /**
@@ -166,9 +188,10 @@ const warned = new Set<string>();
 const logger = new DrivineLogger('VectorIndexes');
 
 /**
- * The measure a record's `similarity` names, COSINE where it names none; undefined for one Drivine doesn't know, whose
- * record is then left out, so that a search of that index is refused as of one not made and every other search on the
- * graph goes on. Warned of once for each graph, index and similarity, as drivine4j warns.
+ * The measure a record's `similarity` names, exactly, COSINE where it names none (not there, or JSON null); undefined for
+ * one Drivine doesn't know, and for a value that isn't a name, a list, a map, a number or a boolean, whose record is then
+ * left out, so that a search of that index is refused as of one not made and every other search on the graph goes on.
+ * Warned of once for each graph, index and similarity, as drivine4j warns.
  */
 function similarityOf(
     similarity: CatalogValue,
@@ -181,15 +204,28 @@ function similarityOf(
     if (similarity === 'COSINE' || similarity === 'EUCLIDEAN') {
         return similarity;
     }
-    const key = `${graph}/${index}/${String(similarity)}`;
+    const shown = shownJson(similarity);
+    const key = `${graph}/${index}/${shown}`;
     if (!warned.has(key)) {
         warned.add(key);
         logger.warn(
-            `The vector index ${index} of graph '${graph}' measures by '${String(similarity)}', which isn't a ` +
+            `The vector index ${index} of graph '${graph}' measures by '${shown}', which isn't a ` +
                 `similarity Drivine knows, so it isn't searched.`
         );
     }
     return undefined;
+}
+
+/** A value as the warning shows it: a text as it is, any other as its JSON. */
+function shownJson(value: CatalogValue): string {
+    if (typeof value === 'string') {
+        return value;
+    }
+    try {
+        return JSON.stringify(value) ?? String(value);
+    } catch {
+        return String(value);
+    }
 }
 
 /** A JSON value, given as its text or as a driver has read it, read; undefined where the text isn't JSON. */
@@ -211,12 +247,11 @@ function onlyProperty(properties: CatalogValue): string | undefined {
 }
 
 /**
- * The names in a record's `aliases`, a JSON array of texts: none where it is anything else. A blank one is left out, as
- * the module refuses a name of only whitespace.
+ * The names in a record's `aliases`, as its details hold them, a list of texts: none where it is anything else. One that
+ * isn't a text, or is blank, is left out, as the module refuses a name of only whitespace.
  */
 function aliases(value: CatalogValue): string[] {
-    const listed = json(value);
-    return Array.isArray(listed) ? listed.filter((it): it is string => typeof it === 'string' && it.trim() !== '') : [];
+    return Array.isArray(value) ? value.filter((it): it is string => typeof it === 'string' && it.trim() !== '') : [];
 }
 
 /** How a store's read runs a query on the statement's own connection: its rows, as objects keyed by the quoted names. */
@@ -233,14 +268,13 @@ export const POSTGRES_CATALOG_MADE =
 /**
  * Postgres's query of every record of a vector index in `catalog`, read as it is, not through the schema listing, which
  * leaves out a record whose object is gone: a statement finds an index through its record where its HNSW index was
- * dropped, and then measures every node of the label (vector.yaml). Each value as text, so no record of a value of
- * another type fails the read. Ordered by name, as SQLite orders it, an unnamed record first, byte by byte.
+ * dropped, and then measures every node of the label (vector.yaml). Raw: the details as their JSON text, read by
+ * recordOf, as every store's are. Ordered by name, as SQLite orders it, an unnamed record first, byte by byte.
  */
 export function postgresVectorIndexRecords(catalog: string): string {
     return (
-        `SELECT c.name AS "name", c.label AS "label", c.properties AS "properties", ` +
-        `c.details ->> 'dimensions' AS "dimensions", c.details ->> 'similarity' AS "similarity", ` +
-        `c.details ->> 'aliases' AS "aliases" FROM ${catalog} c WHERE c.kind = ${sqlText(CATALOG_KINDS.VECTOR)} ` +
+        `SELECT c.name AS "name", c.label AS "label", c.properties AS "properties", c.details::text AS "details" ` +
+        `FROM ${catalog} c WHERE c.kind = ${sqlText(CATALOG_KINDS.VECTOR)} ` +
         `ORDER BY c.name COLLATE "C" NULLS FIRST, c.label COLLATE "C", c.properties COLLATE "C"`
     );
 }
@@ -249,17 +283,15 @@ export function postgresVectorIndexRecords(catalog: string): string {
 export const ORACLE_CATALOG_MADE = 'SELECT COUNT(*) AS "made" FROM user_tables WHERE table_name = :1';
 
 /**
- * Oracle's query of every record of a vector index in `catalog`, read as it is (see postgresVectorIndexRecords).
- * JSON_VALUE of a value of another kind is null, not an error; but a similarity that is a list or a map, not a name, is
- * read as one Drivine doesn't know, as Postgres and SQLite read its JSON text, not as none, which measures by cosine.
- * Ordered by name, as SQLite orders it, an unnamed record first, byte by byte.
+ * Oracle's query of every record of a vector index in `catalog`, read as it is and raw (see postgresVectorIndexRecords):
+ * the native JSON details serialized as a CLOB, which the connection reads as text. JSON_VALUE isn't asked: on native
+ * JSON it read a similarity that is a list as none at times, so cosine, and one not there as its ON ERROR default, so
+ * left out. Ordered by name, as SQLite orders it, an unnamed record first, byte by byte.
  */
 export function oracleVectorIndexRecords(catalog: string): string {
     return (
         `SELECT c.name AS "name", c.label AS "label", c.properties AS "properties", ` +
-        `JSON_VALUE(c.details, '$.dimensions') AS "dimensions", ` +
-        `JSON_VALUE(c.details, '$.similarity' DEFAULT '(not a name)' ON ERROR) AS "similarity", ` +
-        `JSON_QUERY(c.details, '$.aliases' RETURNING CLOB) AS "aliases" FROM ${catalog} c ` +
+        `JSON_SERIALIZE(c.details RETURNING CLOB) AS "details" FROM ${catalog} c ` +
         `WHERE c.kind = ${sqlText(CATALOG_KINDS.VECTOR)} ORDER BY NLSSORT(c.name, 'NLS_SORT=BINARY') NULLS FIRST, ` +
         `NLSSORT(c.label, 'NLS_SORT=BINARY'), NLSSORT(c.properties, 'NLS_SORT=BINARY')`
     );

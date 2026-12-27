@@ -142,6 +142,17 @@ describe.each(sqlStores())('db.index.vector.queryNodes compiled on $name (#980)'
             : `UPDATE ${g.name}_schema SET details = json_set(details, '$.similarity', json('${similarity}')) ` +
               `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`;
 
+    /** The SQL that takes the similarity out of the details of `g`'s record of the vector index of `label`. */
+    const unmeasured = (g: Graph, label: string): string =>
+        store.type === DatabaseType.POSTGRES
+            ? `UPDATE ${g.name}_schema SET details = details - 'similarity' ` +
+              `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`
+            : store.type === DatabaseType.ORACLE
+            ? `UPDATE ${g.name}_schema SET details = JSON_TRANSFORM(details, REMOVE '$.similarity') ` +
+              `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`
+            : `UPDATE ${g.name}_schema SET details = json_remove(details, '$.similarity') ` +
+              `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`;
+
     /** The SQL that drops `g`'s catalog table. */
     const dropCatalog = (g: Graph): string =>
         store.type === DatabaseType.ORACLE ? `DROP TABLE ${g.name}_schema PURGE` : `DROP TABLE ${g.name}_schema`;
@@ -273,6 +284,17 @@ describe.each(sqlStores())('db.index.vector.queryNodes compiled on $name (#980)'
         await expect(g.search("'Place_embedding_vector'")).rejects.toThrow(
             "The index 'Place_embedding_vector' does not exist"
         );
+    });
+
+    it('should search an index whose record has no similarity by cosine', async () => {
+        const g = await graph();
+        await g.gom.indexes.ensure(vectorIndex('Chunk', 'embedding', 3));
+        await g.cypher(CHUNKS);
+        await g.sql(unmeasured(g, 'Chunk'));
+        expectScored(await g.search("'Chunk_embedding_vector'"), [
+            ['a', 1.0],
+            ['c', 0.8]
+        ]);
     });
 
     it('should refuse a k or a vector Neo4j fails', async () => {
