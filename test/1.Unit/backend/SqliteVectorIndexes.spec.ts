@@ -379,6 +379,37 @@ describe("A SQLite graph's vector indexes, for compiled queryNodes", () => {
             expect(await search('Place_embedding_vector')).toEqual([]);
         });
 
+        it('finds a name by its case, as Neo4j does, giving two names that differ only by case each its own index', async () => {
+            records(
+                `('VECTOR_INDEX', 'Chunk', '["embedding"]', 'Chunk_vec', NULL, '{"dimensions":3,"similarity":"COSINE"}')`,
+                `('VECTOR_INDEX', 'Place', '["embedding"]', 'chunk_vec', NULL, '{"dimensions":3,"similarity":"COSINE"}')`
+            );
+            db.exec(`INSERT INTO g_node VALUES (1, '["Chunk"]', '{"id":"c","embedding":[1.0,0.0,0.0]}', NULL)`);
+            db.exec(`INSERT INTO g_node VALUES (2, '["Place"]', '{"id":"p","embedding":[1.0,0.0,0.0]}', NULL)`);
+            expect(await search('Chunk_vec')).toEqual(['c']);
+            expect(await search('chunk_vec')).toEqual(['p']);
+            await expect(search('CHUNK_VEC')).rejects.toThrow("The index 'CHUNK_VEC' does not exist");
+        });
+
+        it('searches two indexes in one statement, reading the catalog once', async () => {
+            records(
+                `('VECTOR_INDEX', 'Chunk', '["embedding"]', 'chunk_cos', NULL, '{"dimensions":3,"similarity":"COSINE"}')`,
+                `('VECTOR_INDEX', 'Place', '["embedding"]', 'place_cos', NULL, '{"dimensions":3,"similarity":"COSINE"}')`
+            );
+            db.exec(`INSERT INTO g_node VALUES (1, '["Chunk"]', '{"id":"c","embedding":[1.0,0.0,0.0]}', NULL)`);
+            db.exec(`INSERT INTO g_node VALUES (2, '["Place"]', '{"id":"p","embedding":[0.0,1.0,0.0]}', NULL)`);
+            const reads = catalogReads().length;
+            expect(
+                await cypher(
+                    "CALL db.index.vector.queryNodes('chunk_cos', 1, [1.0, 0.0, 0.0]) YIELD node AS c " +
+                        "CALL db.index.vector.queryNodes('place_cos', 1, [1.0, 0.0, 0.0]) YIELD node AS p " +
+                        'RETURN c.id + p.id'
+                )
+            ).toEqual(['cp']);
+            // Once: whether the catalog is there, then its records.
+            expect(catalogReads().length - reads).toBe(2);
+        });
+
         it('reads it again for each statement, so an index made since is found', async () => {
             await expect(cypher(SEARCH)).rejects.toThrow("The index 'chunk_cos' does not exist");
             db.exec(

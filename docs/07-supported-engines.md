@@ -493,8 +493,8 @@ Notes:
   Cypher's `CALL db.index.vector.queryNodes(name, k, vector)` finds the index by its name or an alias in the catalog,
   as the catalog is when the statement runs, so an index made with Neo4j's DDL (`CREATE VECTOR INDEX chunk_cos …`) is
   found by that name, and one not made, or dropped, is refused as Neo4j refuses it. It reads the index's table the same
-  way, catching nothing up. A vector
-  index an earlier version made, a record alone, is built in place at the next `ensure`, keeping its name. A full-text index is an FTS5 table of its label's nodes' words, with its vocabulary, and the
+  way, catching nothing up. A vector index an earlier version made, a record alone, is built in place at the next
+  `ensure`, keeping its name. A full-text index is an FTS5 table of its label's nodes' words, with its vocabulary, and the
   label's count of nodes and total length, which `loadMatching` scores from by BM25, as Postgres does, and as it would
   score every node of the label, to the last bit. The node table's triggers only queue each node written, so a search
   first catches the table up with the queued nodes, then reads it, both in one snapshot of the file, in a transaction of
