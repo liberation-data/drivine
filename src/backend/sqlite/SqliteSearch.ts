@@ -1,11 +1,10 @@
-import { FULL_TEXT_INDEX_LIMIT_CEILING } from '@/backend/CypherBackend';
 import { MatchingSearch, NearestSearch, searchedLabels } from '@/backend/GraphBackend';
 import { GraphStatement } from '@/backend/GraphStatement';
 import { hasLabels, nodeDocument, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { SqliteViews } from '@/backend/sqlite/SqliteViews';
 import { DSL_ROW as ROW_ALIAS } from '@/backend/sql/FragmentQueryRenderer';
-import { fullTextSearch, vectorSearch, VectorRequest } from '@/cypher/SharedCypherCompiler';
-import { DrivineError } from '@/DrivineError';
+import { nearestStatement, NearestStatement } from '@/backend/sql/SqlNearest';
+import { fullTextSearch } from '@/cypher/SharedCypherCompiler';
 import { TargetModel } from '@/model/RelationshipModel';
 
 /**
@@ -39,26 +38,15 @@ export class SqliteSearch {
      * the plan gives it.
      */
     nearest(target: TargetModel, search: NearestSearch): GraphStatement {
-        const plan = vectorSearch('sqlite', this.graph.name, vectorRequest(target, search));
-        const views = new SqliteViews(this.graph, search.depth ?? {});
-        const filters = [
-            ...(target.kind === 'GRAPH_VIEW' ? views.requirements(target.model, ROW_ALIAS) : []),
-            ...(search.threshold ? [`${ROW_ALIAS}.score >= $_threshold`] : []),
-            ...(search.where ? [`(${search.where})`] : [])
-        ];
-        const value = target.kind === 'GRAPH_VIEW' ? views.document(target.model, ROW_ALIAS) : nodeDocument(ROW_ALIAS);
-        const text = [
-            `SELECT json_object('value', json(${value}), 'score', ${ROW_ALIAS}.score) AS "result"`,
-            `FROM (${plan.statement}) ${ROW_ALIAS}`,
-            ...(filters.length ? [`WHERE ${filters.join(' AND ')}`] : []),
-            `ORDER BY ${ROW_ALIAS}.score DESC, ${ROW_ALIAS}.nid`,
-            ...(search.limit !== undefined ? [`LIMIT ${search.limit}`] : [])
-        ].join('\n');
-        const bindings = {
-            ...plan.parameters,
-            ...(search.vector !== undefined ? { [plan.vector]: search.vector } : {}),
-            ...views.fragments.parameters
-        };
+        const { text, bindings, plan }: NearestStatement = nearestStatement(target, search, {
+            store: 'sqlite',
+            graph: this.graph.name,
+            views: new SqliteViews(this.graph, search.depth ?? {}),
+            nodeDocument,
+            hit: (value, score) => `json_object('value', json(${value}), 'score', ${score})`,
+            limit: (limit) => `LIMIT ${limit}`,
+            vector: (vector) => vector
+        });
         const catchUp = plan.behind !== undefined ? { behind: plan.behind, statements: plan.catchUp! } : undefined;
         return new GraphStatement(text, bindings, undefined, catchUp);
     }
@@ -114,25 +102,3 @@ export class SqliteSearch {
     }
 }
 
-/**
- * The module's request for a nearest search: the root's labels, as drivine4j's `rootLabels`, and a partition apart; `topK`
- * what comes back, and `searchK` what is measured where the caller widens the search (`k` then, and `limit` its `topK`).
- * Each is at most the largest a Java int holds, as the module reads one, and as a full-text search's is: a search asked
- * for more gives every node it finds all the same, where the module would refuse the number.
- */
-export function vectorRequest(target: TargetModel, search: NearestSearch): VectorRequest {
-    if (search.dimensions === undefined) {
-        throw new DrivineError('A nearest search on SQLite gives the size of its vector.');
-    }
-    const root = target.kind === 'GRAPH_VIEW' ? target.model.root : target.model;
-    return {
-        labels: root.labels,
-        property: search.property,
-        similarity: search.similarity,
-        size: search.dimensions,
-        topK: Math.min(search.limit ?? search.k, FULL_TEXT_INDEX_LIMIT_CEILING),
-        ...(search.limit !== undefined ? { searchK: Math.min(search.k, FULL_TEXT_INDEX_LIMIT_CEILING) } : {}),
-        ...(search.partitionLabel !== undefined ? { partitionLabel: search.partitionLabel } : {}),
-        ...(search.index !== undefined ? { index: search.index } : {})
-    };
-}

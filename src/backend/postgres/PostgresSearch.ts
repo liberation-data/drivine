@@ -3,6 +3,7 @@ import { GraphStatement } from '@/backend/GraphStatement';
 import { hasLabels, jsonValue, nodeDocument, PostgresGraph, textOf } from '@/backend/postgres/PostgresGraph';
 import { PostgresViews } from '@/backend/postgres/PostgresViews';
 import { DSL_ROW as ROW_ALIAS } from '@/backend/sql/FragmentQueryRenderer';
+import { nearestStatement, NearestStatement } from '@/backend/sql/SqlNearest';
 import { fullTextSearch } from '@/cypher/SharedCypherCompiler';
 import { TargetModel } from '@/model/RelationshipModel';
 
@@ -11,41 +12,39 @@ import { TargetModel } from '@/model/RelationshipModel';
  * graph engines do: the candidates first, then the filters (threshold, `where`, a view's requirements), then the trim.
  * drivine4j's statements: what one library's index serves, the other's search reads through it.
  *
- * A vector search is pgvector's: exact over every node of the label that holds an embedding of the vector's size, or
- * approximate through the label's HNSW index, which holds the embeddings of its size (see PostgresSchemaGrammar). It
- * scores on Neo4j's scale: (1 + cos) / 2 for cosine, 1 / (1 + d²) for euclidean. A full-text search's candidates are
- * the shared module's (`fullTextSearch`): the core of Lucene's syntax, each term counted as a whole word as Oracle
- * counts one without Oracle Text, scored by BM25 as Neo4j's index scores it, then scaled by the best hit; the trigram
- * index of a full-text index narrows them first to the nodes whose text holds a scoring term's words, which changes no
- * score. A hit's row is the root's of a read of the query DSL, `n_`, which its `where` reads.
+ * A vector search's candidates are the shared module's (`vectorSearch`, see nearestStatement), measured by pgvector:
+ * exact over every node of the root's labels that holds an embedding of the vector's size, or approximate through the
+ * label's HNSW index, which holds the embeddings of its size. It scores on Neo4j's scale: (1 + cos) / 2 for cosine,
+ * 1 / (1 + d²) for euclidean, and by cosine leaves out an embedding of no length, as Neo4j's index does. A full-text
+ * search's candidates are the shared module's (`fullTextSearch`): the core of Lucene's syntax, each term counted as a
+ * whole word as Oracle counts one without Oracle Text, scored by BM25 as Neo4j's index scores it, then scaled by the
+ * best hit; the trigram index of a full-text index narrows them first to the nodes whose text holds a scoring term's
+ * words, which changes no score. A hit's row is the root's of a read of the query DSL, `n_`, which its `where` reads.
  */
 export class PostgresSearch {
     constructor(private readonly graph: PostgresGraph) {}
 
+    /**
+     * The search, as the shared module plans it (see nearestStatement). Where the catalog records a vector index made
+     * (`search.table`, the size of the embeddings it holds), the module reads each embedding as the index reads it, so a
+     * search by a vector of that size is answered by it; any other measures every node of the root's labels holding an
+     * embedding of the vector's size, as pgvector refuses to measure two sizes against each other.
+     */
     nearest(target: TargetModel, search: NearestSearch): GraphStatement {
-        const operator = search.similarity === 'COSINE' ? '<=>' : '<->';
-        const score = (distance: string): string =>
-            search.similarity === 'COSINE' ? `(2 - (${distance})) / 2` : `1 / (1 + (${distance}) * (${distance}))`;
-        const indexed = search.table !== undefined ? Number(search.table) : undefined;
-        if (indexed !== undefined && indexed === search.dimensions) {
-            // Through the index: the embedding read as the index reads it, among the nodes it holds.
-            const distance = `${embedding('s', search.property, indexed)} ${operator} ${vector(indexed)}`;
-            const candidates =
-                `SELECT k.nid, ${score('k.distance')} AS score FROM (SELECT s.nid, ${distance} AS distance ` +
-                `FROM ${this.graph.nodes} s WHERE ${hasLabels('s', [search.label])} AND ${holds(
-                    's',
-                    search.property,
-                    indexed
-                )} ` +
-                `ORDER BY distance LIMIT ${search.k}) k`;
-            return this.scored(target, candidates, search);
-        }
-        const distance = `${embedding('c', search.property)} ${operator} ${vector()}`;
-        const candidates = `SELECT c.nid, ${score(distance)} AS score FROM ${this.graph.nodes} c WHERE ${hasLabels(
-            'c',
-            [search.label]
-        )} AND ${holds('c', search.property, search.dimensions)} ORDER BY score DESC, c.nid LIMIT ${search.k}`;
-        return this.scored(target, candidates, search);
+        const { text, bindings }: NearestStatement = nearestStatement(
+            target,
+            { ...search, index: search.table !== undefined ? { dimensions: Number(search.table) } : undefined },
+            {
+                store: 'postgres',
+                graph: this.graph.name,
+                views: new PostgresViews(this.graph, search.depth ?? {}),
+                nodeDocument,
+                hit: (value, score) => `jsonb_build_object('value', ${value}, 'score', ${score})`,
+                limit: (limit) => `FETCH FIRST ${limit} ROWS ONLY`,
+                vector: pgvectorText
+            }
+        );
+        return new GraphStatement(text, bindings);
     }
 
     matching(target: TargetModel, search: MatchingSearch): GraphStatement {
@@ -118,7 +117,10 @@ export function joinedText(alias: string, properties: string[]): string {
     return properties.map((it) => `COALESCE(${textOf(alias, it)}, '')`).join(` || ' ' || `);
 }
 
-/** The vector bound as `$_vector`, a list of numbers, as pgvector's: of `dimensions` where given. */
-function vector(dimensions?: number): string {
-    return `CAST(CAST($_vector AS float8[]) AS vector${dimensions ? `(${dimensions})` : ''})`;
+/**
+ * The query vector as the text pgvector reads a `vector` from, `[1,0,0]`: the plan casts the parameter it binds it under
+ * to `vector`, and node-postgres sends a list as an array's text, `{1,0,0}`, which pgvector doesn't read.
+ */
+export function pgvectorText(vector: number[]): string {
+    return JSON.stringify(vector);
 }

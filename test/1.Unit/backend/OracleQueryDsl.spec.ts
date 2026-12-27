@@ -119,9 +119,18 @@ describe("The query DSL on Oracle, as the module's fragments", () => {
         const views = backend.renderQuery((q: any) => ({ where: q.scored.name.eq('Ada') }), view);
         expect(backend.loadAllViews(view.model as any, views.where).text.startsWith(`SELECT ${HINT} `)).toBe(true);
         const where = backend.renderWhere((q: any) => q.name.eq('Ada'), scored).where;
-        const nearest = backend.nearest(scored, { label: 'Scored', property: 'e', similarity: 'COSINE', k: 3, where });
+        const nearest = backend.nearest(scored, {
+            label: 'Scored',
+            property: 'e',
+            similarity: 'COSINE',
+            k: 3,
+            dimensions: 3,
+            where
+        });
         expect(nearest.text.startsWith(`SELECT ${HINT} JSON_OBJECT('value'`)).toBe(true);
-        expect(nearest.text).toContain('JOIN drivine_node n_ ON (n_.nid = s.nid + 0 AND s.nid = n_.nid + 0)');
+        // The hit's row is the shared module's candidate's own, read with no second join of the node table.
+        expect(nearest.text).toContain('\nFROM (SELECT c.nid, c.labels, c.props, c.stamp, ');
+        expect(nearest.text).not.toContain('JOIN drivine_node n_');
     });
 
     it("writes the hint after a delete's DELETE, and in a block on the statement the filter is in", () => {
@@ -368,7 +377,14 @@ describe("The query DSL on Oracle, as the module's fragments", () => {
         const where = backend.renderWhere((q: any) => q.meta.eq({ a: null }), scored).where;
         const rooted = backend.renderWhere((q: any) => q.location.name.eq({ a: null }), hierarchy).where;
         for (const statement of [
-            backend.nearest(scored, { label: 'Scored', property: 'e', similarity: 'COSINE', k: 3, where }),
+            backend.nearest(scored, {
+                label: 'Scored',
+                property: 'e',
+                similarity: 'COSINE',
+                k: 3,
+                dimensions: 3,
+                where
+            }),
             backend.matching(scored, { label: 'Scored', properties: ['name'], text: 'ada', limit: 3, where }),
             backend.delete(hierarchy, rooted, CascadeType.DELETE_ALL),
             backend.cascadeDepthChecks(hierarchy, rooted)[0].statement,
