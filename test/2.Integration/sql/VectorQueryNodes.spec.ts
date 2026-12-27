@@ -131,6 +131,17 @@ describe.each(sqlStores())('db.index.vector.queryNodes compiled on $name (#980)'
             : `UPDATE ${g.name}_schema SET details = json_set(details, '$.aliases', json('${aliases}')) ` +
               `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`;
 
+    /** The SQL that records `similarity`, JSON, as the similarity of the vector index of `label` in `g`'s catalog. */
+    const measured = (g: Graph, label: string, similarity: string): string =>
+        store.type === DatabaseType.POSTGRES
+            ? `UPDATE ${g.name}_schema SET details = jsonb_set(details, '{similarity}', '${similarity}'::jsonb) ` +
+              `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`
+            : store.type === DatabaseType.ORACLE
+            ? `UPDATE ${g.name}_schema SET details = JSON_MERGEPATCH(details, '{"similarity": ${similarity}}') ` +
+              `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`
+            : `UPDATE ${g.name}_schema SET details = json_set(details, '$.similarity', json('${similarity}')) ` +
+              `WHERE kind = 'VECTOR_INDEX' AND label = '${label}'`;
+
     /** The SQL that drops `g`'s catalog table. */
     const dropCatalog = (g: Graph): string =>
         store.type === DatabaseType.ORACLE ? `DROP TABLE ${g.name}_schema PURGE` : `DROP TABLE ${g.name}_schema`;
@@ -247,6 +258,21 @@ describe.each(sqlStores())('db.index.vector.queryNodes compiled on $name (#980)'
         await g.gom.indexes.ensure(vectorIndex('Chunk', 'embedding', 3));
         await g.cypher(CHUNKS);
         await expect(g.search("'missing'")).rejects.toThrow("The index 'missing' does not exist");
+    });
+
+    it("should refuse an index whose record's similarity is a list or a map, not a name, as one not made", async () => {
+        const g = await graph();
+        await g.gom.indexes.ensure(vectorIndex('Chunk', 'embedding', 3));
+        await g.gom.indexes.ensure(vectorIndex('Place', 'embedding', 3));
+        await g.cypher(CHUNKS);
+        await g.sql(measured(g, 'Chunk', '["COSINE"]'));
+        await g.sql(measured(g, 'Place', '{"name": "COSINE"}'));
+        await expect(g.search("'Chunk_embedding_vector'")).rejects.toThrow(
+            "The index 'Chunk_embedding_vector' does not exist"
+        );
+        await expect(g.search("'Place_embedding_vector'")).rejects.toThrow(
+            "The index 'Place_embedding_vector' does not exist"
+        );
     });
 
     it('should refuse a k or a vector Neo4j fails', async () => {

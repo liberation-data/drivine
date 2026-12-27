@@ -227,7 +227,8 @@ export type CatalogQuery = (sql: string, parameters: unknown[]) => Promise<Reado
  * store's own catalog, which no such question fails, as a read of a table that isn't there fails. The name is bound
  * lower case, as Postgres folds a bare name (see PostgresGraph's tablesMade).
  */
-export const POSTGRES_CATALOG_MADE = 'SELECT count(*) AS "made" FROM pg_catalog.pg_class c WHERE c.oid = to_regclass($1)';
+export const POSTGRES_CATALOG_MADE =
+    'SELECT count(*) AS "made" FROM pg_catalog.pg_class c WHERE c.oid = to_regclass($1)';
 
 /**
  * Postgres's query of every record of a vector index in `catalog`, read as it is, not through the schema listing, which
@@ -249,13 +250,15 @@ export const ORACLE_CATALOG_MADE = 'SELECT COUNT(*) AS "made" FROM user_tables W
 
 /**
  * Oracle's query of every record of a vector index in `catalog`, read as it is (see postgresVectorIndexRecords).
- * JSON_VALUE of a value of another kind is null, not an error. Ordered by name, as SQLite orders it, an unnamed record
- * first, byte by byte.
+ * JSON_VALUE of a value of another kind is null, not an error; but a similarity that is a list or a map, not a name, is
+ * read as one Drivine doesn't know, as Postgres and SQLite read its JSON text, not as none, which measures by cosine.
+ * Ordered by name, as SQLite orders it, an unnamed record first, byte by byte.
  */
 export function oracleVectorIndexRecords(catalog: string): string {
     return (
         `SELECT c.name AS "name", c.label AS "label", c.properties AS "properties", ` +
-        `JSON_VALUE(c.details, '$.dimensions') AS "dimensions", JSON_VALUE(c.details, '$.similarity') AS "similarity", ` +
+        `JSON_VALUE(c.details, '$.dimensions') AS "dimensions", ` +
+        `JSON_VALUE(c.details, '$.similarity' DEFAULT '(not a name)' ON ERROR) AS "similarity", ` +
         `JSON_QUERY(c.details, '$.aliases' RETURNING CLOB) AS "aliases" FROM ${catalog} c ` +
         `WHERE c.kind = ${sqlText(CATALOG_KINDS.VECTOR)} ORDER BY NLSSORT(c.name, 'NLS_SORT=BINARY') NULLS FIRST, ` +
         `NLSSORT(c.label, 'NLS_SORT=BINARY'), NLSSORT(c.properties, 'NLS_SORT=BINARY')`

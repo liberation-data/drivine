@@ -79,27 +79,27 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
         });
 
         it('gives a record its own name and each alias, its size, measure, label and property', () => {
-            expect(of([record('Chunk', { name: 'chunk_api', aliases: ['chunk_cos'], similarity: 'EUCLIDEAN' })])).toEqual(
-                {
-                    indexes: [
-                        {
-                            name: 'chunk_api',
-                            label: 'Chunk',
-                            property: 'embedding',
-                            dimensions: 3,
-                            similarity: 'EUCLIDEAN'
-                        },
-                        {
-                            name: 'chunk_cos',
-                            label: 'Chunk',
-                            property: 'embedding',
-                            dimensions: 3,
-                            similarity: 'EUCLIDEAN'
-                        }
-                    ],
-                    tables: {}
-                }
-            );
+            expect(
+                of([record('Chunk', { name: 'chunk_api', aliases: ['chunk_cos'], similarity: 'EUCLIDEAN' })])
+            ).toEqual({
+                indexes: [
+                    {
+                        name: 'chunk_api',
+                        label: 'Chunk',
+                        property: 'embedding',
+                        dimensions: 3,
+                        similarity: 'EUCLIDEAN'
+                    },
+                    {
+                        name: 'chunk_cos',
+                        label: 'Chunk',
+                        property: 'embedding',
+                        dimensions: 3,
+                        similarity: 'EUCLIDEAN'
+                    }
+                ],
+                tables: {}
+            });
         });
 
         it('gives a record of no name, or a blank one, by its default name, and one of no similarity measures by cosine', () => {
@@ -191,8 +191,22 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
 
         it("reads aliases or properties that aren't JSON as none", () => {
             const found = of([
-                { name: 'a_vec', label: 'A', properties: '["embedding"]', dimensions: '3', similarity: 'COSINE', aliases: 'not json' },
-                { name: 'b_vec', label: 'B', properties: 'embedding', dimensions: '3', similarity: 'COSINE', aliases: null }
+                {
+                    name: 'a_vec',
+                    label: 'A',
+                    properties: '["embedding"]',
+                    dimensions: '3',
+                    similarity: 'COSINE',
+                    aliases: 'not json'
+                },
+                {
+                    name: 'b_vec',
+                    label: 'B',
+                    properties: 'embedding',
+                    dimensions: '3',
+                    similarity: 'COSINE',
+                    aliases: null
+                }
             ]);
             expect(names(found)).toEqual(['a_vec']);
         });
@@ -207,7 +221,10 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             const warn = jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
             const graph = `warned${Date.now()}`;
             for (let i = 0; i < 3; i++) {
-                of([record('Dot', { name: 'dot_vec', similarity: 'DOT' }), record('Good', { name: 'good_vec' })], graph);
+                of(
+                    [record('Dot', { name: 'dot_vec', similarity: 'DOT' }), record('Good', { name: 'good_vec' })],
+                    graph
+                );
             }
             const warnings = (): string[] =>
                 warn.mock.calls.map(([it]) => String(it)).filter((it) => it.includes('dot_vec'));
@@ -231,7 +248,7 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             expect(oracleVectorIndexRecords('g_schema')).toEqual(
                 `SELECT c.name AS "name", c.label AS "label", c.properties AS "properties", ` +
                     `JSON_VALUE(c.details, '$.dimensions') AS "dimensions", ` +
-                    `JSON_VALUE(c.details, '$.similarity') AS "similarity", ` +
+                    `JSON_VALUE(c.details, '$.similarity' DEFAULT '(not a name)' ON ERROR) AS "similarity", ` +
                     `JSON_QUERY(c.details, '$.aliases' RETURNING CLOB) AS "aliases" FROM g_schema c ` +
                     `WHERE c.kind = 'VECTOR_INDEX' ORDER BY NLSSORT(c.name, 'NLS_SORT=BINARY') NULLS FIRST, ` +
                     `NLSSORT(c.label, 'NLS_SORT=BINARY'), NLSSORT(c.properties, 'NLS_SORT=BINARY')`
@@ -267,7 +284,14 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             };
             return { run, query, statements: () => run.map(([sql]) => sql) };
         };
-        const row = { name: 'A_e_vector', label: 'A', properties: '["e"]', dimensions: '3', similarity: null, aliases: '["a_cos"]' };
+        const row = {
+            name: 'A_e_vector',
+            label: 'A',
+            properties: '["e"]',
+            dimensions: '3',
+            similarity: null,
+            aliases: '["a_cos"]'
+        };
         const read: VectorIndexes = {
             indexes: [
                 { name: 'A_e_vector', label: 'A', property: 'e', dimensions: 3, similarity: 'COSINE' },
@@ -330,23 +354,39 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
     });
 
     describe("the compiler's request", () => {
-        const index = { name: 'chunk_cos', label: 'Chunk', property: 'embedding', dimensions: 3, similarity: 'COSINE' } as const;
+        const index = {
+            name: 'chunk_cos',
+            label: 'Chunk',
+            property: 'embedding',
+            dimensions: 3,
+            similarity: 'COSINE'
+        } as const;
 
-        it.each(['postgres', 'oracle'] as const)('on %s finds an index it is given, and refuses one it is not', (store) => {
-            expect(new SharedCypherCompiler(store, { name: 'g', vectorIndexes: [index] }).compile(SEARCH).sql).toContain(
-                'g_node'
-            );
-            expect(() => new SharedCypherCompiler(store, { name: 'g' }).compile(SEARCH)).toThrow(
-                "The index 'chunk_cos' does not exist"
-            );
-        });
+        it.each(['postgres', 'oracle'] as const)(
+            'on %s finds an index it is given, and refuses one it is not',
+            (store) => {
+                expect(
+                    new SharedCypherCompiler(store, { name: 'g', vectorIndexes: [index] }).compile(SEARCH).sql
+                ).toContain('g_node');
+                expect(() => new SharedCypherCompiler(store, { name: 'g' }).compile(SEARCH)).toThrow(
+                    "The index 'chunk_cos' does not exist"
+                );
+            }
+        );
     });
 
     describe('a Postgres connection', () => {
         let graphs = 0;
         const graph = (): string => `pgvec_${++graphs}_${Date.now()}`;
         const records = [
-            { name: 'Chunk_embedding_vector', label: 'Chunk', properties: '["embedding"]', dimensions: '3', similarity: 'COSINE', aliases: '["chunk_cos"]' }
+            {
+                name: 'Chunk_embedding_vector',
+                label: 'Chunk',
+                properties: '["embedding"]',
+                dimensions: '3',
+                similarity: 'COSINE',
+                aliases: '["chunk_cos"]'
+            }
         ];
 
         /** A connection to `g` whose catalog holds `records`, and whose every statement run is recorded. */
@@ -380,7 +420,8 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             } as unknown as PoolClient;
             return { connection: new PostgresConnection(client, new PostgresResultMapper(), g), run };
         };
-        const cypher = (text: string): QuerySpecification<unknown> => new QuerySpecification({ text, language: 'CYPHER' });
+        const cypher = (text: string): QuerySpecification<unknown> =>
+            new QuerySpecification({ text, language: 'CYPHER' });
 
         it('reads the catalog only for a statement that may search a vector index by name, and compiles with it', async () => {
             const g = graph();
@@ -430,7 +471,7 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             expect(savepoints()).toBe(0);
         });
 
-        it("fails the search alone where the read fails in a transaction, rolling back to the savepoint and releasing it", async () => {
+        it('fails the search alone where the read fails in a transaction, rolling back to the savepoint and releasing it', async () => {
             const g = graph();
             const { connection: it, run }: Connected = connection(g, true);
             await it.startTransaction();
@@ -449,7 +490,14 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
         it('reads the catalog only for a statement that may search a vector index by name, and compiles with it', async () => {
             const g = `oravec_${Date.now()}`;
             const records = [
-                { name: null, label: 'Chunk', properties: '["embedding"]', dimensions: '3', similarity: 'COSINE', aliases: '["chunk_cos"]' }
+                {
+                    name: null,
+                    label: 'Chunk',
+                    properties: '["embedding"]',
+                    dimensions: '3',
+                    similarity: 'COSINE',
+                    aliases: '["chunk_cos"]'
+                }
             ];
             const execute = jest.fn(async (sql: string, _binds?: unknown[], _options?: unknown) => {
                 await Promise.resolve();
@@ -466,7 +514,9 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             await it.query(new QuerySpecification({ text: 'RETURN 1', language: 'CYPHER' }));
             expect(run().filter((sql) => sql === ORACLE_CATALOG_MADE)).toEqual([]);
             await it.query(new QuerySpecification({ text: SEARCH, language: 'CYPHER' }));
-            expect(execute.mock.calls.find(([sql]) => sql === ORACLE_CATALOG_MADE)?.[1]).toEqual([`${g}_schema`.toUpperCase()]);
+            expect(execute.mock.calls.find(([sql]) => sql === ORACLE_CATALOG_MADE)?.[1]).toEqual([
+                `${g}_schema`.toUpperCase()
+            ]);
             expect(run().join('\n')).toContain(
                 new SharedCypherCompiler('oracle', {
                     name: g,
