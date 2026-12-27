@@ -413,6 +413,23 @@ describe("A SQL graph's vector indexes, for compiled queryNodes", () => {
             expect(run.filter((sql) => sql.includes('SAVEPOINT')).length).toBe(2);
         });
 
+        it('reads in no savepoint once a transaction is rolled back, or its commit fails', async () => {
+            const g = graph();
+            const { connection: it, run }: Connected = connection(g);
+            const savepoints = (): number => run.filter((sql) => sql.startsWith('SAVEPOINT')).length;
+            await it.startTransaction();
+            await it.rollbackTransaction();
+            await it.query(cypher(SEARCH));
+            expect(savepoints()).toBe(0);
+            const query = it.client.query.bind(it.client) as (sql: string) => Promise<unknown>;
+            (it.client as unknown as { query: unknown }).query = async (sql: string) =>
+                sql === 'COMMIT' ? Promise.reject(new Error('could not serialize access')) : query(sql);
+            await it.startTransaction();
+            await expect(it.commitTransaction()).rejects.toThrow('could not serialize access');
+            await it.query(cypher(SEARCH));
+            expect(savepoints()).toBe(0);
+        });
+
         it("fails the search alone where the read fails in a transaction, rolling back to the savepoint and releasing it", async () => {
             const g = graph();
             const { connection: it, run }: Connected = connection(g, true);

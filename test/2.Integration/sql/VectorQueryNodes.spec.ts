@@ -154,7 +154,8 @@ describe.each(sqlStores())('db.index.vector.queryNodes compiled on $name (#980)'
                 `DROP PROPERTY GRAPH IF EXISTS ${name}`,
                 ...LABELS.map((label) => `DROP TABLE IF EXISTS ${oracle.vectors(label, 'embedding')} PURGE`),
                 `DROP TABLE IF EXISTS ${name}_edge PURGE`,
-                `DROP TABLE IF EXISTS ${name}_node PURGE`,
+                // CASCADE CONSTRAINTS: a side table of a label this list doesn't name refers to the node table.
+                `DROP TABLE IF EXISTS ${name}_node CASCADE CONSTRAINTS PURGE`,
                 `DROP TABLE IF EXISTS ${name}_schema PURGE`
             ]) {
                 await run(sql);
@@ -185,11 +186,16 @@ describe.each(sqlStores())('db.index.vector.queryNodes compiled on $name (#980)'
             DatabaseRegistry.getInstance(),
             TransactionContextHolder.getInstance()
         ).get(`${store.name}_${made[0]}`, 'NON_TRANSACTIONAL');
+        const failed: unknown[] = [];
         for (const name of made) {
-            await drop(pm, name);
+            // Each graph's tables are dropped even where another's drop fails; the first failure is thrown after.
+            await drop(pm, name).catch((e: unknown) => failed.push(e));
         }
         await Promise.all(DatabaseRegistry.getInstance().providers.map(async (it) => it.end()));
         DatabaseRegistry.tearDown();
+        if (failed.length > 0) {
+            throw failed[0];
+        }
     });
 
     it('should find an index the schema API made by its name, and score by cosine as Neo4j does', async () => {
