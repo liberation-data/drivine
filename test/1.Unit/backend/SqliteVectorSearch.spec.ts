@@ -79,6 +79,14 @@ describe('A SQLite nearest search from the shared module', () => {
                 '"similarity":"EUCLIDEAN","size":3,"topK":4,"searchK":20,"partitionLabel":"TenantA",' +
                 `"index":{"dimensions":3,"table":"${SIDE}"}}}`
         );
+        // A k or a limit past a Java int, which SQLite's LIMIT took, is asked for as the largest one holds, as a full-text
+        // search's is, where the module would refuse the number.
+        expect(
+            vectorRequestJson('sqlite', 'drivine', vectorRequest(doc, { ...search, k: 2 ** 40, limit: 2 ** 35 }))
+        ).toContain('"topK":2147483647,"searchK":2147483647');
+        expect(vectorRequestJson('sqlite', 'drivine', vectorRequest(doc, { ...search, k: 2 ** 40 }))).toContain(
+            '"topK":2147483647}'
+        );
         // A record of an earlier form names no table: the size alone.
         expect(
             vectorRequestJson('sqlite', 'drivine', vectorRequest(doc, { ...search, index: { dimensions: 3 } }))
