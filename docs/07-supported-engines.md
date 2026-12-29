@@ -457,6 +457,9 @@ the graph into it again.
   committed.
 - A save or a delete outside a transaction that finds the file locked is run again, as one turned away as contended is
   on the other stores.
+- A transaction SQLite rolls back itself, as it does on a full disk, an I/O error, running out of memory or a trigger's
+  `RAISE(ROLLBACK, …)`, is over: each statement after it, and the commit, is refused, naming the failure, until it is
+  rolled back. A unit of work that catches the failure and goes on fails, and keeps none of its writes.
 - Each statement Drivine writes applies whole or not at all: a save is a call of `drivine_write`, a function each
   connection registers, which carries out the save's steps under a savepoint.
 - Node's driver is synchronous, so a connection that finds the file locked waits for it by trying again after a pause,

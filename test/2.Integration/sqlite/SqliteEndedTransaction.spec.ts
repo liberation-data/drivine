@@ -247,5 +247,21 @@ describe('a SQLite transaction that SQLite rolled back itself', () => {
             await pm.execute(insert('ok'));
             expect(written()).toEqual(['ok']);
         });
+
+        it('should refuse the commit of a unit of work that caught every failure, and roll it back', async () => {
+            const failure = await failureOf(
+                inDrivineContext()
+                    .withTransaction()
+                    .run(async () => {
+                        await pm.execute(insert('a'));
+                        await pm.execute(insert('abort')).catch(() => undefined);
+                        await pm.execute(insert('after')).catch(() => undefined);
+                    })
+            );
+            expect(failure?.message).toMatch(/rolled back by SQLite/);
+            expect(written()).toEqual([]);
+            await pm.execute(insert('ok'));
+            expect(written()).toEqual(['ok']);
+        });
     });
 });
