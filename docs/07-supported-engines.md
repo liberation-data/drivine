@@ -486,7 +486,10 @@ Notes:
   `drivine_delete`, `drivine_lower_copies`, `drivine_lower`
   (the shared compiler's, lowering as Neo4j's `toLower()` does), `drivine_similarity` and `drivine_vector_pack` (the
   shared compiler's too, scoring a vector search as the graph engines do, and packing an embedding as a vector index
-  holds it), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls.
+  holds it), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls. It then checks once that
+  `drivine_host_version()` gives the shared compiler's version, and refuses a connection where it gives another or is
+  missing, naming both versions: its functions are then not the ones compiled SQL calls. A page given no compiler (see
+  `useCypherCompiler`) checks nothing.
 - A range index or a uniqueness constraint is a partial index, for the nodes of the label, over the property's class
   and key as store layout 2 holds it (a temporal value's kind and sort key, any other value as `->>` reads it), so a
   value is equal only to one of its kind.

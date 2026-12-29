@@ -241,4 +241,25 @@ if (node !== wasm) {
     }
     db.close();
 }
+
+// A connection whose host functions are not of the compiler's version is refused as it opens, and not handed out: here
+// a compiler that needs another version than the functions registered give.
+{
+    const needed = compiler.hostVersion() + 1;
+    Drivine.useCypherCompiler({ ...compiler, hostVersion: () => needed });
+    const other = new Drivine.SqliteConnectionProvider('page', Drivine.DatabaseType.SQLITE, 'versions.db');
+    const refused = await other.connect().then(
+        () => 'handed out',
+        (e) => e.message
+    );
+    Drivine.useCypherCompiler(compiler);
+    const expected = `SQLite's drivine_ functions are version ${needed - 1}, the compiler needs ${needed}:`;
+    if (!refused.startsWith(expected)) {
+        console.error(`The browser bundle's connection of other host functions was ${refused}, not refused.`);
+        process.exit(1);
+    }
+    const connection = await other.connect();
+    await connection.release();
+    await other.end();
+}
 console.log('The browser bundle runs compiled Cypher on SQLite wasm, with no Node globals.');

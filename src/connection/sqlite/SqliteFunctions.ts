@@ -8,6 +8,7 @@ import { LowerCopies } from '@/model/LowerCopies';
 import type { SqliteDatabase, SqliteValue } from '@/connection/sqlite/SqliteDriver';
 import { SqlitePatterns } from '@/connection/sqlite/SqlitePatterns';
 import { registerCypherFunctions, SqliteCypherFunctionNames } from '@/connection/sqlite/SqliteCypherFunctions';
+import { checkHostVersion } from '@/connection/sqlite/SqliteHostFunctions';
 
 /**
  * The functions Drivine registers on each connection to a SQLite store, which its statements call, by drivine4j's
@@ -38,7 +39,10 @@ export const SqliteFunctions = {
     UPPER: 'drivine_upper',
     ...SqliteCypherFunctionNames,
 
-    /** Registers every function on `db`, for the statements run on it. */
+    /**
+     * Registers every function on `db`, for the statements run on it, and checks the host functions are of the version
+     * the compiler's SQL calls (see checkHostVersion), as drivine4j's `SqliteFunctions.register` does.
+     */
     register(db: SqliteDatabase): void {
         const statements = new SqliteStatements(db);
         const patterns = new SqlitePatterns();
@@ -72,6 +76,7 @@ export const SqliteFunctions = {
             return BigInt(String(text).match(patterns.of(String(expression), 'g'))?.length ?? 0);
         });
         registerCypherFunctions(db);
+        checkHostVersion(db);
     }
 };
 
