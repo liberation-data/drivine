@@ -170,6 +170,15 @@ function uses(Database, path) {
             tried(() => db.exec('ROLLBACK')),
             tried(() => db.prepare('SELECT ?').get(1, 2))
         ],
+        // Whether a transaction is open, as SqliteConnection asks after a failure: one SQLite rolled back itself, as on a
+        // trigger's RAISE(ROLLBACK), is not (#1019).
+        transaction: [
+            db.isTransaction,
+            tried(() => (db.exec('BEGIN'), db.isTransaction)),
+            tried(() => (db.exec("CREATE TEMP TRIGGER ended BEFORE INSERT ON t BEGIN SELECT RAISE(ROLLBACK, 'aborted'); END"), 'ok')),
+            tried(() => db.prepare('INSERT INTO t VALUES (5, 6)').run()),
+            db.isTransaction
+        ],
         bigInts: big.get(),
         blobs: db.prepare("SELECT x'' AS e, x'0102' AS b").get(),
         // A text is read whole: a byte-order mark it begins with, and a NUL inside it, are its characters, and bytes

@@ -579,6 +579,8 @@ describe('a SQLite full-text index (liberation-data/drivine-cypher-spec#834)', (
         try {
             await expect(searchOn(connection, 'dunnart')).rejects.toThrow(/database is locked/);
             expect(connection.db.isTransaction).toBe(false);
+            // The rest of the caller's transaction is refused, not run in autocommit (#1019).
+            await expect(searchOn(connection, 'dunnart')).rejects.toThrow(/rolled back by SQLite/);
         } finally {
             await connection.rollbackTransaction();
             recorded.restore();
