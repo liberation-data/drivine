@@ -483,7 +483,7 @@ Notes:
   as that property, as text, as on Postgres. One whose name begins with `$`, ``n.`$k` ``, is read as it is held, under
   `$$k`. SQLite's own `->>` reads `true` as `1` and a number as a number.
 - Each connection registers the functions Drivine's statements call, by drivine4j's names: `drivine_write`,
-  `drivine_delete`, `drivine_lower_copies`, `drivine_epoch` (a moment as nanoseconds since the epoch), `drivine_lower`
+  `drivine_delete`, `drivine_lower_copies`, `drivine_lower`
   (the shared compiler's, lowering as Neo4j's `toLower()` does), `drivine_similarity` and `drivine_vector_pack` (the
   shared compiler's too, scoring a vector search as the graph engines do, and packing an embedding as a vector index
   holds it), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls.
