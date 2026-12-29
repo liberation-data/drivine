@@ -16,6 +16,8 @@ import {
 import { openSqlite, SqliteDatabase } from '@/connection/sqlite/SqliteDriver';
 import { SqliteFunctions } from '@/connection/sqlite/SqliteFunctions';
 import { PostgresResultMapper } from '@/connection/postgres/PostgresResultMapper';
+import { LONG_LOCK_MILLIS } from '@/connection/sqlite/SqliteConnection';
+import { DrivineLogger } from '@/logger';
 
 jest.setTimeout(30_000);
 
@@ -247,6 +249,64 @@ describe("a SQLite connection's transaction, after it fails to end", () => {
             await connection.release();
         }
         expect(written()).toEqual([]);
+    });
+
+    it('should warn once of a long lock held by a transaction whose commit failed, as it is rolled back or released', async () => {
+        const warn = jest.spyOn(DrivineLogger.prototype, 'warn');
+        const now = jest.spyOn(Date, 'now');
+        try {
+            for (const end of ['rollback', 'release'] as const) {
+                warn.mockClear();
+                now.mockReturnValue(1_000);
+                const connection = (await provider.connect()) as SqliteConnection;
+                await connection.startTransaction();
+                await connection.query(orphan);
+                now.mockReturnValue(1_000 + LONG_LOCK_MILLIS + 1);
+                await expect(connection.commitTransaction()).rejects.toThrow(/FOREIGN KEY constraint failed/);
+                if (end === 'rollback') {
+                    await connection.rollbackTransaction();
+                }
+                await connection.release();
+                const warned = warn.mock.calls
+                    .map(([message]) => String(message))
+                    .filter((it) => it.includes('write lock'));
+                expect(warned).toEqual([expect.stringContaining(end === 'rollback' ? 'rolled back' : 'released')]);
+            }
+        } finally {
+            now.mockRestore();
+            warn.mockRestore();
+        }
+        expect(counted('child')).toBe(0);
+    });
+
+    it('should roll back on release a transaction whose commit failed, on a driver that does not say whether one is open', async () => {
+        const { DatabaseSync }: any = require('node:sqlite');
+        const real = new DatabaseSync(file);
+        real.exec('PRAGMA foreign_keys = ON');
+        SqliteFunctions.register(real);
+        const db: SqliteDatabase = {
+            prepare: (it) => real.prepare(it),
+            exec: (it) => real.exec(it),
+            close: () => real.close(),
+            function: (...args) => real.function(...args)
+        };
+        const handedBack: boolean[] = [];
+        const connection = new SqliteConnection(db, new PostgresResultMapper(), 30_000, (_, failed) =>
+            handedBack.push(failed)
+        );
+        try {
+            await connection.startTransaction();
+            await connection.query(orphan);
+            await expect(connection.commitTransaction()).rejects.toThrow(/FOREIGN KEY constraint failed/);
+            expect(real.isTransaction).toBe(true);
+            expect(connection.inTransaction).toBe(true);
+            await connection.release();
+            expect(real.isTransaction).toBe(false);
+            expect(handedBack).toEqual([false]);
+        } finally {
+            real.close();
+        }
+        expect(counted('child')).toBe(0);
     });
 
     describe('in a unit of work', () => {
