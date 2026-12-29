@@ -85,6 +85,16 @@ describe('The host version check', () => {
         );
     });
 
+    it('refuses one whose drivine_host_version() fails, with its failure', () => {
+        expect(() =>
+            SqliteFunctions.register(
+                registering(() => {
+                    throw new Error('not this host');
+                })
+            )
+        ).toThrow('not this host');
+    });
+
     describe('on a provider', () => {
         let dir: string;
 
