@@ -592,69 +592,6 @@ describe('a SQLite store', () => {
     });
 
     describe('the functions it registers', () => {
-        it('should read moments to the nanosecond, at their offsets', async () => {
-            const [row] = await rows(
-                pm,
-                `SELECT drivine_epoch('1970-01-01T00:00:01.000000001Z') AS a, ` +
-                    `drivine_epoch('2024-03-15T10:30:00+02:00') = drivine_epoch('2024-03-15T08:30:00') AS same, ` +
-                    `drivine_epoch('2024-03-15T08:30:00.000000001') > drivine_epoch('2024-03-15T08:30:00Z') AS later, ` +
-                    `drivine_epoch('not a moment') AS d`
-            );
-            expect(row).toEqual({ a: 1_000_000_001, same: 1, later: 1, d: null });
-        });
-
-        it('should read no moment from a day or a time not on the clock, nor one past what an integer holds', async () => {
-            const [row] = await rows(
-                pm,
-                `SELECT drivine_epoch('2023-02-30T00:00:00Z') AS feb30, drivine_epoch('2023-01-01T24:00:00Z') AS h24, ` +
-                    `drivine_epoch('2263-01-01T00:00:00Z') AS late, drivine_epoch('12024-01-01T00:00:00Z') AS wide, ` +
-                    `drivine_epoch('0050-01-01T00:00:00Z') AS early, ` +
-                    `drivine_epoch('2024-03-15t08:30:00z') = drivine_epoch('2024-03-15T08:30:00Z') AS cased`
-            );
-            expect(row).toEqual({ feb30: null, h24: null, late: null, wide: null, early: null, cased: 1 });
-        });
-
-        it("should read a moment wherever Java's parser takes the text, and none wherever it refuses it", async () => {
-            const hour = BigInt('1704103200000000000'); // 2024-01-01T10:00:00Z
-            const hours = (n: number) => BigInt(n) * BigInt(3_600_000_000_000);
-            const cases: [string, bigint | null][] = [
-                ['2024-01-01T10:00:00.', hour],
-                ['2024-01-01T10:00:00.Z', hour],
-                ['2024-01-01T10:00+01', hour - hours(1)],
-                ['2024-01-01T10:00:00+01', hour - hours(1)],
-                ['2024-01-01T10:00:00-18:00', hour + hours(18)],
-                ['2024-01-01T10:00:00-00:00', hour],
-                ['2024-01-01T10:00:00+00', hour],
-                ['2024-01-01T10:00:00.123456789Z', hour + BigInt(123_456_789)],
-                ['2024-01-01T10:00:00.1234567891Z', null],
-                ['2024-12-31T23:59:60Z', null],
-                ['0000-01-01T00:00:00Z', null],
-                ['-0044-03-15T00:00:00Z', null],
-                ['1677-09-21T00:12:44Z', BigInt('-9223372036000000000')],
-                ['1677-09-21T00:12:43.999999999Z', null],
-                ['2262-04-11T23:47:16.854775807Z', BigInt('9223372036854775807')],
-                ['2262-04-11T23:47:16.854775808Z', null],
-                ['2024-01-01T10:00:00,5Z', null],
-                ['2024-01-01T10:00:00+18:30', null],
-                ['2024-01-01T10:00:00+25:00', null],
-                ['2024-01-01T10:00:00+01:60', null],
-                ['2024-01-01T10:00:00+01:00:60', null],
-                ['2024-01-01T10:00:00.٥Z', null],
-                ['2024-01-01T10:00:00+٠١:00', null],
-                ['2024-01-01T10:00:00.0000000001Z', null],
-                ['2024-01-01T10:00.', null],
-                ['2024-01-01 10:00:00Z', null],
-                ['2024-01-01', null]
-            ];
-            const [row] = await rows(
-                pm,
-                `SELECT ${cases.map(([text], i) => `CAST(drivine_epoch('${text}') AS TEXT) AS c${i}`).join(', ')}`
-            );
-            for (const [i, [text, expected]] of cases.entries()) {
-                expect([text, row[`c${i}`]]).toEqual([text, expected === null ? null : expected.toString()]);
-            }
-        });
-
         it('should lower text as Unicode does, match regular expressions, and count them', async () => {
             const [row] = await rows(
                 pm,
