@@ -460,6 +460,9 @@ the graph into it again.
 - A transaction SQLite rolls back itself, as it does on a full disk, an I/O error, running out of memory or a trigger's
   `RAISE(ROLLBACK, …)`, is over: each statement after it, and the commit, is refused, naming the failure, until it is
   rolled back. A unit of work that catches the failure and goes on fails, and keeps none of its writes.
+- A commit that fails with SQLite still in the transaction, as one a deferred foreign key left unsatisfied refuses, leaves
+  it open to be rolled back, as a unit of work does. A connection is never given back to the pool inside a transaction:
+  release rolls back one still open, and closes a connection whose rollback fails.
 - Each statement Drivine writes applies whole or not at all: a save is a call of `drivine_write`, a function each
   connection registers, which carries out the save's steps under a savepoint.
 - Node's driver is synchronous, so a connection that finds the file locked waits for it by trying again after a pause,
