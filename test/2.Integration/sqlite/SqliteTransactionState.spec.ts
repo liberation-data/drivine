@@ -347,6 +347,43 @@ describe("a SQLite connection's transaction, after it fails to end", () => {
         expect(counted('child')).toBe(0);
     });
 
+    it('should keep a commit that fails with SQLite having rolled the transaction back, refuse the rest, and end it on rollback', async () => {
+        const failing: Failing = failingRollbacks(0);
+        const db: SqliteDatabase = failing.db;
+        const real: any = failing.real;
+        const raw = db.exec;
+        let failCommit = true;
+        db.exec = (it) => {
+            if (it === 'COMMIT' && failCommit) {
+                failCommit = false;
+                real.exec('ROLLBACK');
+                throw new Error('disk I/O error on commit');
+            }
+            raw(it);
+        };
+        const handedBack: boolean[] = [];
+        const connection = new SqliteConnection(db, new PostgresResultMapper(), 30_000, (_, failed) =>
+            handedBack.push(failed)
+        );
+        try {
+            await connection.startTransaction();
+            await connection.query(insert('a'));
+            await expect(connection.commitTransaction()).rejects.toThrow(/disk I\/O error on commit/);
+            expect(connection.inTransaction).toBe(false);
+            await expect(connection.commitTransaction()).rejects.toThrow(/rolled back by SQLite/);
+            await expect(connection.startTransaction()).rejects.toThrow(/rolled back by SQLite/);
+            await connection.rollbackTransaction();
+            await connection.startTransaction();
+            await connection.query(insert('b'));
+            await connection.commitTransaction();
+            await connection.release();
+            expect(handedBack).toEqual([false]);
+        } finally {
+            real.close();
+        }
+        expect(written()).toEqual(['b']);
+    });
+
     describe('in a unit of work', () => {
         let pm: PersistenceManager;
 
