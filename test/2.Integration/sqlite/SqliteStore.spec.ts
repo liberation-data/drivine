@@ -734,10 +734,23 @@ describe('a SQLite store', () => {
                 )
             );
             await open.release(new Error('the work failed'));
-            // One SQLite rolled back itself, as on a full disk, is rolled back without a word, and given back.
+            // One SQLite rolled back itself, as on a full disk, is rolled back without a word, and given back. The
+            // trigger that ends it, made in it, goes with it.
             const ended = await connection('main');
             await ended.startTransaction();
-            await ended.query(new QuerySpecification('ROLLBACK'));
+            await ended.query(
+                new QuerySpecification(
+                    `CREATE TEMP TRIGGER drivine_ended BEFORE INSERT ON drivine_node ` +
+                        `BEGIN SELECT RAISE(ROLLBACK, 'aborted'); END`
+                )
+            );
+            await expect(
+                ended.query(
+                    new QuerySpecification(
+                        `INSERT INTO drivine_node (labels, props) VALUES ('["SqliteStore"]', '{"id":"r2"}')`
+                    )
+                )
+            ).rejects.toThrow(/aborted/);
             await expect(ended.rollbackTransaction()).resolves.toBeUndefined();
             await ended.release(new Error('the disk is full'));
             expect(
