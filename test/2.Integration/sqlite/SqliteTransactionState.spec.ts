@@ -217,6 +217,44 @@ describe("a SQLite connection's transaction, after it fails to end", () => {
         await nextIsClean(connection);
     });
 
+    it('should refuse to begin a transaction while the last one, rolled back by SQLite itself, is not rolled back', async () => {
+        const connection = (await provider.connect()) as SqliteConnection;
+        try {
+            await connection.startTransaction();
+            await connection.query(insert('a'));
+            await expect(connection.query(insert('abort'))).rejects.toThrow(/aborted/);
+            expect(connection.inTransaction).toBe(false);
+            await expect(connection.startTransaction()).rejects.toThrow(/rolled back by SQLite/);
+            await connection.rollbackTransaction();
+            await connection.startTransaction();
+            expect(connection.inTransaction).toBe(true);
+            await connection.rollbackTransaction();
+        } finally {
+            await connection.release();
+        }
+        expect(written()).toEqual([]);
+    });
+
+    it('should not take a transaction to be open where its BEGIN was turned away by a lock', async () => {
+        const holder = (await provider.connect()) as SqliteConnection;
+        const raw = openSqlite(file);
+        raw.exec('PRAGMA busy_timeout = 0');
+        const handedBack: boolean[] = [];
+        const other = new SqliteConnection(raw, new PostgresResultMapper(), 50, (_, failed) => handedBack.push(failed));
+        try {
+            await holder.startTransaction();
+            await expect(other.startTransaction()).rejects.toThrow();
+            expect(other.inTransaction).toBe(false);
+            expect(other.db.isTransaction).toBe(false);
+        } finally {
+            await holder.rollbackTransaction();
+            await holder.release();
+            await other.release();
+            raw.close();
+        }
+        expect(handedBack).toEqual([false]);
+    });
+
     it("should take the user's own COMMIT as ending the transaction, and not blame SQLite for a later failure", async () => {
         const connection = (await provider.connect()) as SqliteConnection;
         try {
