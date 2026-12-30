@@ -140,6 +140,30 @@ describe('a SQLite transaction that SQLite rolled back itself', () => {
         expect(written()).toEqual(['x', 'y']);
     });
 
+    it("should refuse the rest where SQLite ended it as a cursor's statement stepped, not as it opened", async () => {
+        const connection = (await provider.connect()) as SqliteConnection;
+        try {
+            await connection.startTransaction();
+            await connection.query(insert('a'));
+            // A statement runs as its cursor steps: SQLite makes an INSERT … RETURNING's changes at its first step, so
+            // the trigger's RAISE(ROLLBACK) comes at the cursor's read, after it opened.
+            const cursor = await connection.openCursor(
+                new CursorSpecification<any>(`INSERT INTO t (v) VALUES ('b'), ('abort'), ('c') RETURNING v`)
+            );
+            expect(connection.inTransaction).toBe(true);
+            await expect(cursor.read(1)).rejects.toThrow(/aborted/);
+            expect(connection.db.isTransaction).toBe(false);
+
+            await expect(connection.query(insert('after'))).rejects.toThrow(/rolled back by SQLite/);
+            await expect(connection.commitTransaction()).rejects.toThrow(/rolled back by SQLite/);
+            await connection.rollbackTransaction();
+            await connection.query(insert('ok'));
+        } finally {
+            await connection.release();
+        }
+        expect(written()).toEqual(['ok']);
+    });
+
     it('should hand the connection back where it is released without a rollback', async () => {
         const connection = (await provider.connect()) as SqliteConnection;
         await abortedBySqlite(connection);
