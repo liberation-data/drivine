@@ -87,15 +87,21 @@ type HostCall = (name: string, args: string) => string;
 export interface CypherCompilerModule {
     compile: Compile;
     hostCall: HostCall;
+    /**
+     * The version of the SQLite host functions' contract the compiled SQL calls, which `SELECT drivine_host_version()`
+     * must give on each connection (see checkHostVersion).
+     */
+    hostVersion: () => number;
 }
 
 const PACKAGE = '@liberation-data/drivine-cypher-compiler';
 let loaded: CypherCompilerModule | undefined;
 
 /**
- * The shared compiler, required on the first compile for a SQL store, the first full-text search, or the first call of
- * a host function on SQLite, so an application on a graph engine that doesn't search by text never loads it. The
- * package's own entry starts its Wasm module on its first call, not on `require`.
+ * The shared compiler, required on the first compile for a SQL store, the first full-text search, or the first
+ * connection to a SQLite store, which checks its host functions' version (see checkHostVersion), so an application on
+ * a graph engine that doesn't search by text never loads it. The package's own entry starts its Wasm module on its
+ * first call, not on `require`.
  */
 export function cypherCompilerModule(): CypherCompilerModule {
     if (loaded === undefined) {
@@ -111,6 +117,22 @@ export function cypherCompilerModule(): CypherCompilerModule {
         }
     }
     return loaded;
+}
+
+/**
+ * The shared compiler where there is one to hand: the one given ({@link useCypherCompiler}), or the package where it
+ * can be required. Undefined in a page that was given none, where `require` can't load it: there plain SQL still runs,
+ * and a host function, which calls the module, fails its statement.
+ */
+export function cypherCompilerModuleIfAny(): CypherCompilerModule | undefined {
+    if (loaded !== undefined) {
+        return loaded;
+    }
+    try {
+        return cypherCompilerModule();
+    } catch {
+        return undefined;
+    }
 }
 
 function compileFunction(): Compile {
