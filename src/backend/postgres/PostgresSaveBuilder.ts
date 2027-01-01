@@ -1,5 +1,5 @@
 import { PostgresSaveStatement } from '@/backend/postgres/PostgresSaveStatement';
-import { PostgresWriteStatement, WriteFunction } from '@/backend/postgres/PostgresWriteStatement';
+import { BoundWrite, PostgresWriteStatement, WriteFunction } from '@/backend/postgres/PostgresWriteStatement';
 import { SaveStatement } from '@/backend/SaveStatement';
 import {
     bagEntries,
@@ -244,9 +244,14 @@ export class PostgresSaveBuilder {
     }
 
     private statement(root: FragmentModel, rootObject: any, expected?: string): SaveStatement {
-        return new PostgresSaveStatement(
+        const write: BoundWrite = PostgresWriteStatement.bound(
             this.graph.writeCall('STAMPS'),
-            { ...PostgresWriteStatement.bindings(this.plan, this.graph.store), root: { id: idOf(root, rootObject) } },
+            this.plan,
+            this.graph.store
+        );
+        return new PostgresSaveStatement(
+            write.text,
+            { ...write.bindings, root: { id: idOf(root, rootObject) } },
             root,
             rootObject,
             expected,

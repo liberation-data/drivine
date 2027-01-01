@@ -22,6 +22,7 @@ export const SQLITE_HOST_FUNCTIONS: Readonly<Record<string, number>> = {
     drivine_regex_group: 3,
     drivine_regexp_replace: 3,
     drivine_temporal: -1,
+    drivine_zone: -1,
     drivine_temporal_arithmetic: 3,
     drivine_trunc: 1,
     drivine_to_char: 2,
@@ -36,7 +37,8 @@ export const SQLITE_HOST_FUNCTIONS: Readonly<Record<string, number>> = {
     drivine_text: -1,
     drivine_vector_pack: 2,
     drivine_similarity: 3,
-    drivine_host_version: 0
+    drivine_host_version: 0,
+    drivine_writes_1: 0
 };
 
 /**

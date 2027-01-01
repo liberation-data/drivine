@@ -1,6 +1,6 @@
 import { Direction } from '@/annotation/Metadata';
 import { Stamps } from '@/model/Stamps';
-import { heldKey, writeLayout } from '@/cypher/ValueLayout';
+import { heldKey, writeLayoutRaising, WrittenLayout } from '@/cypher/ValueLayout';
 import { SharedStore } from '@/cypher/SharedCypherCompiler';
 
 /** What a statement that carries out a plan gives back. */
@@ -52,6 +52,19 @@ export interface RootStep {
 }
 
 /**
+ * The line a SQLite statement opens with where it writes a moment in a time zone by name: a save whose plan holds one
+ * (see WritePlan.written), or compiled Cypher the module answered `raisesFloor` for. The connection raises the store's
+ * write floor before it runs the statement, once for each store in each process (see SqliteConnection, and the spec's
+ * README, "Values in the store", liberation-data/drivine-cypher-spec#255).
+ */
+export const RAISES_FLOOR = '/* drivine:raises-floor */';
+
+/** Whether `statement` opens with {@link RAISES_FLOOR}, on its first line or after another mark of its own line. */
+export function raisesFloor(statement: string): boolean {
+    return statement.split('\n', 2).includes(RAISES_FLOOR);
+}
+
+/**
  * The steps drivine4j's write function carries out, gathered as they are decided: its plan, a JSON array of steps, each
  * saying its kind under `op`. A node a step saves or finds is known to later steps by the number it is given here. The
  * names a step's fields are read by are drivine4j's `WritePlan`'s, which the function reads.
@@ -85,7 +98,15 @@ export class WritePlan {
      * with.
      */
     text(store: SharedStore): string {
-        return writeLayout(this.steps, store);
+        return this.written(store).text;
+    }
+
+    /**
+     * The steps as {@link text} writes them, and whether they write a moment in a time zone by name, so the store's
+     * write floor is raised before the plan is carried out (see writeLayoutRaising, RAISES_FLOOR).
+     */
+    written(store: SharedStore): WrittenLayout {
+        return writeLayoutRaising(this.steps, store);
     }
 
     /** The shapes the steps name, as they are bound: each `{labels, key}`, in the order the plan numbers them. */

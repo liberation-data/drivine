@@ -12,7 +12,9 @@ import {
     readLayoutOf,
     tagsHeldBy,
     writeLayout,
-    writeProps
+    writeLayoutRaising,
+    writeProps,
+    writtenAnswer
 } from '@/cypher/ValueLayout';
 
 /**
@@ -281,6 +283,70 @@ describe('writeLayout', () => {
             '{"m":{"$$numberDouble":"NaN","n":{"$numberDouble":"2.0"}}}'
         );
         expect(writeLayout({ m: { $numberDouble: 'NaN' } }, 'postgres')).toEqual('{"m":{"$$numberDouble":"NaN"}}');
+    });
+});
+
+/**
+ * A write the module answers with a trailing `raisesFloor` (compiler 0.72.0, liberation-data/drivine-cypher-spec#255):
+ * `{"value": <text>, "raisesFloor": 1}`, for a value that holds a moment in a time zone by name on SQLite. The value's
+ * text is cut from the answer exactly, the float text as the module wrote it, and the floor it raises read, as
+ * drivine-python reads it.
+ */
+describe('a write that raises the store\'s write floor', () => {
+    const module = cypherCompilerModule();
+
+    /** Has the module answer each write with `answer`, and anything else as it does. */
+    const answering = (answer: string): void =>
+        useCypherCompiler({
+            ...module,
+            compile: (request: string) => (request.startsWith('{"write":') ? answer : module.compile(request))
+        });
+
+    afterEach(() => useCypherCompiler(module));
+
+    it('cuts the trailing raisesFloor from the value, keeping its float text exactly', () => {
+        answering('{"value":{"f":2.0,"l":[1.0E16]},"raisesFloor":1}');
+        expect(writeLayout({ f: 2.5 }, 'sqlite')).toEqual('{"f":2.0,"l":[1.0E16]}');
+        expect(writeLayoutRaising({ f: 2.5 }, 'sqlite')).toEqual({ text: '{"f":2.0,"l":[1.0E16]}', raisesFloor: true });
+    });
+
+    it('reads the value and its floor as the module 0.72.0 writes a moment in a time zone by name', () => {
+        const answer = module.compile(
+            '{"write":{"at":{"$temporal":"DATE_TIME","text":"2020-06-01T12:00+02:00[Europe/Stockholm]"},"f":2.0},"store":"sqlite"}'
+        );
+        const written = writtenAnswer(answer)!;
+        expect(written.raisesFloor).toBe(true);
+        expect(written.text).toMatch(/^\{"at":\{"\$t":"datetime",.*"z":"Europe\/Stockholm"\},"f":2\.0\}$/);
+        expect(JSON.parse(written.text).at.z).toEqual('Europe/Stockholm');
+    });
+
+    it('raises no floor for a value that holds none, nor for one whose own map has a key raisesFloor', () => {
+        expect(writtenAnswer('{"value":{"f":2.0}}')).toEqual({ text: '{"f":2.0}', raisesFloor: false });
+        expect(writtenAnswer('{"value":{"x":1,"raisesFloor":1}}')).toEqual({
+            text: '{"x":1,"raisesFloor":1}',
+            raisesFloor: false
+        });
+        expect(writtenAnswer('{"value":[2.0,"x"],"raisesFloor":0}')).toEqual({ text: '[2.0,"x"]', raisesFloor: false });
+        expect(writeLayoutRaising({ x: 1.5, raisesFloor: 1 }, 'sqlite')).toEqual({
+            text: '{"x":1.5,"raisesFloor":1}',
+            raisesFloor: false
+        });
+        expect(writtenAnswer('{"error":"no"}')).toBeUndefined();
+    });
+
+    it('raises the floor for a tag held as loaded that is of a moment in a zone by name, written back as it was', () => {
+        const zoned = { $t: 'datetime', v: '2020-06-01T12:00:00+02:00', s: 'k Europe/Stockholm', z: 'Europe/Stockholm' };
+        const offset = { $t: 'datetime', v: '2020-06-01T12:00:00+02:00', s: 'k' };
+        const held = writeLayoutRaising({ at: new HeldAsLoaded('2020-06-01T12:00:00+02:00', zoned) }, 'sqlite');
+        expect(held).toEqual({ text: `{"at":${jsonText(zoned)}}`, raisesFloor: true });
+        expect(
+            writeLayoutRaising({ at: new HeldAsLoaded('2020-06-01T12:00:00+02:00', offset) }, 'sqlite').raisesFloor
+        ).toBe(false);
+    });
+
+    it('refuses a value that would raise the floor of a store with none, never writing it without', () => {
+        answering('{"value":{"f":2.0},"raisesFloor":1}');
+        expect(() => writeLayout({ f: 2.5 }, 'postgres')).toThrow(/time zone by name/);
     });
 });
 

@@ -6,7 +6,9 @@ import { ResultMapper } from '@/mapper/ResultMapper';
 import { CursorSpecification } from '@/cursor/CursorSpecification';
 import { StatementLogger } from '@/logger/StatementLogger';
 import { DrivineLogger } from '@/logger';
-import { ensuringGraph, JSON_ROWS, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
+import { DATABASE_FILE, ensuringGraph, JSON_ROWS, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
+import { RAISES_FLOOR, raisesFloor } from '@/backend/sql/WritePlan';
+import { storeStatements } from '@/backend/StoreStatements';
 import { SqliteSpecCompiler } from '@/connection/sqlite/SqliteSpecCompiler';
 import { SqliteCursor } from '@/connection/sqlite/SqliteCursor';
 import { readVectorIndexes, searchesVectors } from '@/backend/sqlite/SqliteVectorIndexes';
@@ -19,7 +21,7 @@ import {
     waitingOutLocks
 } from '@/connection/sqlite/SqliteDriver';
 import type { SearchCatchUp } from '@/backend/GraphStatement';
-import { compiledSpecification } from '@/cypher/CompiledSpecification';
+import { CompiledSpecification, compiledSpecification } from '@/cypher/CompiledSpecification';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
 import { readLayout, readLayoutAfter } from '@/cypher/ValueLayout';
@@ -63,6 +65,8 @@ export class SqliteConnection implements Connection {
     private readonly cursors: SqliteCursor<any>[] = [];
     /** The failure of the open transaction's statement that SQLite rolled the transaction back for, if it did. */
     private endedBy?: Error;
+    /** The store whose write floor the open transaction raised, counted raised only once it commits (see raisedFloor). */
+    private floorRaising?: string;
 
     /**
      * @param busyTimeoutMillis how long a statement waits for a locked file before it is turned away
@@ -93,6 +97,9 @@ export class SqliteConnection implements Connection {
         const given = spec.finalizedCopy('SQL');
         const cypher = given.statement.language === 'CYPHER' ? await this.compiled(given) : undefined;
         const finalizedSpec = cypher ?? given;
+        if (raisesFloor(finalizedSpec.statement.text)) {
+            await this.raisedFloor();
+        }
         const ensuring = ensuringGraph(finalizedSpec.statement.text);
         if (ensuring) {
             await this.waitingOutLocks(() => ensure(this.db, ensuring, this.inTransaction));
@@ -117,6 +124,9 @@ export class SqliteConnection implements Connection {
     async openCursor<T>(spec: CursorSpecification<T>): Promise<SqliteCursor<T>> {
         this.refuseEnded();
         const finalizedSpec = spec.finalizedCopy('SQL');
+        if (raisesFloor(finalizedSpec.statement.text)) {
+            await this.raisedFloor();
+        }
         // A cursor's statement isn't run by `searched`, which catches a side table up first: a full-text search that would
         // read its FTS5 table is opened as the plan that reads no part of it, and a vector search as it is, each as a search
         // that can't catch up is run, slower but never stale.
@@ -217,17 +227,20 @@ export class SqliteConnection implements Connection {
         const vectors = searchesVectors(spec.statement.text)
             ? await this.waitingOutLocks(() => readVectorIndexes(this.db, new SqliteGraph(this.graph).catalog))
             : undefined;
-        const compiled = compiledSpecification(
+        const cypher: CompiledSpecification<T> = compiledSpecification(
             spec,
             new SharedCypherCompiler('sqlite', {
                 name: this.graph,
                 vectorIndexes: vectors?.indexes,
                 vectorTables: vectors?.tables
             })
-        ).spec;
+        );
+        const compiled = cypher.spec;
+        // One that may write a moment in a time zone by name raises the store's write floor first (see raisedFloor).
+        const marks = cypher.raisesFloor ? `${JSON_ROWS}\n${RAISES_FLOOR}` : JSON_ROWS;
         return Object.freeze(
             new QuerySpecification<T>()
-                .withStatement({ text: `${JSON_ROWS}\n${compiled.statement.text}`, language: 'SQL' })
+                .withStatement({ text: `${marks}\n${compiled.statement.text}`, language: 'SQL' })
                 .skip(compiled._skip)
                 .limit(compiled._limit)
                 .bind(compiled.parameters)
@@ -251,7 +264,65 @@ export class SqliteConnection implements Connection {
         if (this.lockedAt !== undefined && failure !== undefined) {
             this.endedBy = failure instanceof Error ? failure : new Error(String(failure));
         }
+        if (this.floorRaising !== undefined) {
+            // Raised only where its transaction committed: one rolled back, or ended another way, leaves no floor, and
+            // it is raised again.
+            if (ending === 'committed' && failure === undefined) {
+                floorsRaised.add(this.floorRaising);
+            }
+            this.floorRaising = undefined;
+        }
         this.warnOfLongLock(ending);
+    }
+
+    /**
+     * Raises the store's write floor, its `raiseFloor` statements (StoreStatements), before a statement that opens with
+     * RAISES_FLOOR: a save or compiled Cypher that may write a moment in a time zone by name, which an earlier Drivine
+     * would write back at its offset, its zone lost. The floor's triggers call `drivine_writes_1()`, which Drivine
+     * registers on each connection and an earlier one doesn't, so an earlier client is refused its updates and keeps its
+     * reads (the spec's README, "Values in the store", liberation-data/drivine-cypher-spec#255).
+     *
+     * Once for each store, its file and graph, in each process, and counted raised only once the transaction it ran in
+     * commits: inside a transaction it is raised in it, ahead of the statement, and a rollback leaves no floor; outside
+     * one, in a transaction of its own, committed before the statement runs.
+     */
+    private async raisedFloor(): Promise<void> {
+        const store = this.floorStore();
+        if (floorsRaised.has(store) || this.floorRaising === store) {
+            return;
+        }
+        const statements = storeStatements('sqlite', this.graph).raiseFloor;
+        if (!statements?.length) {
+            throw new DrivineError(
+                `The statement writes a moment in a time zone by name, and the shared module wrote no statements ` +
+                    `that raise the SQLite store's write floor for it.`
+            );
+        }
+        const raise = (): void => statements.forEach((it) => this.db.exec(it));
+        if (this.inTransaction) {
+            this.guarded(raise);
+            this.floorRaising = store;
+            return;
+        }
+        await this.startTransaction();
+        try {
+            this.guarded(raise);
+            this.floorRaising = store;
+            await this.commitTransaction();
+        } catch (e) {
+            await this.rollbackTransaction().catch(() => undefined);
+            throw e;
+        }
+    }
+
+    /**
+     * The store a write floor is raised on, as floorsRaised keys it: the file the connection has open and the graph, in
+     * any case, as SQLite reads a table's name; a database in memory or a temporary one by the connection's own database,
+     * as no other opens it.
+     */
+    private floorStore(): string {
+        const file = String(Object.values(this.db.prepare(DATABASE_FILE).get() ?? {})[0] ?? '');
+        return `${file === '' ? unnamedStore(this.db) : `file:${file}`}\u0000${this.graph.toLowerCase()}`;
     }
 
     /**
@@ -429,6 +500,22 @@ export class SqliteConnection implements Connection {
         this.db.exec('ROLLBACK');
         return false;
     }
+}
+
+/** The stores whose write floor this process raised, and saw committed: see SqliteConnection's raisedFloor. */
+const floorsRaised = new Set<string>();
+
+/** A name for each database in memory or temporary database a floor is raised on, which no file names. */
+const unnamedStores = new WeakMap<SqliteDatabase, string>();
+
+/** The name of `db`, a database in memory or a temporary one, for floorsRaised: its own, for as long as it is open. */
+function unnamedStore(db: SqliteDatabase): string {
+    let name = unnamedStores.get(db);
+    if (name === undefined) {
+        name = `unnamed:${randomHex(8)}`;
+        unnamedStores.set(db, name);
+    }
+    return name;
 }
 
 /** The savepoint a search that reads an index's side table runs under in a caller's transaction (see searched). */
