@@ -23,6 +23,7 @@ import { compiledSpecification } from '@/cypher/CompiledSpecification';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
 import { readLayout, readLayoutAfter } from '@/cypher/ValueLayout';
+import { DrivineError } from '@/DrivineError';
 
 /** How long a transaction may hold the file's write lock before its end is warned of: drivine4j's five seconds. */
 export const LONG_LOCK_MILLIS = 5_000;
@@ -45,14 +46,23 @@ export const LONG_LOCK_MILLIS = 5_000;
  *   refuseCompiledCypherOn); plain SQL runs all the same.
  * - A search that reads an index's side table, a full-text index's FTS5 table or a vector index's packed embeddings,
  *   catches the table up first, its check, catch-up and read in one snapshot (see searched); a cursor reads without it.
+ * - A transaction SQLite rolls back itself, as it does on a full disk, an I/O error or a trigger's `RAISE(ROLLBACK)`, is
+ *   over: each statement after it, and the commit, is refused, until it is rolled back (see guarded). Run on, they would
+ *   each be committed at once, in autocommit, and the rollback would undo none of them (#1019).
+ * - The connection's account of its transaction is SQLite's own: after each begin, commit, rollback and release,
+ *   whatever its outcome, and each statement, SQLite is asked whether it is in a transaction (see synced). A commit
+ *   that fails with SQLite still in the transaction, as a deferred foreign key left unsatisfied does, leaves it open to
+ *   be rolled back, and a connection is never given back inside a transaction (#1020).
  */
 export class SqliteConnection implements Connection {
     private readonly logger = new DrivineLogger(SqliteConnection.name);
     private readonly id = randomHex(4);
-    /** When the open transaction took the write lock, or undefined outside one. */
+    /** When the open transaction took the write lock, or undefined where SQLite is in none (see synced). */
     private lockedAt?: number;
     /** The cursors opened on the connection, closed as it is given back. */
     private readonly cursors: SqliteCursor<any>[] = [];
+    /** The failure of the open transaction's statement that SQLite rolled the transaction back for, if it did. */
+    private endedBy?: Error;
 
     /**
      * @param busyTimeoutMillis how long a statement waits for a locked file before it is turned away
@@ -73,12 +83,13 @@ export class SqliteConnection implements Connection {
         return this.id;
     }
 
-    /** Whether a transaction is open on the connection. */
+    /** Whether a transaction is open on the connection, as SQLite last told it (see synced). */
     get inTransaction(): boolean {
         return this.lockedAt !== undefined;
     }
 
     async query<T>(spec: QuerySpecification<T>): Promise<any[]> {
+        this.refuseEnded();
         const given = spec.finalizedCopy('SQL');
         const cypher = given.statement.language === 'CYPHER' ? await this.compiled(given) : undefined;
         const finalizedSpec = cypher ?? given;
@@ -104,6 +115,7 @@ export class SqliteConnection implements Connection {
     }
 
     async openCursor<T>(spec: CursorSpecification<T>): Promise<SqliteCursor<T>> {
+        this.refuseEnded();
         const finalizedSpec = spec.finalizedCopy('SQL');
         // A cursor's statement isn't run by `searched`, which catches a side table up first: a full-text search that would
         // read its FTS5 table is opened as the plan that reads no part of it, and a vector search as it is, each as a search
@@ -111,67 +123,83 @@ export class SqliteConnection implements Connection {
         const compiled = new SqliteSpecCompiler(
             finalizedSpec._searchCatchUp?.without ? replanned(finalizedSpec) : finalizedSpec
         ).compile();
-        const rows = this.db.prepare(compiled.statement).iterate(...bound(compiled.parameters));
+        const rows = this.guarded(() => this.db.prepare(compiled.statement).iterate(...bound(compiled.parameters)));
         const json = compiled.statement.startsWith(JSON_ROWS);
         const cursor = new SqliteCursor<T>(
             this.sessionId(),
             finalizedSpec,
             rows,
             json ? (it) => jsonRow(it) : (it) => ({ ...it }),
-            this.resultMapper
+            this.resultMapper,
+            (next) => this.guarded(next)
         );
         this.cursors.push(cursor);
         return Promise.resolve(cursor);
     }
 
-    /** Takes the file's write lock, waiting for it where another connection holds it. */
+    /**
+     * Takes the file's write lock, waiting for it where another connection holds it. Refused where SQLite rolled the
+     * last transaction back itself, until that is rolled back.
+     */
     async startTransaction(): Promise<void> {
-        await this.waitingOutLocks(() => this.db.exec('BEGIN IMMEDIATE'));
-        this.lockedAt = Date.now();
+        await this.waitingOutLocks(() => this.db.exec('BEGIN IMMEDIATE'), 'begun');
     }
 
+    /**
+     * Commits the transaction: refused where SQLite rolled it back itself, which only a rollback ends. A commit that
+     * fails with SQLite still in the transaction leaves it open, for the rollback to end.
+     */
     async commitTransaction(): Promise<void> {
-        this.warnOfLongLock('committed');
-        this.db.exec('COMMIT');
+        this.guarded(() => this.db.exec('COMMIT'), 'committed');
         return Promise.resolve();
     }
 
     /**
      * Rolls the transaction back. One SQLite already rolled back, as it does on a full disk or an I/O error, is over:
-     * the failure that ended it is the one to give, and the connection is still given back.
+     * the failure that ended it is the one given, by the statement that failed, and this ends it here too. A rollback
+     * that fails otherwise is raised, "no transaction is active" too, while a transaction is open: something ended it
+     * that no statement of this connection's told it of. Outside one, as after a commit that failed, there is nothing
+     * open to roll back.
      */
     async rollbackTransaction(): Promise<void> {
-        this.warnOfLongLock('rolled back');
+        const ended = this.endedBy !== undefined;
+        this.endedBy = undefined;
         try {
-            this.db.exec('ROLLBACK');
+            if (!ended || this.stillInTransaction()) {
+                this.db.exec('ROLLBACK');
+            }
         } catch (e) {
-            if (!/no transaction is active/.test((e as Error).message ?? '')) {
+            if (this.lockedAt !== undefined || !/no transaction is active/.test((e as Error).message ?? '')) {
                 throw e;
             }
+        } finally {
+            // A rollback that failed with SQLite still in the transaction leaves it open, for release to roll back.
+            this.synced('rolled back');
         }
         return Promise.resolve();
     }
 
     /**
-     * Gives the connection back. A transaction still open, as one whose work failed may leave it, is rolled back first,
-     * so the file's lock goes with it. A cursor still open is closed: a statement not read to its end keeps the file as
-     * it was when the statement began, and the connection's next user would read that.
+     * Gives the connection back. A transaction SQLite still has open, as one whose work or commit failed may leave it,
+     * is rolled back first, so the file's lock goes with it; where that fails, the connection is given back as failed,
+     * to be closed, never to be used again inside it. A cursor still open is closed: a statement not read to its end
+     * keeps the file as it was when the statement began, and the connection's next user would read that.
      */
     async release(err?: Error): Promise<void> {
         if (err) {
             this.logger.warn(`Closing session with error: ${err}`);
         }
         await Promise.all(this.cursors.splice(0).map(async (it) => it.close()));
-        let failed = !!err;
-        if (this.lockedAt !== undefined) {
-            this.warnOfLongLock('released');
+        this.endedBy = undefined;
+        if (this.stillInTransaction()) {
             try {
                 this.db.exec('ROLLBACK');
             } catch {
-                failed = true;
+                // Still in the transaction: given back as failed, below.
             }
         }
-        this.handBack(this.db, failed);
+        this.synced('released');
+        this.handBack(this.db, !!err || this.lockedAt !== undefined);
         return Promise.resolve();
     }
 
@@ -208,8 +236,27 @@ export class SqliteConnection implements Connection {
     }
 
     /**
-     * Warns where the transaction ending held the write lock for longer than LONG_LOCK_MILLIS: no other writer could
-     * write meanwhile. Warned before the transaction ends, so a failure to end it still reports it.
+     * Brings the connection's account of its transaction into step with SQLite's own, as stillInTransaction reads it:
+     * run after each begin, commit, rollback and release, whatever its outcome, and after each statement (see guarded).
+     * Where SQLite is in a transaction, the connection is; where it is in none, the transaction the connection had open
+     * has ended, `ending` as it was, and its long hold of the write lock is warned of. A `failure` that ended it, as
+     * SQLite rolls a transaction back itself for a full disk, is kept, and the rest of the unit of work refused (see
+     * refuseEnded).
+     */
+    private synced(ending: string, failure?: unknown): void {
+        if (this.stillInTransaction()) {
+            this.lockedAt ??= Date.now();
+            return;
+        }
+        if (this.lockedAt !== undefined && failure !== undefined) {
+            this.endedBy = failure instanceof Error ? failure : new Error(String(failure));
+        }
+        this.warnOfLongLock(ending);
+    }
+
+    /**
+     * Warns where the transaction that ended held the write lock for longer than LONG_LOCK_MILLIS: no other writer could
+     * write meanwhile. Warned once, as SQLite's transaction ends, however it ends (see synced).
      */
     private warnOfLongLock(ended: string): void {
         if (this.lockedAt === undefined) {
@@ -258,20 +305,23 @@ export class SqliteConnection implements Connection {
         const run = (it: typeof compiled): Record<string, SqliteValue>[] =>
             this.db.prepare(it.statement).all(...bound(it.parameters));
         if (this.inTransaction || this.db.isTransaction === true) {
-            this.db.exec(`SAVEPOINT ${SEARCH_SAVEPOINT}`);
-            try {
-                const rows = this.inOneSnapshot(catchUp, run, compiled, without, false);
-                this.db.exec(`RELEASE ${SEARCH_SAVEPOINT}`);
-                return rows;
-            } catch (e) {
-                // A failure SQLite rolls the whole transaction back for, as a full disk, leaves no savepoint to undo.
-                undone(this.db, SEARCH_SAVEPOINT);
-                throw e;
-            }
+            return this.guarded(() => {
+                this.db.exec(`SAVEPOINT ${SEARCH_SAVEPOINT}`);
+                try {
+                    const rows = this.inOneSnapshot(catchUp, run, compiled, without, false);
+                    this.db.exec(`RELEASE ${SEARCH_SAVEPOINT}`);
+                    return rows;
+                } catch (e) {
+                    // A failure SQLite rolls the whole transaction back for, as a full disk, leaves no savepoint to undo.
+                    undone(this.db, SEARCH_SAVEPOINT);
+                    throw e;
+                }
+            });
         }
         // Only the read of the snapshot, or its commit, waits for a lock, which a write-ahead log seldom has it do; each
-        // try is a transaction of its own, rolled back before the next.
-        return waitingOutLocks(() => {
+        // try is a transaction of its own, rolled back before the next. One SQLite is left in, as where the rollback
+        // fails, is the connection's to roll back (see guarded).
+        return this.waitingOutLocks(() => {
             this.db.exec('BEGIN DEFERRED');
             try {
                 const rows = this.inOneSnapshot(catchUp, run, compiled, without, true);
@@ -281,7 +331,7 @@ export class SqliteConnection implements Connection {
                 rolledBack(this.db);
                 throw e;
             }
-        }, this.busyTimeoutMillis);
+        });
     }
 
     /** `searched`'s check, catch-up and search, in the transaction or savepoint it opened, its `own` or not. */
@@ -316,10 +366,68 @@ export class SqliteConnection implements Connection {
     /**
      * Runs `statement`, again after a pause while SQLite turns it away because another connection holds the file's
      * lock, until the busy timeout has passed (see waitingOutLocks). Inside a transaction the lock is this connection's,
-     * and nothing waits.
+     * and nothing waits. `ending` is as guarded's.
      */
-    private async waitingOutLocks<R>(statement: () => R): Promise<R> {
-        return this.lockedAt !== undefined ? statement() : waitingOutLocks(statement, this.busyTimeoutMillis);
+    private async waitingOutLocks<R>(statement: () => R, ending?: string): Promise<R> {
+        const run = (): R => this.guarded(statement, ending);
+        return this.lockedAt !== undefined ? run() : waitingOutLocks(run, this.busyTimeoutMillis);
+    }
+
+    /**
+     * Runs `statement`, refused where SQLite has rolled the open transaction back itself, and then brings the
+     * connection's account of its transaction into step with SQLite's (see synced). Where it fails in a transaction and
+     * SQLite is in none, SQLite rolled the transaction back for the failure, which is kept, and each statement after it,
+     * and the commit, is refused until it is rolled back. A statement that succeeds and leaves SQLite in a transaction,
+     * or out of one, as the user's own `BEGIN` or `COMMIT` does, is taken as it is.
+     *
+     * `ending` names a statement that begins or ends a transaction, after which SQLite is always asked. After any other
+     * that succeeds, SQLite is asked only where it can say at no cost (`isTransaction`): a driver that can't is asked
+     * by a `BEGIN`, too dear for every statement, and is set right at the latest as the connection is given back.
+     */
+    private guarded<R>(statement: () => R, ending?: string): R {
+        this.refuseEnded();
+        let result: R;
+        try {
+            result = statement();
+        } catch (e) {
+            this.synced(ending ?? 'ended', e);
+            throw e;
+        }
+        if (ending !== undefined || typeof this.db.isTransaction === 'boolean') {
+            this.synced(ending ?? 'ended');
+        }
+        return result;
+    }
+
+    /** Refuses a statement, or the commit, of a transaction SQLite rolled back itself, naming why it did. */
+    private refuseEnded(): void {
+        if (this.endedBy !== undefined) {
+            throw new DrivineError(
+                `The SQLite transaction was rolled back by SQLite when a statement of it failed ` +
+                    `(${this.endedBy.message}), so nothing it wrote is kept. Roll it back to end it, and run the unit ` +
+                    `of work again.`,
+                this.endedBy
+            );
+        }
+    }
+
+    /**
+     * Whether SQLite is in a transaction on the connection: node:sqlite's `isTransaction` (Node 22.16 and later), or,
+     * on a driver that can't tell, whether a `BEGIN` is refused as one inside a transaction. A `BEGIN` it takes, a
+     * deferred one that locks nothing, is rolled back at once.
+     */
+    private stillInTransaction(): boolean {
+        if (typeof this.db.isTransaction === 'boolean') {
+            return this.db.isTransaction;
+        }
+        try {
+            this.db.exec('BEGIN DEFERRED');
+        } catch {
+            // Only one inside a transaction is refused: where BEGIN failed for another reason, take it to be open.
+            return true;
+        }
+        this.db.exec('ROLLBACK');
+        return false;
     }
 }
 

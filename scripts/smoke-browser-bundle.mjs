@@ -170,6 +170,15 @@ function uses(Database, path) {
             tried(() => db.exec('ROLLBACK')),
             tried(() => db.prepare('SELECT ?').get(1, 2))
         ],
+        // Whether a transaction is open, as SqliteConnection asks after a failure: one SQLite rolled back itself, as on a
+        // trigger's RAISE(ROLLBACK), is not (#1019).
+        transaction: [
+            db.isTransaction,
+            tried(() => (db.exec('BEGIN'), db.isTransaction)),
+            tried(() => (db.exec("CREATE TEMP TRIGGER ended BEFORE INSERT ON t BEGIN SELECT RAISE(ROLLBACK, 'aborted'); END"), 'ok')),
+            tried(() => db.prepare('INSERT INTO t VALUES (5, 6)').run()),
+            db.isTransaction
+        ],
         bigInts: big.get(),
         blobs: db.prepare("SELECT x'' AS e, x'0102' AS b").get(),
         // A text is read whole: a byte-order mark it begins with, and a NUL inside it, are its characters, and bytes
@@ -231,5 +240,26 @@ if (node !== wasm) {
         process.exit(1);
     }
     db.close();
+}
+
+// A connection whose host functions are not of the compiler's version is refused as it opens, and not handed out: here
+// a compiler that needs another version than the functions registered give.
+{
+    const needed = compiler.hostVersion() + 1;
+    Drivine.useCypherCompiler({ ...compiler, hostVersion: () => needed });
+    const other = new Drivine.SqliteConnectionProvider('page', Drivine.DatabaseType.SQLITE, 'versions.db');
+    const refused = await other.connect().then(
+        () => 'handed out',
+        (e) => e.message
+    );
+    Drivine.useCypherCompiler(compiler);
+    const expected = `SQLite's drivine_ functions are version ${needed - 1}, the compiler needs ${needed}:`;
+    if (!refused.startsWith(expected)) {
+        console.error(`The browser bundle's connection of other host functions was ${refused}, not refused.`);
+        process.exit(1);
+    }
+    const connection = await other.connect();
+    await connection.release();
+    await other.end();
 }
 console.log('The browser bundle runs compiled Cypher on SQLite wasm, with no Node globals.');

@@ -470,6 +470,12 @@ the graph into it again.
   committed.
 - A save or a delete outside a transaction that finds the file locked is run again, as one turned away as contended is
   on the other stores.
+- A transaction SQLite rolls back itself, as it does on a full disk, an I/O error, running out of memory or a trigger's
+  `RAISE(ROLLBACK, …)`, is over: each statement after it, and the commit, is refused, naming the failure, until it is
+  rolled back. A unit of work that catches the failure and goes on fails, and keeps none of its writes.
+- A commit that fails with SQLite still in the transaction, as one a deferred foreign key left unsatisfied refuses, leaves
+  it open to be rolled back, as a unit of work does. A connection is never given back to the pool inside a transaction:
+  release rolls back one still open, and closes a connection whose rollback fails.
 - Each statement Drivine writes applies whole or not at all: a save is a call of `drivine_write`, a function each
   connection registers, which carries out the save's steps under a savepoint.
 - Node's driver is synchronous, so a connection that finds the file locked waits for it by trying again after a pause,
@@ -490,10 +496,13 @@ Notes:
   as that property, as text, as on Postgres. One whose name begins with `$`, ``n.`$k` ``, is read as it is held, under
   `$$k`. SQLite's own `->>` reads `true` as `1` and a number as a number.
 - Each connection registers the functions Drivine's statements call, by drivine4j's names: `drivine_write`,
-  `drivine_delete`, `drivine_lower_copies`, `drivine_epoch` (a moment as nanoseconds since the epoch), `drivine_lower`
+  `drivine_delete`, `drivine_lower_copies`, `drivine_lower`
   (the shared compiler's, lowering as Neo4j's `toLower()` does), `drivine_similarity` and `drivine_vector_pack` (the
   shared compiler's too, scoring a vector search as the graph engines do, and packing an embedding as a vector index
-  holds it), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls.
+  holds it), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls. It then checks once that
+  `drivine_host_version()` gives the shared compiler's version, and refuses a connection where it gives another or is
+  missing, naming both versions: its functions are then not the ones compiled SQL calls. A page given no compiler (see
+  `useCypherCompiler`) checks nothing.
 - A range index or a uniqueness constraint is a partial index, for the nodes of the label, over the property's class
   and key as store layout 2 holds it (a temporal value's kind and sort key, any other value as `->>` reads it), so a
   value is equal only to one of its kind.

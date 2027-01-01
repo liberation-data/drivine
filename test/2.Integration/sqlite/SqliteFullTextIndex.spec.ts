@@ -317,6 +317,8 @@ describe('a SQLite full-text index (liberation-data/drivine-cypher-spec#834)', (
             expect(recorded.ran('ROLLBACK TO drivine_fts_catch_up')).toBe(true);
             expect(recorded.statements.filter((it) => it.includes('drivine:json')).pop()).not.toContain(fts5);
             expect(connection.db.isTransaction).toBe(false);
+            // The search's own transaction is over, and the connection knows it: it is in none.
+            expect(connection.inTransaction).toBe(false);
         } finally {
             recorded.restore();
             await holder.rollbackTransaction();
@@ -579,6 +581,8 @@ describe('a SQLite full-text index (liberation-data/drivine-cypher-spec#834)', (
         try {
             await expect(searchOn(connection, 'dunnart')).rejects.toThrow(/database is locked/);
             expect(connection.db.isTransaction).toBe(false);
+            // The rest of the caller's transaction is refused, not run in autocommit (#1019).
+            await expect(searchOn(connection, 'dunnart')).rejects.toThrow(/rolled back by SQLite/);
         } finally {
             await connection.rollbackTransaction();
             recorded.restore();
