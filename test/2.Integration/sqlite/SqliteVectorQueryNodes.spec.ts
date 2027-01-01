@@ -19,7 +19,7 @@ import {
     VectorIndex,
     vectorIndex
 } from '@liberation-data/drivine';
-import { CypherStep, loadSpec, runsOn, sqlParametersFor, trimIndent } from '../../cypher/CypherSpec';
+import { runVectorSpec, VectorSpecRun, vectorSpecGraph } from '../support/VectorSpec';
 
 jest.setTimeout(60_000);
 
@@ -308,89 +308,12 @@ describe('db.index.vector.queryNodes compiled on SQLite (#980)', () => {
      * queued and caught up.
      */
     describe("the Cypher spec's vector.yaml", () => {
-        const spec = loadSpec('vector.yaml');
         let g: Graph;
 
         beforeAll(async () => {
             g = graph();
-            for (const index of spec.indexes ?? []) {
-                const similarity = String(index.options?.similarity ?? 'COSINE').toLowerCase();
-                await g.pm.execute(
-                    new QuerySpecification({
-                        text:
-                            `CREATE VECTOR INDEX ${index.name} FOR (n:${index.label}) ON n.${index.properties[0]} OPTIONS ` +
-                            `{indexConfig: {\`vector.dimensions\`: ${index.options?.dimensions}, ` +
-                            `\`vector.similarity_function\`: '${similarity}'}}`,
-                        language: 'CYPHER'
-                    })
-                );
-            }
-            await g.cypher(trimIndent(spec.graph!));
+            await vectorSpecGraph(g.pm);
         });
-
-        const heldOnSql = (step: CypherStep): boolean =>
-            ((step as any).today ?? []).some(
-                (it: any) => it.stores?.some((s: string) => s === 'sql' || s === 'sqlite')
-            );
-
-        /** `actual` alike `expected`: each number within 1e-6, all else equal. */
-        const numeric = (value: any): boolean => typeof value === 'number' || typeof value === 'bigint';
-        const alike = (actual: any, expected: any): boolean => {
-            if (numeric(expected)) {
-                return numeric(actual) && Math.abs(Number(actual) - Number(expected)) <= TOLERANCE;
-            }
-            if (Array.isArray(expected)) {
-                return (
-                    Array.isArray(actual) &&
-                    actual.length === expected.length &&
-                    expected.every((it, i) => alike(actual[i], it))
-                );
-            }
-            if (expected !== null && typeof expected === 'object') {
-                return alikeMaps(actual, expected);
-            }
-            return actual === expected;
-        };
-        const alikeMaps = (actual: any, expected: Record<string, any>): boolean =>
-            actual !== null &&
-            typeof actual === 'object' &&
-            Object.keys(actual).sort().join() === Object.keys(expected).sort().join() &&
-            Object.keys(expected).every((key) => alike(actual[key], expected[key]));
-
-        /** Each run of consecutive rows whose last column is the same number, sorted by the rest, so it compares in any order. */
-        const tiesSorted = (rows: any[]): any[] => {
-            const score = (row: any) => (Array.isArray(row) ? Number(row[row.length - 1]) : NaN);
-            const out: any[] = [];
-            let run: any[] = [];
-            const flush = () => {
-                out.push(
-                    ...run.sort((a, b) =>
-                        JSON.stringify(a.slice(0, -1), replacer).localeCompare(JSON.stringify(b.slice(0, -1), replacer))
-                    )
-                );
-                run = [];
-            };
-            for (const row of rows) {
-                if (run.length && !(Math.abs(score(run[0]) - score(row)) <= TOLERANCE)) {
-                    flush();
-                }
-                if (Number.isNaN(score(row))) {
-                    flush();
-                    out.push(row);
-                } else {
-                    run.push(row);
-                }
-            }
-            flush();
-            return out;
-        };
-
-        const gives = (rows: any[], step: CypherStep): boolean =>
-            alike(tiesSorted(rows), tiesSorted((step as any).rows));
-
-        const steps = spec.cases.flatMap((cypherCase) =>
-            cypherCase.steps.map((step, i) => [`${cypherCase.name}, step ${i + 1}`, step] as const)
-        );
 
         it.each([
             ['queued', false],
@@ -409,44 +332,10 @@ describe('db.index.vector.queryNodes compiled on SQLite (#980)', () => {
                 const queued = Number((await g.sql(`SELECT COUNT(*) AS n FROM ${table}_q`))[0].n);
                 expect([table, queued > 0]).toEqual([table, !caughtUp]);
             }
-            let compared = 0;
-            let failed = 0;
-            let held = 0;
-            for (const [where, step] of steps) {
-                if (!runsOn(step, 'sqlite')) {
-                    continue;
-                }
-                const run = g.cypher(step.cypher, sqlParametersFor(step.parameters ?? {}));
-                if ((step as any).error === true) {
-                    await expect(run.then(() => where)).rejects.toThrow();
-                    failed++;
-                } else if (heldOnSql(step)) {
-                    const rows = await run.catch(() => undefined);
-                    if (rows && gives(rows, step)) {
-                        throw new Error(
-                            `${where} is held on SQL stores by the spec's \`today\`, and passes on SQLite.`
-                        );
-                    }
-                    held++;
-                } else {
-                    const rows = await run;
-                    if (!gives(rows, step)) {
-                        throw new Error(
-                            `${where}: ${JSON.stringify(rows, replacer)}, not ${JSON.stringify(
-                                (step as any).rows,
-                                replacer
-                            )}`
-                        );
-                    }
-                    compared++;
-                }
-            }
+            const { compared, failed, held }: VectorSpecRun = await runVectorSpec('sqlite', async (text, parameters) =>
+                g.cypher(text, parameters)
+            );
             expect([compared > 15, failed > 5, held > 10]).toEqual([true, true, true]);
         });
     });
 });
-
-/** JSON of a value that may hold a bigint. */
-function replacer(_: string, value: any): any {
-    return typeof value === 'bigint' ? value.toString() : value;
-}
