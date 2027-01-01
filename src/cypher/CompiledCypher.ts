@@ -25,7 +25,7 @@ export interface CompiledCypher {
     nonFinite: boolean;
     /**
      * Whether it writes and may make a moment in a time zone by name, so the store's write floor is raised before it
-     * runs, once for each store in each process (the module's `raisesFloor`, on SQLite alone,
+     * runs, in its transaction, before every such statement (the module's `raisesFloor`, on SQLite alone,
      * liberation-data/drivine-cypher-spec#255; see RAISES_FLOOR).
      */
     raisesFloor?: boolean;

@@ -309,6 +309,91 @@ describe('the write floor of a SQLite store', () => {
         await provider.end();
     });
 
+    it("leaves no floor and no transaction where a zoned write's own transaction fails at its begin, statement or commit", async () => {
+        const { file, provider }: Store = store();
+        await on(provider, async (it) => it.query(cypher('CREATE (:Ready)')));
+        outside(file, (db) => {
+            db.exec(
+                `CREATE TRIGGER floor_refuse BEFORE INSERT ON floor_node WHEN instr(NEW.labels, '"Refused"') > 0 ` +
+                    `BEGIN SELECT RAISE(ABORT, 'refused'); END`
+            );
+            db.exec(
+                `CREATE TRIGGER floor_abort BEFORE INSERT ON floor_node WHEN instr(NEW.labels, '"Abort"') > 0 ` +
+                    `BEGIN SELECT RAISE(ROLLBACK, 'aborted'); END`
+            );
+        });
+        const zonedAs = (label: string): QuerySpecification<any> =>
+            cypher(`CREATE (n:${label} {d: datetime('2020-06-01T12:00[Europe/Stockholm]')})`);
+        await on(provider, async (it) => {
+            // The statement fails, SQLite still in the transaction, and it is rolled back.
+            await expect(it.query(zonedAs('Refused'))).rejects.toThrow(/refused/);
+            expect(it.inTransaction).toBe(false);
+            // The statement fails, SQLite rolling the transaction back itself: the next statement isn't refused for it.
+            await expect(it.query(zonedAs('Abort'))).rejects.toThrow(/aborted/);
+            expect(it.inTransaction).toBe(false);
+            // The commit fails.
+            const exec = it.db.exec.bind(it.db);
+            const failing = jest.spyOn(it.db, 'exec').mockImplementation((sql: string) => {
+                if (sql === 'COMMIT') {
+                    throw new Error('commit refused');
+                }
+                exec(sql);
+            });
+            try {
+                await expect(it.query(cypher(ZONED))).rejects.toThrow(/commit refused/);
+            } finally {
+                failing.mockRestore();
+            }
+            expect(it.inTransaction).toBe(false);
+            expect(floor(file)).toEqual([]);
+            expect(zoned(file)).toBe(0);
+        });
+        // The begin is turned away, another connection holding the file's write lock past the busy timeout.
+        const busy = new SqliteConnectionProvider('floor', DatabaseType.SQLITE, file, {
+            graph: 'floor',
+            busyTimeoutMillis: 50
+        });
+        await on(busy, async (it) => {
+            const holder = openSqlite(file);
+            try {
+                holder.exec('BEGIN IMMEDIATE');
+                await expect(it.query(cypher(ZONED))).rejects.toThrow(/locked|busy/i);
+                expect(it.inTransaction).toBe(false);
+                holder.exec('ROLLBACK');
+            } finally {
+                holder.close();
+            }
+        });
+        expect(floor(file)).toEqual([]);
+        await on(provider, async (it) => it.query(cypher(ZONED)));
+        expect(floor(file)).toEqual(FLOOR);
+        await busy.end();
+        await provider.end();
+    });
+
+    it('is raised in the open transaction before a cursor in it, and committed before a cursor outside one that is never read', async () => {
+        const { file, provider }: Store = store();
+        await on(provider, async (it) => {
+            await it.startTransaction();
+            const write: BoundWrite = zonedSave('t1', TAG);
+            expect(
+                await raising(it, async () =>
+                    it.openCursor<any>(new CursorSpecification<any>(write.text).bind(write.bindings))
+                )
+            ).toBe(true);
+            await it.rollbackTransaction();
+        });
+        expect(floor(file)).toEqual([]);
+        await on(provider, async (it) => {
+            const write: BoundWrite = zonedSave('n1', TAG);
+            await it.openCursor<any>(new CursorSpecification<any>(write.text).bind(write.bindings));
+            expect(it.inTransaction).toBe(false);
+            expect(floor(file)).toEqual(FLOOR);
+        });
+        expect(zoned(file)).toBe(0);
+        await provider.end();
+    });
+
     it('is raised in each database in memory, which no file names and no other connection opens', async () => {
         for (let each = 0; each < 2; each++) {
             const provider = providerOf(':memory:');
