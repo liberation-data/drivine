@@ -285,6 +285,26 @@ describe('the write floor of a SQLite store', () => {
         await provider.end();
     });
 
+    it('refuses a zoned write, leaving no transaction, where the module wrote no statements that raise the floor', async () => {
+        const file = path.join(folder, `floor-${made++}.db`);
+        const provider = providerOf(file, 'nofloor');
+        const statements = storeStatements('sqlite', 'nofloor');
+        const raise = statements.raiseFloor;
+        statements.raiseFloor = undefined;
+        try {
+            await on(provider, async (it) => {
+                await expect(it.query(cypher(ZONED))).rejects.toThrow(
+                    'The statement writes a moment in a time zone by name, and the shared module wrote no statements ' +
+                        "that raise the SQLite store's write floor for it."
+                );
+                expect(it.inTransaction).toBe(false);
+            });
+        } finally {
+            statements.raiseFloor = raise;
+        }
+        await provider.end();
+    });
+
     it('leaves no floor and no transaction where raising it fails partway, and is raised by the next statement', async () => {
         const { file, provider }: Store = store();
         await on(provider, async (it) => {
