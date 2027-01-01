@@ -8,6 +8,7 @@ import { LowerCopies } from '@/model/LowerCopies';
 import type { SqliteDatabase, SqliteValue } from '@/connection/sqlite/SqliteDriver';
 import { SqlitePatterns } from '@/connection/sqlite/SqlitePatterns';
 import { registerCypherFunctions, SqliteCypherFunctionNames } from '@/connection/sqlite/SqliteCypherFunctions';
+import { checkHostVersion } from '@/connection/sqlite/SqliteHostFunctions';
 
 /**
  * The functions Drivine registers on each connection to a SQLite store, which its statements call, by drivine4j's
@@ -16,8 +17,7 @@ import { registerCypherFunctions, SqliteCypherFunctionNames } from '@/connection
  * - `drivine_write(graph, plan, shapes, mark, returns, patched_if)` carries out a plan of steps (see SqlitePlanWriter);
  * - `drivine_delete(graph, nids)` deletes the nodes a statement selected, and counts them;
  * - `drivine_lower_copies(graph, label, property, batch)` fills in the lowercased copies of a property;
- * - `drivine_regexp_count(text, expression)` counts a regular expression's matches;
- * - `drivine_epoch(text)` reads a moment as nanoseconds since the epoch, so moments compare exactly.
+ * - `drivine_regexp_count(text, expression)` counts a regular expression's matches.
  *
  * Compiled Cypher calls the rest, by the names {@link SqliteCypherFunctionNames} gives (`CYPHER`, `FAIL` …), and the
  * shared compiler's own, `regexp` (SQLite's `REGEXP`), `drivine_lower` and `drivine_upper` among them: see
@@ -37,10 +37,12 @@ export const SqliteFunctions = {
     REGEXP_COUNT: 'drivine_regexp_count',
     LOWER: 'drivine_lower',
     UPPER: 'drivine_upper',
-    EPOCH: 'drivine_epoch',
     ...SqliteCypherFunctionNames,
 
-    /** Registers every function on `db`, for the statements run on it. */
+    /**
+     * Registers every function on `db`, for the statements run on it, and checks the host functions are of the version
+     * the compiler's SQL calls (see checkHostVersion), as drivine4j's `SqliteFunctions.register` does.
+     */
     register(db: SqliteDatabase): void {
         const statements = new SqliteStatements(db);
         const patterns = new SqlitePatterns();
@@ -73,10 +75,8 @@ export const SqliteFunctions = {
             }
             return BigInt(String(text).match(patterns.of(String(expression), 'g'))?.length ?? 0);
         });
-        db.function(SqliteFunctions.EPOCH, { deterministic: true }, (text) =>
-            text == null ? null : epoch(String(text).trim())
-        );
         registerCypherFunctions(db);
+        checkHostVersion(db);
     }
 };
 
@@ -157,66 +157,4 @@ function lowerCopies(
         ].join('\n'),
         batch
     );
-}
-
-/**
- * A moment as Java's ISO parsers read one: `T` and `Z` in either case, a fraction after a point alone, and an offset,
- * if any, of hours alone or with minutes and seconds, ending its text.
- */
-const ZONED =
-    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{0,9}))?)?(Z|[+-]\d{2}(?::\d{2}(?::\d{2})?)?)?$/i;
-
-/**
- * `drivine_epoch(text)`: the moment the text names, as nanoseconds since the epoch, an integer; null for text that names
- * no moment. A moment with an offset or `Z` is the instant it is; a date-time with none is read as if at UTC, so two of
- * them compare as their clocks do. SQLite's own `unixepoch(…, 'subsec')` keeps milliseconds, and a clock can give more.
- */
-function epoch(text: string): bigint | null {
-    const match = ZONED.exec(text);
-    if (!match) {
-        return null;
-    }
-    const [, year, month, day, hour, minute, second = '0', fraction = '', zone] = match;
-    const [y, mo, d, h, mi, s] = [year, month, day, hour, minute, second].map(Number);
-    // Set field by field, not by Date.UTC, which reads a year below 100 as one of the 1900s, which an integer holds.
-    const date = new Date(0);
-    date.setUTCFullYear(y, mo - 1, d);
-    // A day or a time that is not on the clock, as 30 February or 24:00, names no moment, as in Java's reading.
-    if (date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d || h > 23 || mi > 59 || s > 59) {
-        return null;
-    }
-    const offset = offsetSeconds(zone);
-    if (offset === null) {
-        return null;
-    }
-    date.setUTCHours(h, mi, s, 0);
-    const seconds = BigInt(date.getTime() / 1000) - BigInt(offset);
-    const whole = seconds * BigInt(1_000_000_000);
-    const nanos = whole + BigInt(fraction.padEnd(9, '0'));
-    // An integer of nanoseconds holds the moments from 1677 to 2262, as drivine4j's: none outside them. Its whole
-    // seconds must fit before the fraction is added, as in Java's multiplyExact: none before 1677-09-21T00:12:44Z.
-    return whole >= MIN_INTEGER && nanos <= MAX_INTEGER ? nanos : null;
-}
-
-/** The least and the greatest integer SQLite holds. */
-const MIN_INTEGER = BigInt('-9223372036854775808');
-const MAX_INTEGER = BigInt('9223372036854775807');
-
-/** The largest offset Java takes, ±18:00. */
-const MAX_OFFSET_SECONDS = 18 * 3600;
-
-/**
- * The seconds a moment's offset, `Z` or `±hh[:mm[:ss]]`, is ahead of UTC: none where it gives none, and null for one
- * Java refuses, past ±18:00 or with minutes or seconds over 59.
- */
-function offsetSeconds(zone: string | undefined): number | null {
-    if (!zone || zone.toUpperCase() === 'Z') {
-        return 0;
-    }
-    const [h, m = 0, sec = 0] = zone.slice(1).split(':').map(Number);
-    const seconds = h * 3600 + m * 60 + sec;
-    if (m > 59 || sec > 59 || seconds > MAX_OFFSET_SECONDS) {
-        return null;
-    }
-    return zone.startsWith('-') ? -seconds : seconds;
 }

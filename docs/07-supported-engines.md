@@ -209,9 +209,20 @@ Notes:
 - A vector index is a table of embeddings beside the nodes, kept in step by a trigger, with an Oracle vector index over
   it by neighbour partitions. The table holds the embeddings of the index's size; a node written with another size is
   left out, not refused. `loadNearest`, which the shared compiler plans, is approximate through it. With no index made,
-  or one of another size than the vector's, it measures every node of the label whose embedding is of the vector's
-  size, and is exact. By cosine it leaves out an embedding of all zeros, which has no cosine, as Neo4j's cosine index
-  leaves one out, through the index or not; by Euclidean it measures one as any other.
+  or one of another size than the vector's, it measures every node of the label whose embedding is of the vector's size,
+  and is exact. By cosine it leaves out an embedding of all zeros, which has no cosine, as Neo4j's cosine index leaves
+  one out, through the index or not; by Euclidean it measures one as any other. Compiled Cypher's `CALL
+  db.index.vector.queryNodes(name, k, vector)` finds the index by its name or an alias in the catalog, such as the name
+  Neo4j's `CREATE VECTOR INDEX` gave it, read for each statement that calls it, on the statement's connection; a graph
+  with no catalog has no index to find. Of two records that answer to a name, a record's own name comes first, then the
+  first by name. Each SQL store reads the records raw, their details as JSON text, which Drivine reads once, by the same
+  rules on every store: a record of no similarity, or a null one, measures by cosine; a size is a whole number above
+  none, read exactly (`3`, `"3"` or `3.0`, not `3.0000000000000000001`; in a runtime whose `JSON.parse` gives its
+  reviver no source text, such as an older browser, a number is read as a double, so a size of 3 and a digit-for-digit
+  longer one are alike); a record lists one property; and its aliases are a list. A record of no such size, or whose
+  similarity Drivine doesn't know, is left out, so that index is refused as not made; of a similarity, a warning is
+  logged once. A record left out still holds its name, or unnamed its default one, so another record's alias of that
+  name doesn't answer for it.
 - A full-text index is a table of the indexed text beside the nodes, with an Oracle Text index over it. `loadMatching`
   reads words, a `"phrase"`, `+must`, `-not` and a `prefix*`, a word as on Postgres. In a phrase a `*` is text, as on
   Neo4j: `"of sou*"` is the phrase `of sou`. The index holds what has been committed, so a search doesn't see its own
@@ -358,10 +369,14 @@ Notes:
 - Index the id of each class you save: a range index or a uniqueness constraint is a partial index over the label's
   nodes, which finds a node by its id.
 - `matches` takes a Postgres regular expression, matched against the whole value.
-- A vector index is a pgvector HNSW index over the embeddings of the label's nodes of its size; `loadNearest`, which
-  the shared compiler plans, is approximate through it, and exact with no index made, or one of another size than the
+- A vector index is a pgvector HNSW index over the embeddings of the label's nodes of its size; `loadNearest`, which the
+  shared compiler plans, is approximate through it, and exact with no index made, or one of another size than the
   vector's. By cosine it leaves out an embedding of all zeros, which has no cosine, as Neo4j's cosine index leaves one
-  out; by Euclidean it measures one as any other. A full-text index is a trigram index over the text a search
+  out; by Euclidean it measures one as any other. Compiled Cypher's `CALL db.index.vector.queryNodes(name, k, vector)`
+  finds the index by its name or an alias in the catalog, by the same rules as on Oracle. It reads the record as it is,
+  so an index whose HNSW index was dropped is still found, and measures every node of the label. A graph with no catalog
+  has no index to find, and inside a transaction the read runs in a savepoint, so one that fails fails the statement
+  alone and the transaction goes on. A full-text index is a trigram index over the text a search
   reads, which narrows the search; `loadMatching` scores the same with it and without it, and reads words, a `"phrase"`,
   `+must`, `-not` and a `prefix*`. A word is a run of letters as Unicode's Alphabetic holds them (with the vowel signs
   of Indic scripts), decimal digits and underscores, as the text's `[[:alnum:]_]` reads it: `m²x` is the phrase `m x`.
@@ -461,6 +476,12 @@ the graph into it again.
   committed.
 - A save or a delete outside a transaction that finds the file locked is run again, as one turned away as contended is
   on the other stores.
+- A transaction SQLite rolls back itself, as it does on a full disk, an I/O error, running out of memory or a trigger's
+  `RAISE(ROLLBACK, …)`, is over: each statement after it, and the commit, is refused, naming the failure, until it is
+  rolled back. A unit of work that catches the failure and goes on fails, and keeps none of its writes.
+- A commit that fails with SQLite still in the transaction, as one a deferred foreign key left unsatisfied refuses, leaves
+  it open to be rolled back, as a unit of work does. A connection is never given back to the pool inside a transaction:
+  release rolls back one still open, and closes a connection whose rollback fails.
 - Each statement Drivine writes applies whole or not at all: a save is a call of `drivine_write`, a function each
   connection registers, which carries out the save's steps under a savepoint.
 - Node's driver is synchronous, so a connection that finds the file locked waits for it by trying again after a pause,
@@ -481,10 +502,13 @@ Notes:
   as that property, as text, as on Postgres. One whose name begins with `$`, ``n.`$k` ``, is read as it is held, under
   `$$k`. SQLite's own `->>` reads `true` as `1` and a number as a number.
 - Each connection registers the functions Drivine's statements call, by drivine4j's names: `drivine_write`,
-  `drivine_delete`, `drivine_lower_copies`, `drivine_epoch` (a moment as nanoseconds since the epoch), `drivine_lower`
+  `drivine_delete`, `drivine_lower_copies`, `drivine_lower`
   (the shared compiler's, lowering as Neo4j's `toLower()` does), `drivine_similarity` and `drivine_vector_pack` (the
   shared compiler's too, scoring a vector search as the graph engines do, and packing an embedding as a vector index
-  holds it), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls.
+  holds it), `drivine_regexp_count`, and `regexp`, which SQLite's `REGEXP` calls. It then checks once that
+  `drivine_host_version()` gives the shared compiler's version, and refuses a connection where it gives another or is
+  missing, naming both versions: its functions are then not the ones compiled SQL calls. A page given no compiler (see
+  `useCypherCompiler`) checks nothing.
 - A range index or a uniqueness constraint is a partial index, for the nodes of the label, over the property's class
   and key as store layout 2 holds it (a temporal value's kind and sort key, any other value as `->>` reads it), so a
   value is equal only to one of its kind.
@@ -596,7 +620,8 @@ const names = await pm.query<string>(
   so ordered are walked item by item by a function the query declares, so such a comparison is refused in a statement
   that writes and in the step of a `reduce`.
 - `CALL db.labels()` and `CALL db.relationshipTypes()` compile, alone or within a query with `YIELD`, and give each
-  label and type something has now, read from the nodes and relationships; any other procedure is refused. A parameter or a
+  label and type something has now, read from the nodes and relationships. `CALL db.index.vector.queryNodes` finds a
+  vector index by its name, as each store's vector index above says. Any other procedure is refused. A parameter or a
   variable may be named by a keyword (`$limit`, `MATCH (end)`), as in Neo4j.
 - Functions of numbers (`exp`, `log`, `sin`, `atan2`, `round` by a mode …) give the floats Neo4j gives, but where Neo4j
   gives NaN or an infinity (`log(0)`, `sqrt(-1)`, `exp(1000)`) the statement fails: JSON holds neither. A float is

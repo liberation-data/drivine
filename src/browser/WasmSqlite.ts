@@ -43,6 +43,11 @@ export class WasmSqliteDatabase implements SqliteDatabase {
         this.shared = shared;
     }
 
+    /** Whether a transaction is open on the database, as node:sqlite's `isTransaction`: SQLite isn't in autocommit. */
+    get isTransaction(): boolean {
+        return this.sqlite3.capi.sqlite3_get_autocommit(this.shared.db.pointer) === 0;
+    }
+
     prepare(sql: string): SqliteStatement {
         return new WasmSqliteStatement(this.sqlite3, this.shared.db, sql);
     }

@@ -1,12 +1,12 @@
 import type { SqliteDatabase, SqliteValue } from '@/connection/sqlite/SqliteDriver';
-import { base64, cypherCompilerModule } from '@/cypher/SharedCypherCompiler';
+import { base64, cypherCompilerModule, cypherCompilerModuleIfAny } from '@/cypher/SharedCypherCompiler';
+import { DrivineError } from '@/DrivineError';
 
 /**
  * The SQLite host functions compiled Cypher calls that the shared compiler implements itself, by SQL name and number of
  * arguments (-1, as many as its operation takes): the module's `HostFunctions.all`, which its package lists by
- * `hostFunctions()`. Each reads only its arguments. Listed here, not read from the package, so a connection registers
- * them without loading it: an application that opens a SQLite store and runs no compiled Cypher never does, unless it
- * saves or fills the copy of a `@CaseInsensitive` property, which `drivine_lower` lowers ({@link hostLower}). A unit test
+ * `hostFunctions()`. Each reads only its arguments. Listed here, not read from the package, so they are registered
+ * before it is loaded, and a page given no compiler registers them all the same (see checkHostVersion). A unit test
  * pins this list to the package's.
  */
 export const SQLITE_HOST_FUNCTIONS: Readonly<Record<string, number>> = {
@@ -59,6 +59,67 @@ export function registerHostFunctions(db: SqliteDatabase): void {
             return answered(cypherCompilerModule().hostCall(name, request));
         });
     }
+}
+
+/** The statement that reads the version of the host functions registered on a connection: one row, one whole number. */
+export const HOST_VERSION_SQL = 'SELECT drivine_host_version()';
+
+/**
+ * Checks the host functions registered on `db` are those the compiled SQL calls: that `drivine_host_version()` gives the
+ * module's `hostVersion()`, as drivine4j's `SqliteHostFunction.check` does, once on each connection, as its functions
+ * are registered (the spec's host.yaml, `drivine_host_version`). Throws a DrivineError where it gives another version,
+ * or where SQLite has no such function: then the functions are not the ones the compiled SQL calls, and the connection
+ * is not handed out.
+ *
+ * It loads the module, as the first connection to a store that is there already does to judge its layout. In a page
+ * given no compiler (see useCypherCompiler) there is none to check against and nothing is checked: plain SQL runs, and
+ * each host function fails its statement, as it calls the module.
+ */
+export function checkHostVersion(db: SqliteDatabase): void {
+    const module = cypherCompilerModuleIfAny();
+    if (module === undefined) {
+        return;
+    }
+    const problem = hostVersionProblem(reportedHostVersion(db), module.hostVersion());
+    if (problem !== undefined) {
+        throw new DrivineError(problem);
+    }
+}
+
+/** What `drivine_host_version()` gives on `db`, or undefined where SQLite has no such function, or it gives null. */
+function reportedHostVersion(db: SqliteDatabase): number | undefined {
+    let value: SqliteValue | undefined;
+    try {
+        const statement = db.prepare(HOST_VERSION_SQL);
+        statement.setReturnArrays(true);
+        value = (statement.get() as unknown as SqliteValue[] | undefined)?.[0];
+    } catch (e) {
+        if (/no such function/.test((e as Error).message)) {
+            return undefined;
+        }
+        throw e;
+    }
+    return value === null || value === undefined ? undefined : Number(value);
+}
+
+/**
+ * What the check throws with, worded as the module's `HostCheck.problem`, which drivine4j throws, or undefined where
+ * `reported` is `needed`. `reported` is undefined where SQLite has no `drivine_host_version()`.
+ */
+export function hostVersionProblem(reported: number | undefined, needed: number): string | undefined {
+    if (reported === needed) {
+        return undefined;
+    }
+    const meaning =
+        "they are not the functions the compiler's SQL calls, so the connection is refused: register the module's " +
+        'host functions (SqliteFunctions.register), and no others of their names over them.';
+    if (reported === undefined) {
+        return (
+            `SQLite has no drivine_host_version(): its drivine_ functions are older than version ${needed}, the ` +
+            `compiler's, or not registered: ${meaning}`
+        );
+    }
+    return `SQLite's drivine_ functions are version ${reported}, the compiler needs ${needed}: ${meaning}`;
 }
 
 /**
