@@ -52,7 +52,7 @@ export interface SharedGraph {
      * The graph's vector indexes, as its catalog records them, which `db.index.vector.queryNodes` finds by name: a SQL
      * store keeps no index a statement can name, so the module refuses one it isn't given, as Neo4j refuses an index that
      * doesn't exist (its README, "Vector search in the module"). Given only for a statement that may search one (see
-     * SqliteVectorIndexes), so every other request is as it was.
+     * VectorIndexes), so every other request is as it was.
      */
     vectorIndexes?: ReadonlyArray<GraphVectorIndex>;
     /**
