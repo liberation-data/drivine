@@ -1840,6 +1840,12 @@ tables:
       - "CREATE INDEX IF NOT EXISTS drivine_node_store ON drivine_node (nid) WHERE instr(labels, '\"DrivineStore\"') > 0"
       - "CREATE INDEX IF NOT EXISTS drivine_node_marker ON drivine_node (nid) WHERE instr(labels, '\"_DrivineSchema\"') > 0"
     indexesMade: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND lower(name) IN ('drivine_node_store', 'drivine_node_marker')"
+    raiseFloor:
+      - "CREATE TABLE IF NOT EXISTS drivine_floor (writes INTEGER NOT NULL)"
+      - "INSERT INTO drivine_floor (writes) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM drivine_floor)"
+      - "UPDATE drivine_floor SET writes = 1 WHERE writes < 1"
+      - "CREATE TRIGGER IF NOT EXISTS drivine_floor_nu BEFORE UPDATE ON drivine_node BEGIN SELECT drivine_writes_1(); END"
+      - "CREATE TRIGGER IF NOT EXISTS drivine_floor_eu BEFORE UPDATE ON drivine_edge BEGIN SELECT drivine_writes_1(); END"
 generated:
   # The digests of what each marker of a generated function stands for (GeneratedFunctions; see README.md, The store
   # layout), the Postgres DDL's digest at each PostgresDdl.VERSION, and each Oracle function's version comment.

@@ -497,7 +497,7 @@ table:
     - form: "coalesce(n.age, 0) * 2 > $a"
       parameters: {"a": 60}
       rows: [["p1", "p2", "p3"], ["p4", "p5"], ["p1", "p2", "p3", "p5"], ["p1", "p2", "p3"]]
-      digests: {"postgres": ["25ab9c20cdf1d67a", "f892f0a6fc038544", "ca1f700fb48ed7ed", "4559e070eac19801"], "oracle": ["96db5e6d78217f22", "ede1364ff7cf4673", "8329d716aeecf741", "767087275f63ddf5"], "sqlite": ["03d39a0e71356d7c", "8cf3270c617fbec3", "3e4273e59a49fee5", "235b1b2ed4adeeb7"]}
+      digests: {"postgres": ["dff5365dc4a5e520", "4ca2ad099e42502c", "196f49e0cba1c225", "f9269baee03638a8"], "oracle": ["f1a00527dce91a4a", "1b1e4e40c41927c9", "155f634c11b9031e", "59bc339d2c9d34a1"], "sqlite": ["3e44a51a95941fff", "66a69bec778aafba", "751eca6dd5f7dfbf", "1727cbed0dd0e5e5"]}
     - form: "CASE WHEN n.age IS NULL THEN 'none' ELSE 'some' END = $w"
       parameters: {"w": "none"}
       rows: [["p4", "p5"], ["p1", "p2", "p3"], ["p4", "p5"], []]
@@ -505,15 +505,15 @@ table:
     - form: "n.age / 2 + 1 > $a"
       parameters: {"a": 20}
       rows: [["p2"], ["p1", "p3"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["29b5c69412ed0c26", "e676620da27a2be8", "cd2ecedb2808aa81", "401e698bbcada5ca"], "oracle": ["be5d9a27286c40bb", "4dcd5a963d8fdff2", "42ab32699b12b5aa", "68f5a7b712e30b94"], "sqlite": ["d31cf1ff4e065a42", "88cbe55bf8c515dd", "71080aa3cc7ff7cc", "971ba85c7f2fc9fa"]}
+      digests: {"postgres": ["333917cb2a6d244d", "1ac4694e46411320", "15605bac0359fc4e", "96f3c7bc089649b8"], "oracle": ["ccd0de91af9e73b8", "9a1c43873b6449c6", "8764f44278770f66", "4212562746a403e0"], "sqlite": ["d31cf1ff4e065a42", "88cbe55bf8c515dd", "71080aa3cc7ff7cc", "971ba85c7f2fc9fa"]}
     - form: "abs(n.age - 50) < $a"
       parameters: {"a": 20}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
-      digests: {"postgres": ["92b0e7b922ff85c3", "7b301790cf69776f", "e8ef96413e435095", "f697e4c2ef63547b"], "oracle": ["02a8415cd4337e1e", "a1f41ff4e2cc6569", "b3b2fd926703f881", "325bee3083fdfe37"], "sqlite": ["09b71e231445b773", "c1aa25c326d6f238", "ad14596cc0119a46", "d8aa4df6fecf4e6a"]}
+      digests: {"postgres": ["21294b0c3dece612", "476f5716096e8506", "f6a0a4e6af24f026", "6989a7dae68997ad"], "oracle": ["be5b270f7be071ae", "41b2e87372be89d9", "5bf971f19ab00326", "67513e8c0636493d"], "sqlite": ["e6e5fc851c8eb4a1", "0d2969653b3da04b", "f3fbcdf47c85a9ac", "2e013f0e1d1bda6b"]}
     - form: "toString(n.age) = $s"
       parameters: {"s": "36"}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["a2d223d7afdd854d", "a6d1447787431d8b", "7160bf3f0af4a0d7", "09570f30aef002e1"], "oracle": ["177200346b673295", "dcc29db6b16c1a78", "7e44cc0cfe84298e", "9225c65f7701060f"], "sqlite": ["c8f4137f9cad7f0a", "b4d5f86dfae6617e", "f18ebe2f3a4d0e1d", "5113479244085715"]}
+      digests: {"postgres": ["8bc0f0e1abff70f2", "61393aca88e1406b", "6e9a1534e43c3ded", "5cc754005f522214"], "oracle": ["177200346b673295", "dcc29db6b16c1a78", "7e44cc0cfe84298e", "9225c65f7701060f"], "sqlite": ["912c2df6a9603e86", "3806bed7972b0350", "1a0f34a5beb584f7", "d3fc86c808bd9fa8"]}
     - form: "size(n.tags) = $c"
       parameters: {"c": 1}
       rows: [["p2"], ["p1", "p4"], ["p2", "p5"], ["p2"]]
@@ -525,7 +525,7 @@ table:
     - form: "toInteger(n.age) = $i AND toFloat(n.age) = $x"
       parameters: {"i": 36, "x": 36.0}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
-      digests: {"postgres": ["8e7ec6e8b9e81633", "96ad62323bac13c1", "24f317fc0ea8f1e2", "d44c1ef37a9ff31e"], "oracle": ["284d5f27ccb268e6", "df9748d87e5f33c9", "4b35ab5ac515bf9a", "4611d6eb1bbea829"], "sqlite": ["8ebf78f7d450f9e3", "7d6c8f4319c753ed", "e61bccfd9c8108b6", "6b6d40a9e71c1a46"]}
+      digests: {"postgres": ["48f7ed3be3e6f8fb", "e80575b71d2af7a5", "08970ca7c11f7594", "481db8048a7cec1d"], "oracle": ["190a89e1827bc3bf", "53ab1834a8ad9e08", "5a5e29add0e8fee2", "2375e84414d35d5f"], "sqlite": ["c76788828e4728db", "0c8f60453789965d", "a805d3bb0ac2d34d", "a2c6533202e43cf8"]}
     - form: "n.name = $p XOR n.age > $a"
       parameters: {"p": "Ada", "a": 50}
       rows: [["p1", "p2"], ["p3"], ["p1", "p2", "p5"], ["p1", "p2"]]
@@ -533,7 +533,7 @@ table:
     - form: "n.born.year > $y"
       parameters: {"y": 1900}
       rows: [["p2", "p4"], ["p1", "p3"], ["p2", "p4", "p5"], ["p2"]]
-      digests: {"postgres": ["0594bebdf3822864", "192166c9c7079fc8", "e27e70f9c111cc8d", "bd0ab4fc13d5bb1d"], "oracle": ["9818c65a9167c922", "439a44a14c2a285d", "14efaeafae8a0630", "fb8d68fff2692886"], "sqlite": ["d0b0109e10e86ba5", "222612afa470a886", "fc4bb488c741f54c", "37caa7d2542d3266"]}
+      digests: {"postgres": ["0594bebdf3822864", "192166c9c7079fc8", "e27e70f9c111cc8d", "bd0ab4fc13d5bb1d"], "oracle": ["9818c65a9167c922", "439a44a14c2a285d", "14efaeafae8a0630", "fb8d68fff2692886"], "sqlite": ["0588420e83f1b086", "aed6ddda9f5d2fb7", "48a24f287793ba74", "c32bb3381bd2226d"]}
     - form: "n.born < $d"
       parameters: {"d": {"$temporal": "DATE", "text": "1900-01-01"}}
       rows: [["p1"], ["p2"], ["p1", "p5"], ["p1"]]
@@ -541,11 +541,11 @@ table:
     - form: "exp(n.age - n.age) = $one"
       parameters: {"one": 1.0}
       rows: [["p1", "p2", "p3"], [], ["p1", "p2", "p3", "p5"], ["p1", "p2", "p3"]]
-      digests: {"postgres": ["6865fef385bf0055", "91d68be08b6925e0", "667e1b500a9855d4", "f227283a1f72b490"], "oracle": ["968a4da1aa379d22", "c1b72349702ff24c", "a79f9c8d26c6d192", "ca9f913ed7fc8aa9"], "sqlite": ["82cfb95cae9ad740", "b965dea435809328", "7c402391b2e59845", "e80fb1f057fb9c78"]}
+      digests: {"postgres": ["9ffa87bb70b1c3fc", "1b811574ac43b2ee", "a4496fef9d9b16ce", "5ae1af004666786e"], "oracle": ["2a24eb0dc09e2ff5", "e8f9d34dae3a03a3", "547f9d68037b07ca", "05a5cae72f8c83fd"], "sqlite": ["d0059e05571bbf69", "e1109d4f8b730cee", "3c72f0837fcb84d5", "a184ad359df5172d"]}
     - form: "-n.age < $a"
       parameters: {"a": -40}
       rows: [["p2"], ["p1", "p3"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["6b97f29f0eeee628", "09ab2325bc7a97c0", "10d96e3d19faa0ec", "3458c591f836da43"], "oracle": ["b367adff28e753d4", "bf3deb9596233c0e", "76ad0f1871ba2b38", "d95153ea1581823d"], "sqlite": ["5f59164133867f4c", "826a04967b941fa8", "2ccc28d63d15b33a", "a5190efa53bd4b3d"]}
+      digests: {"postgres": ["d9bfc268ed2f3b6e", "747e2d87e4a233a9", "6d6e2d051fdbe23b", "aecb1831b1b31262"], "oracle": ["545a5f4161e3c7a7", "dddb5acbdf23e5b2", "e75f9250996a1352", "8cfdbd5c4f8933fd"], "sqlite": ["30a4bc970ed3ee2f", "c21221baf872882c", "5483e2d4f38347dc", "e49572e021da9504"]}
     - form: "n.name <= $p"
       parameters: {"p": "B"}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]
@@ -584,15 +584,15 @@ table:
     - form: "floor(-n.age / 7) = $f"
       parameters: {"f": -5}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["ce15d5973193e2f8", "8ad275dcdc5fb4e1", "3b3e4fc98cc1b20a", "e0970c18053e7057"], "oracle": ["535d13fe5f2d40bb", "7ec3f66c74f80bb1", "1de37544c750b6f5", "d9f0c0354ce5bbdb"], "sqlite": ["4fdb9bd90279577d", "f694e5d650269592", "bee559b49feb59ee", "e55e1eaf75072576"]}
+      digests: {"postgres": ["bcb87f3024fa0265", "7570555e4cd28333", "e1a7ad29b8892104", "eac04428afa0c068"], "oracle": ["b07b913a8fc9ccec", "49df2651257b055e", "35384c72e444e03b", "889c13afd709c770"], "sqlite": ["1dcfc8a95f2e90bc", "166f85bc93423520", "905a2e16e6c5d97d", "34813e2e67312598"]}
     - form: "exp(-n.age) < $e"
       parameters: {"e": 1.0e-20}
       rows: [["p2"], ["p1", "p3"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["d6d7c1b808b85970", "20ffbdab61d43e46", "2b9f8c47684aed98", "7de0df3ca0a9e43e"], "oracle": ["186f8dc7ae228eb9", "388f3fae908cfa33", "1098fe9ebf8280b3", "369b30cde562efe9"], "sqlite": ["1a6fca5bdc5e5ff0", "c33805a60882fa40", "c257e9cab48e09e8", "86f19e0f34203aac"]}
+      digests: {"postgres": ["4f1811aa996253e9", "de05d2cd4d4444cf", "2aa55d73eb71f28b", "c78f1cabb3370f30"], "oracle": ["a91db1324318836c", "c97883e12151fd2b", "21039870314b7c80", "8d0ef4ae614d4b80"], "sqlite": ["13fb4f8162024d53", "2a8e399af2403238", "fca665f9b7bfa669", "1a01ec2ffbdb6ca6"]}
     - form: "n.seen.epochMillis / 1000.0 > $s"
       parameters: {"s": 0}
       rows: [["p2", "p3"], ["p1"], ["p2", "p3", "p5"], ["p2", "p3"]]
-      digests: {"postgres": ["4beae589be322191", "b9f15853ce3998ee", "ae89859feec5d005", "8b18e9a57748187d"], "oracle": ["91dd2ecdff742c26", "213c168ff8252d79", "795730909e35f750", "7c5c3e35574ef258"], "sqlite": ["d1cb90c7d7b41c40", "1ae9135fe1009518", "608dba58505b98d9", "59e400ec285b9853"]}
+      digests: {"postgres": ["4beae589be322191", "b9f15853ce3998ee", "ae89859feec5d005", "8b18e9a57748187d"], "oracle": ["91dd2ecdff742c26", "213c168ff8252d79", "795730909e35f750", "7c5c3e35574ef258"], "sqlite": ["2b4cf69d82fb1fba", "965e031251954763", "015be3f8b517919d", "c3ef6deb4327a617"]}
     - form: "n.age >= $a"
       parameters: {"a": 36}
       rows: [["p1", "p2", "p3"], [], ["p1", "p2", "p3", "p5"], ["p1", "p2", "p3"]]
@@ -658,10 +658,10 @@ table:
       digests: {"postgres": ["6961a50147212ddd", "3f0a5555bebd2335"], "oracle": ["9cf6aade45c0245f", "d1355851a9385470"], "sqlite": ["69cefd4ee00e8b15", "431c56601a20fbb3"]}
     - value: "n.age * -1"
       rows: [["p2", "p1", "p3", "p4", "p5"], ["p4", "p5", "p1", "p3", "p2"]]
-      digests: {"postgres": ["eb0b6c24d5a26e75", "d08662338268b88b"], "oracle": ["f66057af815ad48d", "b12d12f1ed0b4d46"], "sqlite": ["b6c99d41fb426e00", "f81ede9516fa8708"]}
+      digests: {"postgres": ["2b6303bf22feb83c", "dc3bdb7e0f9f9823"], "oracle": ["7d1ef45d9a954057", "e799357fb4df1d1c"], "sqlite": ["3d304ef77afd7e36", "3f69243e989807f8"]}
     - value: "n.seen.epochMillis / 1000.0"
       rows: [["p1", "p2", "p3", "p4", "p5"], ["p4", "p5", "p3", "p2", "p1"]]
-      digests: {"postgres": ["670fdeb87cb49f78", "930a36f78036c23c"], "oracle": ["c2802b15b20521d3", "296fcf2cceffee6b"], "sqlite": ["b48e060940457ffb", "addb1f3d57408fcd"]}
+      digests: {"postgres": ["670fdeb87cb49f78", "930a36f78036c23c"], "oracle": ["c2802b15b20521d3", "296fcf2cceffee6b"], "sqlite": ["56db76a3602270ae", "563218c386c501a8"]}
     - value: "n.bio"
       rows: [["p1", "p2", "p3", "p4", "p5"], ["p3", "p4", "p5", "p2", "p1"]]
       digests: {"postgres": ["7312d6e6a26a5256", "6f30a717d7713ae9"], "oracle": ["67782e2ec931bf3a", "1eded9758022face"], "sqlite": ["4b0a2d8f891e8b60", "d55857a0441bc7a9"]}
