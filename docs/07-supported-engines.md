@@ -73,7 +73,7 @@ DATABASE_PASSWORD=secret
 DATABASE_DEFAULT_GRAPH_PATH=drivine   # names the property graph and its tables; this is the default
 ```
 
-The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 114
+The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 112
 characters. In code, it is `defaultGraphPath` on the connection's properties, or on the builder:
 `DatabaseRegistry.getInstance().builder().withProperties(properties).defaultGraphPath('tenant_a').register('TENANT_A')`.
 Two databases over one Oracle service, each naming its own graph, keep apart: each manager reads, writes and indexes
@@ -208,8 +208,21 @@ Notes:
   to a simple group; the shared compiler refuses any other, with why.
 - A vector index is a table of embeddings beside the nodes, kept in step by a trigger, with an Oracle vector index over
   it by neighbour partitions. The table holds the embeddings of the index's size; a node written with another size is
-  left out, not refused. `loadNearest` is approximate through it. With no index made, or one of another size than the
-  vector's, it measures every node of the label whose embedding is of the vector's size, and is exact.
+  left out, not refused. `loadNearest`, which the shared compiler plans, is approximate through it. With no index made,
+  or one of another size than the vector's, it measures every node of the label whose embedding is of the vector's size,
+  and is exact. By cosine it leaves out an embedding of all zeros, which has no cosine, as Neo4j's cosine index leaves
+  one out, through the index or not; by Euclidean it measures one as any other. Compiled Cypher's `CALL
+  db.index.vector.queryNodes(name, k, vector)` finds the index by its name or an alias in the catalog, such as the name
+  Neo4j's `CREATE VECTOR INDEX` gave it, read for each statement that calls it, on the statement's connection; a graph
+  with no catalog has no index to find. Of two records that answer to a name, a record's own name comes first, then the
+  first by name. Each SQL store reads the records raw, their details as JSON text, which Drivine reads once, by the same
+  rules on every store: a record of no similarity, or a null one, measures by cosine; a size is a whole number above
+  none, read exactly (`3`, `"3"` or `3.0`, not `3.0000000000000000001`; in a runtime whose `JSON.parse` gives its
+  reviver no source text, such as an older browser, a number is read as a double, so a size of 3 and a digit-for-digit
+  longer one are alike); a record lists one property; and its aliases are a list. A record of no such size, or whose
+  similarity Drivine doesn't know, is left out, so that index is refused as not made; of a similarity, a warning is
+  logged once. A record left out still holds its name, or unnamed its default one, so another record's alias of that
+  name doesn't answer for it.
 - A full-text index is a table of the indexed text beside the nodes, with an Oracle Text index over it. `loadMatching`
   reads words, a `"phrase"`, `+must`, `-not` and a `prefix*`, a word as on Postgres. In a phrase a `*` is text, as on
   Neo4j: `"of sou*"` is the phrase `of sou`. The index holds what has been committed, so a search doesn't see its own
@@ -256,7 +269,7 @@ DATABASE_PASSWORD=secret
 DATABASE_DEFAULT_GRAPH_PATH=drivine   # names the graph's tables; this is the default
 ```
 
-The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 49
+The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 47
 characters; Postgres folds it to lower case. The tables are made on the first connection, when they are not there, as on
 Oracle, whichever manager is first: a database you connect to through Drivine gets the graph's tables, even if you send
 it only plain SQL. A user who may only read connects to a graph that is already there and up to date. A graph an
@@ -356,8 +369,14 @@ Notes:
 - Index the id of each class you save: a range index or a uniqueness constraint is a partial index over the label's
   nodes, which finds a node by its id.
 - `matches` takes a Postgres regular expression, matched against the whole value.
-- A vector index is a pgvector HNSW index over the embeddings of the label's nodes of its size; `loadNearest` is
-  approximate through it, and exact with no index made. A full-text index is a trigram index over the text a search
+- A vector index is a pgvector HNSW index over the embeddings of the label's nodes of its size; `loadNearest`, which the
+  shared compiler plans, is approximate through it, and exact with no index made, or one of another size than the
+  vector's. By cosine it leaves out an embedding of all zeros, which has no cosine, as Neo4j's cosine index leaves one
+  out; by Euclidean it measures one as any other. Compiled Cypher's `CALL db.index.vector.queryNodes(name, k, vector)`
+  finds the index by its name or an alias in the catalog, by the same rules as on Oracle. It reads the record as it is,
+  so an index whose HNSW index was dropped is still found, and measures every node of the label. A graph with no catalog
+  has no index to find, and inside a transaction the read runs in a savepoint, so one that fails fails the statement
+  alone and the transaction goes on. A full-text index is a trigram index over the text a search
   reads, which narrows the search; `loadMatching` scores the same with it and without it, and reads words, a `"phrase"`,
   `+must`, `-not` and a `prefix*`. A word is a run of letters as Unicode's Alphabetic holds them (with the vowel signs
   of Indic scripts), decimal digits and underscores, as the text's `[[:alnum:]_]` reads it: `m²x` is the phrase `m x`.
@@ -619,7 +638,8 @@ const names = await pm.query<string>(
   so ordered are walked item by item by a function the query declares, so such a comparison is refused in a statement
   that writes and in the step of a `reduce`.
 - `CALL db.labels()` and `CALL db.relationshipTypes()` compile, alone or within a query with `YIELD`, and give each
-  label and type something has now, read from the nodes and relationships; any other procedure is refused. A parameter or a
+  label and type something has now, read from the nodes and relationships. `CALL db.index.vector.queryNodes` finds a
+  vector index by its name, as each store's vector index above says. Any other procedure is refused. A parameter or a
   variable may be named by a keyword (`$limit`, `MATCH (end)`), as in Neo4j.
 - Functions of numbers (`exp`, `log`, `sin`, `atan2`, `round` by a mode …) give the floats Neo4j gives, but where Neo4j
   gives NaN or an infinity (`log(0)`, `sqrt(-1)`, `exp(1000)`) the statement fails: JSON holds neither. A float is

@@ -19,6 +19,8 @@ import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedPropertie
 import { DrivineError } from '@/DrivineError';
 import { StoredFunctionCalls } from '@/backend/GraphStatement';
 import { readLayoutAfter, readLayoutOf } from '@/cypher/ValueLayout';
+import { OracleGraph } from '@/backend/oracle/OracleGraph';
+import { readOracleVectorIndexes, searchesVectors } from '@/backend/sql/VectorIndexes';
 
 /** Of each flag of the graph's stored functions but failure's, whether a statement may be compiled with it. */
 interface StoredCallable {
@@ -144,12 +146,32 @@ export class OracleConnection implements Connection {
      * {@link OracleStoredFunctions}. A refusal as a row reaches it calls the graph's `<graph>_fail`, so Oracle fails with
      * `ORA-20419` and the compiler's message rather than `ORA-01722` (drivine-cypher-spec#400), where the session may
      * call it.
+     *
+     * A statement that may search a vector index by name, `db.index.vector.queryNodes`, is compiled knowing the graph's
+     * vector indexes, read from its catalog on this connection as they are now, uncached; a query that fails on Oracle
+     * rolls back only itself, so a transaction open here goes on after the read (see readOracleVectorIndexes). Any other
+     * statement reads nothing.
      */
     private async compiled<T>(given: QuerySpecification<T>): Promise<CompiledSpecification<T>> {
         // Read once, for both compiles: an iterator in them gives its items only once (#662).
         const parameters = cypherParameters(given);
         const indexedProperties = await OracleIndexedProperties.of(this.connection, this.database, this.graph);
-        const compiler = new SharedCypherCompiler('oracle', { name: this.graph, indexedProperties, failStored: true });
+        const vectorIndexes = searchesVectors(given.statement.text)
+            ? (
+                  await readOracleVectorIndexes(
+                      async (sql, binds) =>
+                          (await this.connection.execute<Record<string, any>>(sql, binds, EXECUTE_OPTIONS)).rows ?? [],
+                      this.graph,
+                      new OracleGraph(this.graph).catalog
+                  )
+              ).indexes
+            : undefined;
+        const compiler = new SharedCypherCompiler('oracle', {
+            name: this.graph,
+            indexedProperties,
+            failStored: true,
+            vectorIndexes
+        });
         const compiled = compiledSpecification(given, compiler, parameters);
         const { nullsEqual, era, temporalArithmetic, casing }: StoredCallable = await this.storedCallable(compiler);
         // Asked once at most, and only of a statement that calls it.
@@ -168,7 +190,8 @@ export class OracleConnection implements Connection {
                 eraStored: era,
                 temporalArithmeticStored: temporalArithmetic,
                 casingStored: casing,
-                failStored
+                failStored,
+                vectorIndexes
             });
             return [recompiler, compiledSpecification(given, recompiler, parameters)];
         };

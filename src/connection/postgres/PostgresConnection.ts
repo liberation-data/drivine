@@ -15,6 +15,8 @@ import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
 import { missingStoreFunction } from '@/connection/StoreLayout';
 import { failed } from '@/connection/FailChannel';
 import { PostgresStoredFunctions } from '@/backend/postgres/PostgresStoredFunctions';
+import { PostgresGraph } from '@/backend/postgres/PostgresGraph';
+import { readPostgresVectorIndexes, searchesVectors, VectorIndexes } from '@/backend/sql/VectorIndexes';
 
 const PgCursor = require('pg-cursor');
 
@@ -23,6 +25,9 @@ export class PostgresConnection implements Connection {
 
     /** Whether {@link release} closes the session for good rather than giving it back to the pool: see {@link buildingIndex}. */
     private evicting = false;
+
+    /** Whether a transaction {@link startTransaction} began is open: a read of the catalog then runs in a savepoint. */
+    private inTransaction = false;
 
     /**
      * @param graph the graph a Cypher statement is compiled against: its tables are `<graph>_node` and `<graph>_edge`
@@ -59,13 +64,16 @@ export class PostgresConnection implements Connection {
 
     async startTransaction(): Promise<void> {
         await this.client.query(`BEGIN`);
+        this.inTransaction = true;
     }
 
     async commitTransaction(): Promise<void> {
+        this.inTransaction = false;
         await this.client.query(`COMMIT`);
     }
 
     async rollbackTransaction(): Promise<void> {
+        this.inTransaction = false;
         await this.client.query(`ROLLBACK`);
     }
 
@@ -96,18 +104,42 @@ export class PostgresConnection implements Connection {
      * which fails with the compiler's message alone (drivine-cypher-spec#400), where the statement has one and the store
      * keeps the function: asked only of such a statement, which is compiled again to cast the message to a number, as
      * before, where it doesn't. See {@link PostgresStoredFunctions}.
+     *
+     * A statement that may search a vector index by name, `db.index.vector.queryNodes`, is compiled knowing the graph's
+     * vector indexes, read from its catalog on this connection as they are now (see {@link vectorIndexes}); any other
+     * reads nothing.
      */
     private async compiled<T>(given: QuerySpecification<T>): Promise<CompiledSpecification<T>> {
         // Read once, for both compiles: an iterator in them gives its items only once (#662).
         const parameters = cypherParameters(given);
         const listTextStored = this.listTextStored;
-        const compiler = new SharedCypherCompiler('postgres', { name: this.graph, failStored: true, listTextStored });
+        const vectorIndexes = searchesVectors(given.statement.text) ? (await this.vectorIndexes()).indexes : undefined;
+        const compiler = new SharedCypherCompiler('postgres', {
+            name: this.graph,
+            failStored: true,
+            listTextStored,
+            vectorIndexes
+        });
         const compiled = compiledSpecification(given, compiler, parameters);
         if (!compiler.callsStoredFail || (await PostgresStoredFunctions.fail(this.client, this.graph))) {
             return compiled;
         }
-        const again = new SharedCypherCompiler('postgres', { name: this.graph, listTextStored });
+        const again = new SharedCypherCompiler('postgres', { name: this.graph, listTextStored, vectorIndexes });
         return compiledSpecification(given, again, parameters);
+    }
+
+    /**
+     * The graph's vector indexes as its catalog records them now, read on this connection, so inside a transaction the
+     * read sees what it wrote; in a savepoint there, so a read that fails fails the statement alone and the transaction
+     * goes on (see readPostgresVectorIndexes).
+     */
+    private async vectorIndexes(): Promise<VectorIndexes> {
+        return readPostgresVectorIndexes(
+            async (sql, parameters) => (await this.client.query(sql, parameters)).rows,
+            this.graph,
+            new PostgresGraph(this.graph).catalog,
+            this.inTransaction
+        );
     }
 
     private async run<T>(

@@ -12,7 +12,7 @@ export { DEFAULT_GRAPH, sqlText };
  */
 export class OracleGraph extends SqlGraph {
     constructor(name: string = DEFAULT_GRAPH) {
-        super(name, 'Oracle', 128);
+        super(name, 'oracle', 128);
     }
 
     /**

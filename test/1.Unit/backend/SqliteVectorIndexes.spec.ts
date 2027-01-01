@@ -14,6 +14,8 @@ import { SqliteFunctions } from '@/connection/sqlite/SqliteFunctions';
 import { PostgresResultMapper } from '@/connection/postgres/PostgresResultMapper';
 import { cypherCompilerModule, SharedCypherCompiler, useCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { QuerySpecification } from '@/query/QuerySpecification';
+import { DrivineLogger } from '@/logger/DrivineLogger';
+import type { CatalogValue } from '@/backend/sql/VectorIndexes';
 
 const SEARCH =
     "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score RETURN node.id, score";
@@ -43,6 +45,8 @@ async function asked(block: () => void): Promise<string[]> {
  * as drivine4j's SqliteVectorIndexes).
  */
 describe("A SQLite graph's vector indexes, for compiled queryNodes", () => {
+    afterEach(() => jest.restoreAllMocks());
+
     describe('searchesVectors', () => {
         it('is true of a statement that holds the procedure, in any case, and of no other', () => {
             expect(searchesVectors(SEARCH)).toBe(true);
@@ -56,16 +60,24 @@ describe("A SQLite graph's vector indexes, for compiled queryNodes", () => {
     });
 
     describe('vectorIndexesOf', () => {
-        const record = (overrides: Record<string, any> = {}) => ({
+        /** A record as recordOf reads it, its aliases written as their JSON text for short, and read here as its details hold them. */
+        const record = ({ aliases = '[]', ...overrides }: Record<string, any> = {}) => ({
             name: 'Chunk_embedding_vector',
             label: 'Chunk',
             property: 'embedding',
             dimensions: 3,
             similarity: 'COSINE',
-            aliases: '[]',
+            aliases: held(aliases),
             table: null,
             ...overrides
         });
+        const held = (text: string): CatalogValue => {
+            try {
+                return JSON.parse(text);
+            } catch {
+                return text;
+            }
+        };
 
         it("gives one index for the record's name and one for each alias, each with the record's side table", () => {
             expect(
@@ -272,6 +284,36 @@ describe("A SQLite graph's vector indexes, for compiled queryNodes", () => {
                 ],
                 tables: { A_e_vector: 'g_v_made', a_cos: 'g_v_made' }
             });
+        });
+
+        it("reads each record's details raw, by the rules every SQL store shares, whatever kind each value is", () => {
+            jest.spyOn(DrivineLogger.prototype, 'warn').mockImplementation(() => undefined);
+            catalog();
+            const details = [
+                ['none', '{"dimensions":3}'],
+                ['nulled', '{"dimensions":3,"similarity":null}'],
+                ['lower', '{"dimensions":3,"similarity":"cosine"}'],
+                ['listed', '{"dimensions":3,"similarity":["COSINE"]}'],
+                ['mapped', '{"dimensions":3,"similarity":{"name":"COSINE"}}'],
+                ['numbered', '{"dimensions":3,"similarity":1}'],
+                ['flagged', '{"dimensions":3,"similarity":true}'],
+                ['texted', '{"dimensions":"4","similarity":"EUCLIDEAN","aliases":["texted2"," "]}'],
+                ['half', '{"dimensions":1.5}'],
+                ['mapAliases', '{"dimensions":3,"aliases":{"m":1}}']
+            ];
+            db.exec(
+                `INSERT INTO g_schema VALUES ` +
+                    details
+                        .map(([label, it]) => `('VECTOR_INDEX', '${label}', '["e"]', NULL, NULL, '${it}')`)
+                        .join(', ')
+            );
+            expect(readVectorIndexes(db, graph.catalog, `raw${Date.now()}`).indexes).toEqual([
+                { label: 'mapAliases', property: 'e', dimensions: 3, similarity: 'COSINE' },
+                { label: 'none', property: 'e', dimensions: 3, similarity: 'COSINE' },
+                { label: 'nulled', property: 'e', dimensions: 3, similarity: 'COSINE' },
+                { label: 'texted', property: 'e', dimensions: 4, similarity: 'EUCLIDEAN' },
+                { name: 'texted2', label: 'texted', property: 'e', dimensions: 4, similarity: 'EUCLIDEAN' }
+            ]);
         });
 
         it("checks a side table as the object manager's lookup of an index does, by one expression", () => {
