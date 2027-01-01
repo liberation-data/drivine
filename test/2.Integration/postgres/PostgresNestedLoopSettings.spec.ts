@@ -1,4 +1,4 @@
-import { Connection, DatabaseRegistry, DatabaseType, QuerySpecification } from '@liberation-data/drivine';
+import { Connection, DatabaseRegistry, DatabaseType, DrivineError, QuerySpecification } from '@liberation-data/drivine';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { closeGraphEngines } from '../support/GraphEngines';
 import { sqlPersistenceManager, sqlStores } from '../support/SqlStores';
@@ -56,14 +56,16 @@ describe.each(sqlStores().filter((it) => it.type === DatabaseType.POSTGRES))(
                 }
                 await sql('SAVEPOINT cy_loop');
                 // Where it fails, it fails in the loop, with the settings off, and not before it sets them.
+                // Raised as Neo4j's division by zero (the fail channel maps Postgres's own 22012, drivine-cypher-spec#1019).
                 const failure = await connection
                     .query(new QuerySpecification({ text: cypher, language: 'CYPHER' }))
                     .then(
                         () => undefined,
-                        (e: Error) => e.message
+                        (e: DrivineError) => e
                     );
                 const failed = failure !== undefined;
-                expect([cypher, failed, failed && /division by zero/.test(failure)]).toEqual([cypher, fails, fails]);
+                const divided = failed && failure.gqlStatus === '22012' && /division by zero/.test(failure.message);
+                expect([cypher, failed, divided]).toEqual([cypher, fails, fails]);
                 if (failed) {
                     await sql('ROLLBACK TO SAVEPOINT cy_loop');
                 }

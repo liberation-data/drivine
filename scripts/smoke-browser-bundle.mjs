@@ -108,6 +108,40 @@ if (
     console.error(`The browser bundle read back ${JSON.stringify(zoned)} and floor ${JSON.stringify(floor)}.`);
     process.exit(1);
 }
+// The fail channel (liberation-data/drivine-cypher-spec#1019): a compiled statement that fails as it runs fails with
+// Neo4j's GQL status, read from the code drivine_fail's text carries, from a host function's of the module's, and from
+// the result code of a compiled write's store error, thrown inside Drivine's function: a uniqueness constraint broken
+// is 22N79>22N80 by its result code, as on node:sqlite, never by its words.
+const gql = async (statement, parameters) =>
+    manager.query(cypher(statement, parameters)).then(
+        () => 'ran',
+        (e) => [e.gqlStatus, e.gqlCauses, e.neo4jCode, e.message]
+    );
+await manager.execute(
+    new Drivine.QuerySpecification("CREATE UNIQUE INDEX movies_fail_k ON movies_node (json_extract(props, '$.k'))")
+);
+await manager.execute(cypher("CREATE (:Unique {k: 'a'})"));
+const channel = [
+    await gql('RETURN 1 / $z AS n', { z: 0 }),
+    await gql("RETURN 'a' =~ $p AS m", { p: '[' }),
+    await gql("CREATE (:Unique {k: 'a'})")
+];
+const carried = [
+    ['22012', ['22N28'], 'Neo.ClientError.Statement.ArithmeticError', '/ by zero'],
+    ['22000', ['22N11'], 'Neo.ClientError.Statement.SemanticError'],
+    ['22N79', ['22N80'], 'Neo.ClientError.Schema.ConstraintValidationFailed']
+];
+if (
+    channel.some(
+        (it, i) =>
+            !Array.isArray(it) ||
+            JSON.stringify(it.slice(0, carried[i].length)) !== JSON.stringify(carried[i])
+    )
+) {
+    console.error(`The browser bundle's failures carried ${JSON.stringify(channel)}, not ${JSON.stringify(carried)}.`);
+    process.exit(1);
+}
+
 // A failed statement closes its connection, the only one open, and the provider ends: the graph outlives them, as a
 // file does.
 const failed = await manager.query(cypher('THIS IS NOT CYPHER')).then(
@@ -145,6 +179,19 @@ function uses(Database, path) {
     const WHOLE = [0n, -1n, 2147483647n, 2147483648n, -2147483648n, -2147483649n, 9007199254740993n, -315575999999n,
         2n ** 63n - 1n, -(2n ** 63n), 2n ** 63n, -(2n ** 63n) - 1n, 2n ** 64n, 2n ** 64n + 5n, -(2n ** 70n)];
     db.function('wholeOf', {}, (i) => WHOLE[i]);
+    const thrown = Object.assign(new Error('22N38>22N03|a [SQLITE_CONSTRAINT_UNIQUE] x'), { mine: true });
+    db.function('throws', {}, () => {
+        throw thrown;
+    });
+    db.function('inserts', {}, () => (insert.run(2), 1));
+    const failure = (f) => {
+        try {
+            f();
+            return 'ran';
+        } catch (e) {
+            return { errcode: e.errcode ?? null, message: e.message, thrown: e === thrown };
+        }
+    };
     db.exec('CREATE TABLE t(a, b); INSERT INTO t VALUES (1, 2), (3, 4)');
     db.exec('CREATE TABLE huge(n); INSERT INTO huge VALUES (9007199254740993)');
     db.exec('CREATE TABLE once(k UNIQUE)');
@@ -200,6 +247,15 @@ function uses(Database, path) {
         names: Object.keys(db.prepare('SELECT 1 AS "\uFEFFk", 2 AS "a\uFEFF"').get()).map((k) => [...k].map((c) => c.codePointAt(0))),
         textArgs: db.prepare("SELECT chars(char(65279) || 'x') AS bom, chars('a' || char(0) || 'b') AS nul, chars(?) AS bound").get('\uFEFF\u0000z'),
         arity: tried(() => db.prepare('SELECT kind(1, 2)').get()),
+        // A statement's error as node:sqlite throws it: the store's own with its extended result code (UNIQUE's 2067), and
+        // a function's as the function threw it, the same error, a store error of a statement inside it among them, with
+        // its result code: never a code read from the words (the fail channel, #1019).
+        errors: [
+            failure(() => insert.run(1)),
+            failure(() => db.prepare('SELECT inserts()').get()),
+            failure(() => db.prepare('SELECT throws()').get()),
+            failure(() => db.exec('SELECT throws()'))
+        ],
         all: db.prepare('SELECT a FROM t ORDER BY a').all(),
         run: db.prepare('UPDATE t SET b = b + 1').run().changes,
         iterated: [...db.prepare('SELECT b FROM t ORDER BY b').iterate()]

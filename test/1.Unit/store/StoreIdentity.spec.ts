@@ -126,7 +126,9 @@ const neo4jStore = (
                             new Neo4jError(
                                 "ForsetiClient can't acquire EXCLUSIVE LABEL because holders of that lock are waiting for " +
                                     'ForsetiClient. Deadlock wait cycle.',
-                                'Neo.TransientError.Transaction.DeadlockDetected'
+                                'Neo.TransientError.Transaction.DeadlockDetected',
+                                '50N42',
+                                'error: general processing exception - unexpected error'
                             )
                     );
                 }
@@ -196,7 +198,9 @@ describe('Managers making the store key constraint at once', () => {
     it('should write again a stamp the constraint refuses, though its making deadlocked, for the refusal proves it is in force', async () => {
         const refused = new Neo4jError(
             "Node(0) already exists with label `DrivineStore` and property `key` = 'singleton'",
-            'Neo.ClientError.Schema.ConstraintValidationFailed'
+            'Neo.ClientError.Schema.ConstraintValidationFailed',
+            '50N42',
+            'error: general processing exception - unexpected error'
         );
         const { resolver, creates, merges }: Neo4jStore = neo4jStore(Number.MAX_SAFE_INTEGER, [refused]);
 
@@ -231,7 +235,7 @@ describe('Managers making the store key constraint at once', () => {
     });
 
     it('should not write again a stamp refused for another reason after the deadlock', async () => {
-        const refused = new Neo4jError('Invalid input', 'Neo.ClientError.Statement.SyntaxError');
+        const refused = new Neo4jError('Invalid input', 'Neo.ClientError.Statement.SyntaxError', '50N42', 'error: general processing exception - unexpected error');
         const { resolver, merges }: Neo4jStore = neo4jStore(Number.MAX_SAFE_INTEGER, [refused]);
 
         await expect(resolver.resolve()).rejects.toMatchObject({ rootCause: refused });
@@ -297,7 +301,9 @@ describe('Managers making the store key constraint at once', () => {
         // more, each run once by the schema executor (#830).
         const deadlock = new Neo4jError(
             "ForsetiClient can't acquire EXCLUSIVE LABEL: the lock its index already exists under is held. Deadlock wait cycle.",
-            'Neo.TransientError.Transaction.DeadlockDetected'
+            'Neo.TransientError.Transaction.DeadlockDetected',
+            '50N42',
+            'error: general processing exception - unexpected error'
         );
         const { resolver, creates }: Neo4jStore = neo4jStore(Number.MAX_SAFE_INTEGER, [], deadlock, false);
 
@@ -389,7 +395,7 @@ describe('Managers making the store key constraint at once', () => {
             // for contention; on FalkorDB and Memgraph, what the backend takes for it.
             const turnedAway =
                 type === DatabaseType.MEMGRAPH
-                    ? new Neo4jError(message, 'Memgraph.TransientError.MemgraphError')
+                    ? new Neo4jError(message, 'Memgraph.TransientError.MemgraphError', '50N42', 'error: general processing exception - unexpected error')
                     : new Error(message);
             let ensures = 0;
             const constraints = {
@@ -462,7 +468,7 @@ describe('Managers making the store key constraint at once', () => {
         const { resolver, creates, pauses }: Neo4jStore = neo4jStore(
             Number.MAX_SAFE_INTEGER,
             [],
-            new Neo4jError('Schema operation denied', 'Neo.ClientError.Security.Forbidden'),
+            new Neo4jError('Schema operation denied', 'Neo.ClientError.Security.Forbidden', '50N42', 'error: general processing exception - unexpected error'),
             false,
             DatabaseType.NEO4J,
             (_, shows) => (looks = shows) < 0

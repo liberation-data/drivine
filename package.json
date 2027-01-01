@@ -114,7 +114,7 @@
         "eslint-plugin-prettier": "^5.0.1",
         "jest": "^30.5.2",
         "jest-each": "^30.5.2",
-        "neo4j-driver": "^5.14.0",
+        "neo4j-driver": "^5.28.3",
         "prettier": "^3.0.3",
         "reflect-metadata": "^0.1.13",
         "supertest": "^6.3.3",

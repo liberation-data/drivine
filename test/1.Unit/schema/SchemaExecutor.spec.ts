@@ -26,7 +26,7 @@ describe('SchemaExecutor', () => {
         connect: async () =>
             Promise.resolve({
                 query: async () =>
-                    ++calls.count === 1 ? Promise.reject(new Neo4jError(code, code)) : Promise.resolve([]),
+                    ++calls.count === 1 ? Promise.reject(new Neo4jError(code, code, '50N42', 'error: general processing exception - unexpected error')) : Promise.resolve([]),
                 release: async () => Promise.resolve()
             } as unknown as Connection),
         end: async () => Promise.resolve()
@@ -148,7 +148,7 @@ describe('SchemaExecutor', () => {
         [
             'NEO4J',
             DatabaseType.NEO4J,
-            () => new Neo4jError('Deadlock wait cycle.', 'Neo.TransientError.Transaction.DeadlockDetected')
+            () => new Neo4jError('Deadlock wait cycle.', 'Neo.TransientError.Transaction.DeadlockDetected', '50N42', 'error: general processing exception - unexpected error')
         ],
         ['FALKORDB', DatabaseType.FALKORDB, () => new Error('another write is in progress')]
     ] as const)(

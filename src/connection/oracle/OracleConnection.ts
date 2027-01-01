@@ -13,6 +13,7 @@ import { CompiledRows } from '@/cypher/CompiledCypher';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
 import { missingStoreFunction } from '@/connection/StoreLayout';
+import { failed } from '@/connection/FailChannel';
 import { casingFunctions, listed, OracleStoredFunctions } from '@/backend/oracle/OracleStoredFunctions';
 import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedProperties';
 import { DrivineError } from '@/DrivineError';
@@ -265,8 +266,10 @@ export class OracleConnection implements Connection {
         } catch (e) {
             // A store made before the list's text function, toString()'s, which the session couldn't be told of by the
             // probe (a function dropped since), says what to do about it. Oracle's text's float, toFloat()'s, goes with
-            // nulls_equal's flag: where the session may not call it, the statement is compiled to call neither.
-            throw (cypher && missingStoreFunction(e, this.graph, spec)) || e;
+            // nulls_equal's flag: where the session may not call it, the statement is compiled to call neither. A compiled
+            // statement's failure that carries the fail channel's code, or is the store's own that Neo4j raises too, throws
+            // Neo4j's failure (see failed).
+            throw (cypher && (missingStoreFunction(e, this.graph, spec) || failed(e, 'oracle', spec))) || e;
         }
         new StatementLogger(this.sessionId()).log(spec, hrStart);
         const rows =

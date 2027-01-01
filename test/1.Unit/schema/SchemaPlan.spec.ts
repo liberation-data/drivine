@@ -76,7 +76,7 @@ describe('SchemaPlan', () => {
         const postgres = Object.assign(new Error('duplicate key'), { code: '23505', severity: 'ERROR' });
         const oracle = Object.assign(new Error('ORA-00001'), { errorNum: 1 });
         const sqlite = Object.assign(new Error('UNIQUE constraint failed'), { errcode: 2067 });
-        const neo4j = new Neo4jError('timed out', 'Neo.ClientError.Procedure.ProcedureTimedOut');
+        const neo4j = new Neo4jError('timed out', 'Neo.ClientError.Procedure.ProcedureTimedOut', '50N42', 'error: general processing exception - unexpected error');
         const wrapped = Object.assign(new Error('outer'), { rootCause: postgres });
         expect(causes(postgres)).toEqual([
             { sqlState: '23505', vendorCode: 0, code: null, gqlStatus: null, message: 'duplicate key' }
@@ -118,7 +118,7 @@ describe('SchemaPlan', () => {
                 ran.push(statement);
                 if (typeof statement === 'string' && statement.startsWith('CALL db.awaitIndex')) {
                     return Promise.reject(
-                        new Neo4jError('index still populating', 'Neo.ClientError.Procedure.ProcedureTimedOut')
+                        new Neo4jError('index still populating', 'Neo.ClientError.Procedure.ProcedureTimedOut', '50N42', 'error: general processing exception - unexpected error')
                     );
                 }
                 return Promise.resolve([]);

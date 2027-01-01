@@ -23,13 +23,30 @@ import { DrivineError } from '@/DrivineError';
 import { loadSpec, runsOn, specVectorIndexes, valuesFor } from '../../cypher/CypherSpec';
 import { compiledAs } from '../../CompiledAs';
 import { LOWERING } from '@/schema/LowerCopyCatalog';
+import {
+    beforeContext,
+    FAIL_CODES,
+    FAIL_CONTEXT,
+    FAIL_FORMAT,
+    FAIL_PATTERN,
+    failed,
+    FailCode,
+    FailStore,
+    NATIVE_FAILURES,
+    NOT_HELD,
+    NOT_HELD_CODE,
+    SQLITE_RESULT_CODES
+} from '@/connection/FailChannel';
+import { DatabaseError } from 'pg';
 
 /**
  * The spec's `host.yaml` (test/cypher): what Drivine's own code does with the values compiled SQL hands it, with no
  * store, as drivine4j's `HostSpecTest` runs it. Each `function` step calls one of the functions Drivine registers on
  * SQLite, on an in-memory database; each `read` step reads a column's text as a connection reads a compiled
- * statement's rows; and each `write` step writes a value as a save writes it on its store (writeLayout, the module's
- * write for the store), its refusal the error a save throws. Each case's `pairs` name store cases of the other spec files
+ * statement's rows; each `write` step writes a value as a save writes it on its store (writeLayout, the module's
+ * write for the store), its refusal the error a save throws; and each `failure` step raises a store's error as a
+ * connection raises a compiled statement's (the fail channel, FailChannel's `failed`), which the file's `failures` says
+ * how to read, and which is checked against FailChannel's own. Each case's `pairs` name store cases of the other spec files
  * whose statements rely on its steps: one of them compiles on SQLite to SQL that calls each function its steps call, one
  * compiles on each store its steps read with the `nonFinite` each read step says, and for each store its `write` steps
  * name, one runs on that store and writes. The three libraries read the same file.
@@ -67,8 +84,17 @@ const SHAPES = [
     ['read', 'value'],
     ['key', 'result'],
     ['write', 'result'],
-    ['write', 'error']
+    ['write', 'error'],
+    ['failure', 'code'],
+    ['failure', 'code', 'neo4j']
 ];
+/** A failure's keys: the store whose error it is, what raised it, and its text as the store's driver gives it. */
+const FAILURE = ['store', 'carrier', 'text'];
+/** The stores a compiled statement's failure carries the fail channel's code on. */
+const FAIL_STORES: FailStore[] = ['postgres', 'oracle', 'sqlite'];
+/** A `failures.native` entry's keys, beside its `note`, and those it may have too. */
+const NATIVE = ['store', 'error', 'code'];
+const NATIVE_OPTIONAL = ['message', 'neo4j'];
 const READ = ['store', 'nonFinite', 'column'];
 /** A write's keys: the store's left out of a step that is refused for it. */
 const WRITE = ['store', 'value'];
@@ -83,11 +109,12 @@ const TEMPORAL_CALL = /\b(?:date|localtime|time|localdatetime|datetime)\s*\(/i;
 const RUNNER_ERRORS = ['no such function', 'wrong number of arguments'];
 /**
  * The functions a library calls itself and no compiled statement does, so their steps pair nothing: drivine_host_version,
- * once on each connection, and drivine_fts_words, in a full-text index's catch-up before a search (spec#834).
+ * once on each connection, drivine_fts_words, in a full-text index's catch-up before a search (spec#834), and
+ * drivine_writes_1, which a store's write floor calls in a trigger (spec#255).
  */
-const UNPAIRED = new Set(['drivine_host_version', 'drivine_fts_words']);
+const UNPAIRED = new Set(['drivine_host_version', 'drivine_fts_words', 'drivine_writes_1']);
 /** Drivine's functions, and `regexp`, which SQLite calls, as `regexp(pattern, text)`, for its operator `text REGEXP pattern`. */
-const FUNCTION = /^(?:drivine_[a-z_]+|regexp)$/;
+const FUNCTION = /^(?:drivine_[a-z0-9_]+|regexp)$/;
 const REGEXP_OPERATOR = /\bREGEXP\b/i;
 /** SQL's quoted texts and names: a quote inside one is written twice, so splits it into two that touch, each matched here. */
 const QUOTED = /'[^']*'|"[^"]*"/g;
@@ -114,9 +141,24 @@ const HELD: Record<string, Hold[]> = {};
 const LAYOUT_2_NOTE = 'drivine4j#421 (layout 2)';
 const LAYOUT_2_ISSUE = 421;
 
-const spec: HostCase[] = parse(fs.readFileSync(path.join(__dirname, '../../cypher/host.yaml'), 'utf8'), {
+/** host.yaml's `failures`: how a host reads the code a compiled statement's failure carries, and what it raises. */
+interface Failures {
+    format: string;
+    description: string;
+    pattern: string;
+    excludes: string;
+    context: string;
+    raises: string;
+    adopters: string;
+    codes: { code: string; name: string; gqlStatus: string; causes: string[]; neo4j: string | null; meaning: string }[];
+    native: Record<string, any>[];
+}
+
+const hostFile = parse(fs.readFileSync(path.join(__dirname, '../../cypher/host.yaml'), 'utf8'), {
     intAsBigInt: true
-}).cases;
+});
+const spec: HostCase[] = hostFile.cases;
+const failures: Failures = hostFile.failures;
 
 describe("The Cypher spec's host.yaml", () => {
     describe.each(spec.map((it) => [it.name, it] as const))('%s', (_, hostCase) => {
@@ -150,6 +192,122 @@ describe("The Cypher spec's host.yaml", () => {
         expect(spec.filter((it) => it.version !== undefined).map((it) => it.name)).toEqual(['drivine_lower']);
     });
 });
+
+describe("The Cypher spec's host.yaml failures", () => {
+    it('gives the format, and a pattern and a context that compile and are FailChannel\'s, as they are', () => {
+        expect(failures.format).toEqual(FAIL_FORMAT);
+        expect(failures.pattern).toEqual(FAIL_PATTERN);
+        expect(failures.context).toEqual(FAIL_CONTEXT);
+        expect(() => new RegExp(failures.pattern, 'g')).not.toThrow();
+        expect(() => new RegExp(failures.context)).not.toThrow();
+        for (const part of ['description', 'excludes', 'raises', 'adopters'] as const) {
+            expect([part, typeof failures[part] === 'string' && failures[part].trim() !== '']).toEqual([part, true]);
+        }
+        // The context's white space is ASCII's: a no-break space or a line separator before `Where:` is none.
+        expect(beforeContext('a\u00a0Where: b')).toEqual('a\u00a0Where: b');
+        expect(beforeContext('a\u2028Where: b')).toEqual('a\u2028Where: b');
+        expect(beforeContext('a \t\n\x0B\f\rWhere: b')).toEqual('a');
+    });
+
+    it("names each code FailChannel raises, in the module's order, with its GQLSTATE, causes and Neo4j's error code", () => {
+        const shape = (it: FailCode): unknown[] => [
+            it.code,
+            it.name,
+            it.gqlStatus,
+            it.causes,
+            it.neo4j
+        ];
+        expect(failures.codes.map(shape)).toEqual(FAIL_CODES.map(shape));
+        expect(failures.codes.every((it) => it.meaning.trim() !== '')).toBe(true);
+        for (const entry of failures.codes) {
+            for (const store of FAIL_STORES) {
+                const raised = failed(new Error(`x: "${entry.code}|a message"`), store);
+                const notHeld = entry.code === NOT_HELD_CODE;
+                expect([entry.code, store, raised?.gqlStatus, raised?.gqlCauses, raised?.neo4jCode, raised?.message])
+                    .toEqual([
+                        entry.code,
+                        store,
+                        entry.gqlStatus,
+                        entry.causes,
+                        entry.neo4j,
+                        notHeld ? `${NOT_HELD}a message` : 'a message'
+                    ]);
+            }
+        }
+    });
+
+    it("maps each store's own error `native` names, entry by entry as FailChannel does, by its code, not its words", () => {
+        const native = failures.native.map((entry) => {
+            const keys = Object.keys(entry).filter((it) => it !== 'note');
+            const where = `native ${entry.error}`;
+            expect([where, NATIVE.every((it) => keys.includes(it))]).toEqual([where, true]);
+            expect([where, keys.filter((it) => !NATIVE.includes(it) && !NATIVE_OPTIONAL.includes(it))]).toEqual([where, []]);
+            const code = FAIL_CODES.find((it) => it.code === entry.code);
+            expect([where, code?.code]).toEqual([where, entry.code]);
+            return {
+                store: entry.store,
+                errors: String(entry.error).split(' '),
+                code,
+                ...(entry.neo4j === undefined ? {} : { neo4j: entry.neo4j }),
+                ...(entry.message === undefined ? {} : { message: entry.message })
+            };
+        });
+        expect(native).toEqual(NATIVE_FAILURES);
+        for (const entry of NATIVE_FAILURES) {
+            for (const name of entry.errors) {
+                const raised = failed(storeOwnError(entry.store, name, entry.message ?? 'x'), entry.store);
+                expect([name, raised?.gqlStatus, raised?.gqlCauses, raised?.neo4jCode]).toEqual([
+                    name,
+                    entry.code.gqlStatus,
+                    entry.code.causes,
+                    entry.neo4j ?? entry.code.neo4j
+                ]);
+                // Of the same code, without the words the entry names, it is none of them.
+                if (entry.message !== undefined) {
+                    expect(failed(storeOwnError(entry.store, name, 'timestamp out of range'), entry.store)).toBeUndefined();
+                }
+                // Another store's code is none of the store's.
+                const other = FAIL_STORES.find((it) => it !== entry.store)!;
+                expect(failed(storeOwnError(entry.store, name, entry.message ?? 'x'), other)).toBeUndefined();
+            }
+        }
+    });
+
+    it('has failure steps, and its native words are those of a store error a step pins, which carries no code', () => {
+        const steps = spec.flatMap((it) => it.steps).filter((it) => 'failure' in it);
+        expect(steps.length).toBeGreaterThan(0);
+        for (const entry of failures.native.filter((it) => it.message !== undefined)) {
+            const pinned = steps.filter(
+                (it) => it.failure.store === entry.store && String(it.failure.text).includes(entry.message)
+            );
+            expect([entry.error, pinned.length > 0 && pinned.every((it) => it.code === null)]).toEqual([
+                entry.error,
+                true
+            ]);
+        }
+    });
+});
+
+/**
+ * A store's own error of `name`, its SQLSTATE, ORA- number or SQLite result code's name, with `message`, as the store's
+ * driver raises it: node-postgres's with its code and severity, node-oracledb's with its number, node:sqlite's with its
+ * extended result code.
+ */
+function storeOwnError(store: FailStore, name: string, message: string): Error {
+    switch (store) {
+        case 'postgres':
+            return Object.assign(new DatabaseError(message, 0, 'error'), { code: name, severity: 'ERROR' });
+        case 'oracle':
+            return Object.assign(new Error(`${name}: ${message}`), { errorNum: Number(name.slice('ORA-'.length)) });
+        default: {
+            const errcode = SQLITE_RESULT_CODES[name];
+            if (errcode === undefined) {
+                throw new Error(`No SQLite result code ${name}: add it to SQLITE_RESULT_CODES`);
+            }
+            return Object.assign(new Error(message), { code: 'ERR_SQLITE_ERROR', errcode });
+        }
+    }
+}
 
 describe('The host.yaml runner', () => {
     const add = { function: 'drivine_add', args: ['1', '2'], result: '3' };
@@ -313,6 +471,37 @@ describe('The host.yaml runner', () => {
         ).toThrow(/runs on sqlite and writes/);
     });
 
+    it('should pass a failure step whose text raises its code, and fail one of another shape, code or error code', async () => {
+        const step = (text: string, code: string | null, store = 'postgres', neo4j?: string): Record<string, any> => ({
+            failure: { store, carrier: 'cast', text },
+            code,
+            ...(neo4j === undefined ? {} : { neo4j })
+        });
+        await checkStep(step('x: "25N13|y"', '25N13'), 'good');
+        await checkStep(step('ERROR: division by zero', null), 'none');
+        await checkStep(step('[SQLITE_ERROR] SQL error or missing database (22012>22N28|/ by zero)', '22012>22N28', 'sqlite'), 'sqlite');
+        await checkStep(
+            step('x: "22003>22N03;Neo.ClientError.Statement.TypeError|y"', '22003>22N03', 'postgres', 'Neo.ClientError.Statement.TypeError'),
+            'typed'
+        );
+        await checkStep(step('ERROR: DRIVINE_NOT_HELD|y', 'DRIVINE_NOT_HELD'), 'not held');
+        await expect(checkStep(step('25N13|y', 'G1001'), 'other')).rejects.toThrow(/other/);
+        await expect(checkStep(step('25N13|y', null), 'uncoded')).rejects.toThrow(/carries no code, but raised/);
+        await expect(checkStep(step('ERROR: y', '25N13'), 'missing')).rejects.toThrow(/but carries no code/);
+        await expect(
+            checkStep(step('22003>22N03|y', '22003>22N03', 'postgres', 'Neo.ClientError.Statement.TypeError'), 'code')
+        ).rejects.toThrow(/code/);
+        await expect(checkStep(step('ERROR: DRIVINE_NOT_HELD|y', '25N13'), 'held')).rejects.toThrow(/held/);
+        await expect(checkStep(step('ERROR: 25N13|y', 'NOPE1'), 'nope')).rejects.toThrow(/none of failures.codes/);
+        await expect(
+            checkStep({ failure: { store: 'postgres', carier: 'cast', text: '25N13|y' }, code: '25N13' }, 'misspelt')
+        ).rejects.toThrow(/a failure has the keys/);
+        await expect(checkStep({ failure: { store: 'postgres', carrier: 'cast', text: '25N13|y' } }, 'no code')).rejects.toThrow(
+            /a step has the keys/
+        );
+        await expect(checkStep(step('25N13|y', '25N13', 'neo4j'), 'store')).rejects.toThrow(/a failure is of one of/);
+    });
+
     it('should fail a hold whose steps pass, and not hide the runner failing otherwise than the spec says', async () => {
         await expect(held(1, 'a held step', () => undefined)).rejects.toThrow(/held for #1, and passes/);
         await held(1, 'a held step', async () => checkStep({ ...add, result: '4' }, 'add'));
@@ -376,6 +565,10 @@ async function checkStep(step: Record<string, any>, where: string): Promise<void
     }
     if ('write' in step) {
         checkWrite(step, where);
+        return;
+    }
+    if ('failure' in step) {
+        checkFailure(step, where);
         return;
     }
     const db = openSqlite(':memory:');
@@ -448,6 +641,87 @@ function checkKey(step: Record<string, any>, where: string): void {
         throw new Mismatch(`${where}: ${answer.error}`);
     }
     expect([where, answer.key]).toEqual([where, step.result]);
+}
+
+/**
+ * The step's `failure`, a store's error as its driver gives it, raised as a connection raises a compiled statement's that
+ * fails with it (FailChannel's `failed`): the DrivineError of the step's `code`, its GQLSTATE, a cause for each of the
+ * code's causes, and Neo4j's error code, the step's `neo4j` or else the code's, with the store's error beneath it and the
+ * message after the bar; Drivine's own error for DRIVINE_NOT_HELD, with no error code of Neo4j's; and nothing, the error
+ * raised as it was, where `code` is null. The error is a plain one of the text, with no SQLSTATE, number or result code a
+ * store's own would have (`failures.native`'s, which checks apart): SQLite's is read whole, the others' before their
+ * context.
+ */
+function checkFailure(step: Record<string, any>, where: string): void {
+    const { store, text, code }: { store: FailStore; text: string; code: string | null } = failureStep(step, where);
+    const error = new Error(text);
+    const raised = failed(error, store);
+    if (code === null) {
+        if (raised !== undefined) {
+            throw new Mismatch(`${where}: carries no code, but raised ${raised.gqlStatus}: ${raised.message}`);
+        }
+        return;
+    }
+    const entry = FAIL_CODES.find((it) => it.code === code);
+    if (entry === undefined) {
+        throw new Error(`${where}: ${code} is none of failures.codes`);
+    }
+    if (raised === undefined) {
+        throw new Mismatch(`${where}: raises the failure of ${code}, but carries no code`);
+    }
+    expect([where, raised.rootCause]).toEqual([where, error]);
+    expect([where, raised.cause === error]).toEqual([where, true]);
+    if (code === NOT_HELD_CODE) {
+        if (step.neo4j !== undefined && step.neo4j !== null) {
+            throw new Error(`${where}: Drivine's own code carries no error code of Neo4j's`);
+        }
+        expect([where, raised.gqlStatus, raised.gqlCauses, raised.neo4jCode]).toEqual([where, NOT_HELD_CODE, [], null]);
+        expect([where, raised.message.startsWith(NOT_HELD)]).toEqual([where, true]);
+        checkFailureMessage(text, code, raised.message.substring(NOT_HELD.length), where);
+        return;
+    }
+    expect([where, raised.gqlStatus, raised.gqlCauses, raised.neo4jCode]).toEqual([
+        where,
+        entry.gqlStatus,
+        entry.causes,
+        step.neo4j ?? entry.neo4j
+    ]);
+    checkFailureMessage(text, code, raised.message, where);
+}
+
+/** A failure step's store, text and code, of the shape the spec's README gives. */
+function failureStep(step: Record<string, any>, where: string): { store: FailStore; text: string; code: string | null } {
+    const failure = step.failure;
+    if (typeof failure !== 'object' || failure === null || !sameKeys(FAILURE, Object.keys(failure))) {
+        throw new Error(`${where}: a failure has the keys ${JSON.stringify(FAILURE)}`);
+    }
+    if (!FAIL_STORES.includes(failure.store) || typeof failure.text !== 'string') {
+        throw new Error(`${where}: a failure is of one of ${JSON.stringify(FAIL_STORES)}, and its text a text`);
+    }
+    if (step.code !== null && typeof step.code !== 'string') {
+        throw new Error(`${where}: code is a text or null, not ${JSON.stringify(step.code, replacer)}`);
+    }
+    return { store: failure.store, text: failure.text, code: step.code };
+}
+
+/**
+ * `message`, raised for a failure step's `text` that carries `code`, is the text after the code's bar, exactly: on its
+ * line after it only the quote and the brackets the carrier's words before the code opened, which close around it, and
+ * the store's context. Neither a character of the message's own, a closing bracket among them, is taken off, nor one of
+ * the carrier's left on (as drivine4j's HostSpecTest checks it).
+ */
+function checkFailureMessage(text: string, code: string, message: string, where: string): void {
+    const bar = new RegExp(`${code.replace(/[|\\{}()[\]^$+*?.>]/g, '\\$&')}(?:;Neo\\.[A-Za-z.]+)?\\|`).exec(text);
+    if (bar === null) {
+        throw new Error(`${where}: no ${code}| in ${text}`);
+    }
+    const before = text.substring(0, bar.index);
+    const after = text.substring(bar.index + bar[0].length);
+    expect([where, after.startsWith(message)]).toEqual([where, true]);
+    const left = beforeContext(after.substring(message.length).split('\n')[0]).trimEnd();
+    const count = (char: string): number => before.split(char).length - 1;
+    const closing = '"'.repeat(count('"') % 2) + ')'.repeat(count('(') - count(')'));
+    expect([where, left]).toEqual([where, closing]);
 }
 
 /**

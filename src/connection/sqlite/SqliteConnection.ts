@@ -26,6 +26,7 @@ import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
 import { readLayout, readLayoutAfter } from '@/cypher/ValueLayout';
 import { DrivineError } from '@/DrivineError';
+import { failed } from '@/connection/FailChannel';
 
 /** How long a transaction may hold the file's write lock before its end is warned of: drivine4j's five seconds. */
 export const LONG_LOCK_MILLIS = 5_000;
@@ -219,11 +220,22 @@ export class SqliteConnection implements Connection {
         const compiled = new SqliteSpecCompiler(finalizedSpec).compile();
         const hrStart = timerStart();
         const catchUp = cypher ? undefined : finalizedSpec._searchCatchUp;
-        const rows = catchUp
-            ? await this.searched(compiled, catchUp, () =>
-                  catchUp.without ? new SqliteSpecCompiler(replanned(finalizedSpec)).compile() : compiled
-              )
-            : await this.waitingOutLocks(() => this.db.prepare(compiled.statement).all(...bound(compiled.parameters)));
+        let rows;
+        try {
+            rows = catchUp
+                ? await this.searched(compiled, catchUp, () =>
+                      catchUp.without ? new SqliteSpecCompiler(replanned(finalizedSpec)).compile() : compiled
+                  )
+                : await this.waitingOutLocks(() =>
+                      this.db.prepare(compiled.statement).all(...bound(compiled.parameters))
+                  );
+        } catch (e) {
+            // A compiled statement's failure that carries the fail channel's code, or is the store's own that Neo4j
+            // raises too, throws Neo4j's failure (see failed): node:sqlite throws a function's error as the function
+            // threw it, drivine_fail's and the module's host functions' text, and a compiled write's store error with
+            // its result code.
+            throw (cypher && failed(e, 'sqlite', spec)) || e;
+        }
         new StatementLogger(this.sessionId()).log(spec, hrStart);
         // Read into arrays of this realm: the driver's are its own, which a test's deep equality tells apart.
         // A whole number past 2^53 in a JSON row, compiled Cypher's or the object manager's own, is kept as a bigint (#741).

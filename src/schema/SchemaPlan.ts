@@ -1,5 +1,6 @@
 import { DrivineError } from '@/DrivineError';
 import { DrivineLogger } from '@/logger';
+import { errorChain } from '@/utils/ErrorChain';
 import { ModuleStore } from '@/backend/StoreStatements';
 import { cypherCompilerModule } from '@/cypher/SharedCypherCompiler';
 import { ReusedIdsError } from '@/connection/sqlite/ReusedIdsError';
@@ -187,13 +188,7 @@ interface Cause {
  * Memgraph's errors are too) by its code and GQL status, and any other by its message alone.
  */
 export function causes(failure: unknown): Cause[] {
-    const chain: Cause[] = [];
-    const seen = new Set<unknown>();
-    for (let it: any = failure; it && chain.length < 10 && !seen.has(it); it = it.rootCause ?? it.cause) {
-        seen.add(it);
-        chain.push(causeOf(it));
-    }
-    return chain;
+    return errorChain(failure).map(causeOf);
 }
 
 /** One error, as the module's error rules read it. */

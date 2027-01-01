@@ -59,13 +59,37 @@ export function bindable(v: unknown): unknown {
 /** What the wasm build puts before SQLite's own message: the result code's name and number. */
 const WASM_PREFIX = /^SQLITE_\w+: sqlite3 result code \d+: /;
 
+/** The error a function threw as SQLite last called it, until the statement that called it fails (see functionFailed). */
+let thrown: { error: unknown; message: string } | undefined;
+
 /**
- * `e` with SQLite's message alone, as node:sqlite gives it: the wasm build's error names the result code first, which a
- * page would show before the message of a failed query.
+ * Keeps `error`, which a function Drivine registered threw as SQLite called it, and gives the message SQLite fails the
+ * statement with: the statement's error is then `error` itself, as node:sqlite throws a function's error as it was
+ * thrown, its result code among its fields (a compiled write's store error inside Drivine's function), never in its words.
+ */
+export function functionFailed(error: unknown): string {
+    const message = String((error as Error)?.message ?? error);
+    thrown = { error, message };
+    return message;
+}
+
+/**
+ * `e` as node:sqlite gives it: the error a function threw where the statement failed with it (see functionFailed); else
+ * with SQLite's message alone, as the wasm build's error names the result code first, which a page would show before the
+ * message of a failed query, and its extended result code as `errcode`, node:sqlite's field.
  */
 export function nodeSqliteError(e: unknown): unknown {
+    const functions = thrown;
+    thrown = undefined;
     if (e instanceof Error && typeof (e as { resultCode?: unknown }).resultCode === 'number') {
         e.message = e.message.replace(WASM_PREFIX, '');
+        if (functions !== undefined && e.message === functions.message) {
+            return functions.error;
+        }
+        const failure = e as Error & { resultCode: number; errcode?: number };
+        if (failure.errcode === undefined) {
+            failure.errcode = failure.resultCode;
+        }
     }
     return e;
 }

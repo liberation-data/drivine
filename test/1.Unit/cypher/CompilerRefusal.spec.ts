@@ -425,17 +425,22 @@ describe('The Cypher compiler refuses', () => {
     });
 
     it("a truncation's fields given beside a value the compiler takes, past what the spec holds", () => {
-        // drivine4j's #468, and liberation-data/drivine#442: Neo4j takes a time zone as an offset alone or by name, which no
-        // store's text holds yet, and the fields of a week or a quarter, which no store has SQL for yet.
-        compilers.forEach(([, compiler]) => {
+        // drivine4j's #468, and liberation-data/drivine#442: Neo4j takes a time zone as an offset alone or by name, which
+        // only SQLite's text holds yet (compiler 0.72.0, drivine-cypher-spec#255), and the fields of a week or a quarter,
+        // which no store has SQL for yet.
+        const byName = "RETURN datetime.truncate('day', datetime(), {timezone: 'UTC'})";
+        compilers.forEach(([store, compiler]) => {
+            if (store === 'sqlite') {
+                compiler().compile(byName);
+            } else {
+                expect(() => compiler().compile(byName)).toThrow(
+                    "The time zone 'UTC' is Cypher, and is not compiled to SQL yet."
+                );
+            }
             (
                 [
                     ["RETURN datetime.truncate('day', datetime(), {timezone: '+19:00'})", "'+19:00' is no time zone."],
                     ["RETURN datetime.truncate('day', datetime(), {timezone: '+05:60'})", "'+05:60' is no time zone."],
-                    [
-                        "RETURN datetime.truncate('day', datetime(), {timezone: 'UTC'})",
-                        "The time zone 'UTC' is Cypher, and is not compiled to SQL yet."
-                    ],
                     [
                         "RETURN date.truncate('year', date(), {quarter: 2})",
                         'date.truncate() of a map with quarter is Cypher, and is not compiled to SQL yet.'
@@ -527,8 +532,11 @@ describe('The Cypher compiler refuses', () => {
     it('a temporal map from another temporal value is refused where Neo4j fails on it, and compiled where it runs it', () => {
         // drivine4j's #508 (#500 here). Beside the spec's "Temporal map from another temporal value Neo4j does not take",
         // those drivine4j holds of its own, and the kinds of value and the fractions it refuses.
-        const zone = "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet.";
         compilers.forEach(([store, compiler]) => {
+            // A zone by name, which SQLite's text holds since compiler 0.72.0 (drivine-cypher-spec#255), and no other
+            // store's yet.
+            const zone =
+                store === 'sqlite' ? undefined : "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet.";
             [
                 // A zone by name in the constructor of the value given, which Postgres and Oracle gave as null.
                 [
@@ -564,7 +572,7 @@ describe('The Cypher compiler refuses', () => {
                     'localdatetime() takes no year 4294969319: Invalid value for Year (valid values -999999999 - 999999999): 4294969319'
                 ]
             ].forEach(([cypher, message]) =>
-                expect([store, cypher, refusal(compiler, cypher)]).toEqual([store, cypher, message])
+                expect([store, cypher, refusal(compiler, cypher!)]).toEqual([store, cypher, message])
             );
             // A day of the week or of the quarter alone, beside a value that gives the date, and a number, a value or a time
             // zone an expression or a parameter gives, are the store's to check.

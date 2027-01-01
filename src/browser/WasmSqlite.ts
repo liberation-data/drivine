@@ -1,6 +1,6 @@
 import type { SqliteDatabase, SqliteStatement, SqliteValue } from '@/connection/sqlite/SqliteDriver';
 import { WasmSqliteStatement } from '@/browser/WasmSqliteStatement';
-import { nodeSqliteError, wasmSqliteValue, wasmText } from '@/browser/WasmSqliteValues';
+import { functionFailed, nodeSqliteError, wasmSqliteValue, wasmText } from '@/browser/WasmSqliteValues';
 
 /** A function registered on a database: its pointer, and what it calls, which a connection replaces. */
 interface SharedFunction {
@@ -135,7 +135,8 @@ export class WasmSqliteDatabase implements SqliteDatabase {
                     capi.sqlite3_result_js(pCtx, typeof result === 'boolean' ? (result ? 1 : 0) : result);
                 }
             } catch (e) {
-                capi.sqlite3_result_error(pCtx, String((e as Error)?.message ?? e), -1);
+                // Thrown again as the statement's error, as node:sqlite does: its result code and its text whole.
+                capi.sqlite3_result_error(pCtx, functionFailed(e), -1);
             } finally {
                 this.calls--;
             }

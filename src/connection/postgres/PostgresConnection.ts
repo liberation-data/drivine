@@ -13,6 +13,7 @@ import { nonFiniteTypes, exactIntegerTypes, TypeParsers } from '@/connection/pos
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
 import { missingStoreFunction } from '@/connection/StoreLayout';
+import { failed } from '@/connection/FailChannel';
 import { PostgresStoredFunctions } from '@/backend/postgres/PostgresStoredFunctions';
 
 const PgCursor = require('pg-cursor');
@@ -152,7 +153,8 @@ export class PostgresConnection implements Connection {
      * What a statement that failed with `e` throws. A store made before the text's float function, toFloat()'s, says
      * what to do about it: of a Cypher statement, or of the object manager's own, whose fragment of a query DSL order by
      * div() calls the text's float. The graph's `<graph>_fail`, found before and dropped or revoked since, is asked of
-     * again by the next statement (see {@link PostgresStoredFunctions}).
+     * again by the next statement (see {@link PostgresStoredFunctions}). A compiled statement's failure that carries the
+     * fail channel's code, or is the store's own that Neo4j raises too, throws Neo4j's failure (see {@link failed}).
      */
     private failure<T>(
         e: unknown,
@@ -163,6 +165,10 @@ export class PostgresConnection implements Connection {
         if (compiled && PostgresStoredFunctions.gone(e, this.graph)) {
             PostgresStoredFunctions.dropped(this.graph);
         }
-        return ((compiled || finalizedSpec._exactIntegers) && missingStoreFunction(e, this.graph, spec)) || e;
+        return (
+            ((compiled || finalizedSpec._exactIntegers) && missingStoreFunction(e, this.graph, spec)) ||
+            (compiled && failed(e, 'postgres', spec)) ||
+            e
+        );
     }
 }

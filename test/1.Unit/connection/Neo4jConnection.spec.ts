@@ -20,7 +20,7 @@ describe('Neo4jConnection.release', () => {
 
     it('should log at debug a statement the engine turned away for another session, for its caller runs it again', async () => {
         await connection.release(
-            new Neo4jError('Deadlock wait cycle.', 'Neo.TransientError.Transaction.DeadlockDetected')
+            new Neo4jError('Deadlock wait cycle.', 'Neo.TransientError.Transaction.DeadlockDetected', '50N42', 'error: general processing exception - unexpected error')
         );
 
         expect(debug).toHaveBeenCalledTimes(1);
@@ -29,7 +29,7 @@ describe('Neo4jConnection.release', () => {
     });
 
     it('should warn of another failure', async () => {
-        await connection.release(new Neo4jError('Invalid input', 'Neo.ClientError.Statement.SyntaxError'));
+        await connection.release(new Neo4jError('Invalid input', 'Neo.ClientError.Statement.SyntaxError', '50N42', 'error: general processing exception - unexpected error'));
 
         expect(warn).toHaveBeenCalledTimes(1);
         expect(debug).not.toHaveBeenCalled();
