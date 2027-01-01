@@ -95,10 +95,10 @@ function labelled50(label: string, property: string): string {
 describeOnOracle("An earlier version's Oracle index over a property, made again in drivine4j's form", () => {
     const graph = new OracleGraph(GRAPH);
     const old = {
-        shared: graph.objectName('ix', ['repoKey']),
-        labelled: graph.objectName('lx', [LABEL, 'repoKey']),
-        sharedCode: graph.objectName('ix', ['code']),
-        unique: graph.objectName('uq', [LABEL, 'code'])
+        shared: graph.earlierLayoutName('ix', ['repoKey']),
+        labelled: graph.earlierLayoutName('lx', [LABEL, 'repoKey']),
+        sharedCode: graph.earlierLayoutName('ix', ['code']),
+        unique: graph.earlierLayoutName('uq', [LABEL, 'code'])
     };
     let pm: PersistenceManager;
     let gom: StatelessGraphObjectManager;
@@ -205,13 +205,13 @@ describeOnOracle("An earlier version's Oracle index over a property, made again 
             new QuerySpecification(`BEGIN DBMS_STATS.GATHER_TABLE_STATS(USER, UPPER('${GRAPH}_NODE')); END;`)
         );
 
-        const labelled = graph.objectName('lx2', [LABEL, 'repoKey']).toUpperCase();
-        const unique = graph.objectName('uq2', [LABEL, 'code']).toUpperCase();
+        const labelled = graph.objectName('lx', [LABEL, 'repoKey']).toUpperCase();
+        const unique = graph.objectName('uq', [LABEL, 'code']).toUpperCase();
         expect(await indexes()).toEqual(
             expect.arrayContaining([
-                graph.objectName('ix2', ['repoKey']).toUpperCase(),
+                graph.objectName('ix', ['repoKey']).toUpperCase(),
                 labelled,
-                graph.objectName('ix2', ['code']).toUpperCase(),
+                graph.objectName('ix', ['code']).toUpperCase(),
                 unique
             ])
         );

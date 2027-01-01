@@ -79,8 +79,9 @@ describe('SqliteGraph', () => {
     });
 
     it('should refuse a name that cannot name its tables', () => {
-        expect(() => new SqliteGraph('1st')).toThrow(/can't name a graph on SQLite/);
-        expect(() => new SqliteGraph(`g${'x'.repeat(49)}`)).toThrow(/at most 49/);
+        expect(() => new SqliteGraph('1st')).toThrow(/cannot name a graph on SQLite/);
+        expect(new SqliteGraph(`g${'x'.repeat(46)}`).name).toHaveLength(47);
+        expect(() => new SqliteGraph(`g${'x'.repeat(47)}`)).toThrow(/at most 47/);
     });
 
     it('should find a label by its text, and read a property as Postgres reads it', () => {

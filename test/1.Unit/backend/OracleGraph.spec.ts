@@ -61,24 +61,29 @@ describe('OracleGraph', () => {
         ]);
     });
 
-    it('should take a name of letters, digits and underscores, beginning with a letter, of at most 114', () => {
-        expect(new OracleGraph(`g${'x'.repeat(113)}`).name).toHaveLength(114);
-        for (const name of [`g${'x'.repeat(114)}`, '1graph', 'my-graph', 'my graph', '']) {
-            expect(() => new OracleGraph(name)).toThrow(/can't name a graph on Oracle/);
+    it('should take a name of letters, digits and underscores, beginning with a letter, of at most 112', () => {
+        expect(new OracleGraph(`g${'x'.repeat(111)}`).name).toHaveLength(112);
+        for (const name of [`g${'x'.repeat(112)}`, '1graph', 'my-graph', 'my graph', '']) {
+            expect(() => new OracleGraph(name)).toThrow(/cannot name a graph on Oracle/);
         }
     });
 
     it('should give the longest name objects that fit within Oracle 128, with room for one beside them', () => {
-        const graph = new OracleGraph(`g${'x'.repeat(113)}`);
+        const graph = new OracleGraph(`g${'x'.repeat(111)}`);
+        expect(graph.objectName('ix', ['Label', 'a']).length + 2).toBeLessThanOrEqual(128);
         expect(graph.vectors('Label', 'embedding').length + 2).toBeLessThanOrEqual(128);
         expect(graph.texts('Label', ['a', 'b']).length + 2).toBeLessThanOrEqual(128);
     });
 
-    it("should name objects as drivine4j names them, to the hash: Java's String.hashCode of the parts", () => {
+    it("should name an earlier layout's objects as drivine4j named them, to the hash: Java's String.hashCode of the parts", () => {
+        // drivine4j's names at 8aa41c8 are store layout 1's, without the layout's digit: this layout's are store.yaml's.
         const names: { graph: string; kind: string; parts: string[]; name: string }[] = DRIVINE4J.objectNames;
         expect(names.length).toBeGreaterThan(10);
-        for (const it of names) {
-            expect(new OracleGraph(it.graph).objectName(it.kind, it.parts)).toEqual(it.name);
+        // A graph of 114, which layout 1 took, is past layout 2's 112: the digit lengthens each name by one.
+        const taken = names.filter((it) => it.graph.length <= 112);
+        expect(taken.length).toEqual(names.length - 1);
+        for (const it of taken) {
+            expect(new OracleGraph(it.graph).earlierLayoutName(it.kind, it.parts)).toEqual(it.name);
         }
     });
 

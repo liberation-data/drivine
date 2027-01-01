@@ -115,13 +115,13 @@ describe("Oracle's indexes and constraints, as drivine4j makes them", () => {
     it("should name a range index's indexes and a constraint's unique index as drivine4j names them in layout 2", async () => {
         const graph = new OracleGraph();
         const range = await ensured({ kind: 'RANGE_INDEX', label: 'Person', properties: ['name'] });
-        expect(range.join('\n')).toContain(`CREATE INDEX IF NOT EXISTS ${graph.objectName('ix2', ['name'])} ON`);
+        expect(range.join('\n')).toContain(`CREATE INDEX IF NOT EXISTS ${graph.objectName('ix', ['name'])} ON`);
         expect(range.join('\n')).toContain(
-            `CREATE INDEX IF NOT EXISTS ${graph.objectName('lx2', ['Person', 'name'])} ON drivine_node n (`
+            `CREATE INDEX IF NOT EXISTS ${graph.objectName('lx', ['Person', 'name'])} ON drivine_node n (`
         );
         const unique = await ensured({ kind: 'UNIQUENESS_CONSTRAINT', label: 'Person', properties: ['email'] });
         expect(unique.join('\n')).toContain(
-            `CREATE UNIQUE INDEX IF NOT EXISTS ${graph.objectName('uq2', ['Person', 'email'])} ON drivine_node n (`
+            `CREATE UNIQUE INDEX IF NOT EXISTS ${graph.objectName('uq', ['Person', 'email'])} ON drivine_node n (`
         );
         // No index of layout 1's names: an index of those is an earlier layout's, which the layout verdict drops.
         expect([...range, ...unique].join('\n')).not.toMatch(/drivine_(ix|lx|uq)_/);
@@ -137,7 +137,7 @@ describe("Oracle's indexes and constraints, as drivine4j makes them", () => {
         async (label, property) => {
             const graph = new OracleGraph();
             const made = await ensured({ kind: 'RANGE_INDEX', label, properties: [property] });
-            const labelled = graph.objectName('lx2', [label, property]);
+            const labelled = graph.objectName('lx', [label, property]);
             const statement = made.find((it) => it.includes(`INDEX IF NOT EXISTS ${labelled} ON`))!;
             const expressions = columns(statement, labelled);
             expect(expressions).toHaveLength(2);
@@ -151,7 +151,7 @@ describe("Oracle's indexes and constraints, as drivine4j makes them", () => {
     it("should write an equality on a constrained property over the unique index's expressions", async () => {
         const graph = new OracleGraph();
         const made = await ensured({ kind: 'UNIQUENESS_CONSTRAINT', label: 'OraIssue', properties: ['code'] });
-        const unique = graph.objectName('uq2', ['OraIssue', 'code']);
+        const unique = graph.objectName('uq', ['OraIssue', 'code']);
         const statement = made.find((it) => it.includes(`INDEX IF NOT EXISTS ${unique} ON`))!;
         const expressions = columns(statement, unique);
         expect(expressions).toHaveLength(2);
@@ -165,10 +165,10 @@ describe("Oracle's indexes and constraints, as drivine4j makes them", () => {
         const graph = new OracleGraph();
         /** The objects 5.0 made for rangeIndex('Person', 'name') and uniquenessConstraint('Person', 'email'). */
         const made50 = [
-            graph.objectName('ix', ['name']),
-            graph.objectName('lx', ['Person', 'name']),
-            graph.objectName('ix', ['email']),
-            graph.objectName('uq', ['Person', 'email'])
+            graph.earlierLayoutName('ix', ['name']),
+            graph.earlierLayoutName('lx', ['Person', 'name']),
+            graph.earlierLayoutName('ix', ['email']),
+            graph.earlierLayoutName('uq', ['Person', 'email'])
         ].map((it) => it.toLowerCase());
         const objects = [
             { name: 'drivine_node', type: 'TABLE' },
@@ -212,10 +212,10 @@ describe("Oracle's indexes and constraints, as drivine4j makes them", () => {
                 ...(await ensured({ kind: 'UNIQUENESS_CONSTRAINT', label: 'Person', properties: ['email'] }))
             ].join('\n');
             const names = [
-                graph.objectName('ix2', ['name']),
-                graph.objectName('lx2', ['Person', 'name']),
-                graph.objectName('ix2', ['email']),
-                graph.objectName('uq2', ['Person', 'email'])
+                graph.objectName('ix', ['name']),
+                graph.objectName('lx', ['Person', 'name']),
+                graph.objectName('ix', ['email']),
+                graph.objectName('uq', ['Person', 'email'])
             ];
             for (const name of names) {
                 expect(current).toContain(` ${name} ON drivine_node`);
