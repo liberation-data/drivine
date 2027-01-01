@@ -154,6 +154,15 @@ documents them; the ones you're likeliest to meet:
   as Neo4j and Memgraph give one; a smaller one is a number.
 - Text sorts by its code points, as Cypher does, but on Postgres a list or a map read from a property sorts the texts
   in it by the database's collation ([Cypher on Oracle and Postgres](07-supported-engines.md#cypher-on-oracle-and-postgres)).
+- A statement that fails as it runs, where Neo4j fails the same statement, fails on each SQL store with a `DrivineError`
+  that carries Neo4j's GQL status, as one on Neo4j carries its driver's: `gqlStatus` is Neo4j's GQLSTATE, `gqlCauses`
+  the GQLSTATE of each cause beneath it, and `neo4jCode` Neo4j's error code, as `1 / 0` gives `22012`, `['22N28']` and
+  `Neo.ClientError.Statement.ArithmeticError`
+  ([drivine-cypher-spec#1019](https://github.com/liberation-data/drivine-cypher-spec/issues/1019)). The store's own
+  error is its `cause`. Tell one failure from another by these, not by the message, whose words differ from store to
+  store. Where Neo4j answers a statement and the store can't hold the answer, `gqlStatus` is `DRIVINE_NOT_HELD`,
+  Drivine's own, with no `neo4jCode`. On Memgraph and Neptune the fields are what their driver gives, and on FalkorDB
+  null.
 
 ### Or no Cypher at all
 

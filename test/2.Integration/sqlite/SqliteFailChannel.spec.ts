@@ -77,6 +77,20 @@ describe('the fail channel on SQLite', () => {
         ]);
     });
 
+    it("fails with the compiler's code where the value a function fails on holds another", async () => {
+        const value = 'x 25N13|a node deleted';
+        const failures = [
+            await failure(cypher('UNWIND [$s] AS s RETURN datetime.fromepoch(s, 0) AS d', { s: value })),
+            await failure(cypher('UNWIND [$s] AS s RETURN date({year: s}) AS d', { s: value })),
+            await failure(cypher("RETURN 'a' =~ $p AS m", { p: `[${value}` }))
+        ];
+        expect(failures.map((it) => it.slice(0, 2))).toEqual([
+            ['22G03', ['22N37']],
+            ['22G06', ['22N40']],
+            ['22000', ['22N11']]
+        ]);
+    });
+
     it("fails a write program's raise with its code, and Drivine's own code as Drivine's error", async () => {
         expect(await failure(cypher('MERGE (:FailMerge {k: $k})', { k: null }))).toEqual([
             '22G03',

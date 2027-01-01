@@ -2,7 +2,7 @@ import { DatabaseError, PoolClient } from 'pg';
 import { Neo4jError } from 'neo4j-driver';
 import { GQLError } from 'neo4j-driver-core';
 import { DrivineError } from '@/DrivineError';
-import { failed, NOT_HELD, SQLITE_RESULT_CODES } from '@/connection/FailChannel';
+import { beforeContext, carried, failed, NOT_HELD, SQLITE_RESULT_CODES } from '@/connection/FailChannel';
 import { PostgresConnection } from '@/connection/postgres/PostgresConnection';
 import { PostgresResultMapper } from '@/connection/postgres/PostgresResultMapper';
 import { OracleConnection } from '@/connection/oracle/OracleConnection';
@@ -61,6 +61,36 @@ describe('FailChannel', () => {
         expect(failed(new Error(twice), 'sqlite')!.message).toEqual('f (x)');
         expect(failed(new Error('ERROR: invalid input syntax for type integer: "22N38>22N03|f (x)"'), 'postgres')!.message).toEqual('f (x)');
         expect(failed(oracle('ORA-20419: 22N38>22N03|f (x)\nORA-06512: at "G.G_FAIL", line 6', 20419), 'oracle')!.message).toEqual('f (x)');
+    });
+
+    it("reads the spec's pattern and context as Java does, in time linear in the text", () => {
+        // A context's run of ASCII white space, CRLF and a vertical tab among it, is cut; a code before it is read.
+        expect(beforeContext('25N13|x\r\nWhere: y')).toEqual('25N13|x');
+        expect(beforeContext('a\vDetail: b')).toEqual('a');
+        expect(carried('a\r\n  Hint: 25N13|x')).toBeUndefined();
+        // A code's first character follows no letter, digit, underscore or `>`: any other, Unicode's among them, starts one.
+        expect(carried('\u00e925N13|x')?.code.code).toEqual('25N13');
+        expect(carried('\u{1F600}25N13|x')?.code.code).toEqual('25N13');
+        expect(carried('_25N13|x')).toBeUndefined();
+        // A word of five capitals before a bar that is no code is passed over, as is a chain past seven causes.
+        expect(carried('AAAAA| 25N13|x')?.message).toEqual('x');
+        expect(carried(`${'22G03>'.repeat(8)}22N01|x`)).toBeUndefined();
+        // Crafted texts of a million characters, each read as the spec's engines read them, with no backtracking that
+        // grows with the text.
+        const long = 1_000_000;
+        const started = Date.now();
+        for (const text of [
+            ' '.repeat(long) + 'x',
+            ' \t'.repeat(long / 2) + 'Wher',
+            'AAAAA>'.repeat(long / 6),
+            `${'AAAAA>'.repeat(8)}AAAAA `.repeat(long / 55),
+            '22G03>22N01;Neo.A.B.'.repeat(long / 20),
+            (' LINE ' + '1'.repeat(1_000)).repeat(long / 1_006)
+        ]) {
+            expect(carried(text)).toBeUndefined();
+            expect(carried(text, true)).toBeUndefined();
+        }
+        expect(Date.now() - started).toBeLessThan(2_000);
     });
 
     describe("the adopters' duties", () => {
