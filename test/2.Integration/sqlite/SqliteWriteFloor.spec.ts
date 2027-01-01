@@ -24,6 +24,7 @@ import { SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { RAISES_FLOOR, WritePlan } from '@/backend/sql/WritePlan';
 import { BoundWrite, PostgresWriteStatement } from '@/backend/postgres/PostgresWriteStatement';
 import { HeldAsLoaded } from '@/cypher/ValueLayout';
+import { storeStatements } from '@/backend/StoreStatements';
 
 jest.setTimeout(30_000);
 
@@ -42,8 +43,9 @@ const ZONED = "CREATE (n:Z {d: datetime('2020-06-01T12:00[Europe/Stockholm]')})"
 /**
  * A store that may hold a moment in a time zone by name has a write floor, so an earlier Drivine, which would write one
  * back at its offset with its zone lost, is refused its updates and keeps its reads (liberation-data/drivine-cypher-spec#255).
- * Before a statement or a save that may write one runs, the store's `raiseFloor` statements run, once for each store in
- * each process, counted raised only once the transaction they ran in commits.
+ * The store's `raiseFloor` statements, each safe to run again, run in the transaction of every statement or save that
+ * may write one, just before it, and nothing is remembered of them: the floor is in the file exactly where a zoned write
+ * that it guards was committed.
  */
 describe('the write floor of a SQLite store', () => {
     const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'drivine-sqlite-floor-')));
@@ -84,7 +86,10 @@ describe('the write floor of a SQLite store', () => {
     const TAG = { $t: 'datetime', v: '2020-06-01T12:00:00+02:00', s: 'k Europe/Stockholm', z: 'Europe/Stockholm' };
 
     /** `work` on a connection of `provider`'s, given back after. */
-    const on = async <R>(provider: SqliteConnectionProvider, work: (it: SqliteConnection) => Promise<R>): Promise<R> => {
+    const on = async <R>(
+        provider: SqliteConnectionProvider,
+        work: (it: SqliteConnection) => Promise<R>
+    ): Promise<R> => {
         const connection = (await provider.connect()) as SqliteConnection;
         try {
             return await work(connection);
@@ -116,6 +121,32 @@ describe('the write floor of a SQLite store', () => {
 
     const FLOOR = ['floor_floor', 'floor_floor_eu', 'floor_floor_nu'];
 
+    /** Whether `work` on `connection` runs the store's `raiseFloor` statements. */
+    const raising = async (
+        connection: SqliteConnection,
+        work: () => Promise<unknown>,
+        graph = 'floor'
+    ): Promise<boolean> => {
+        const first = storeStatements('sqlite', graph).raiseFloor![0];
+        const exec = jest.spyOn(connection.db, 'exec');
+        try {
+            await work();
+            return exec.mock.calls.some(([sql]) => sql === first);
+        } finally {
+            exec.mockRestore();
+        }
+    };
+
+    /** Whether a zoned write on a connection of `provider` runs the floor's statements first. */
+    const raises = async (provider: SqliteConnectionProvider, graph = 'floor'): Promise<boolean> =>
+        on(provider, async (it) => raising(it, async () => it.query(cypher(ZONED)), graph));
+
+    /** How many nodes labelled Z the file holds. */
+    const zoned = (file: string): number =>
+        Number(
+            outside(file, (db) => db.prepare(`SELECT count(*) AS n FROM floor_node WHERE labels LIKE '%"Z"%'`).get())!.n
+        );
+
     afterAll(() => fs.rmSync(folder, { recursive: true, force: true }));
 
     it('is raised before compiled Cypher that writes a moment in a zone by name, which an earlier client then may not update', async () => {
@@ -125,7 +156,9 @@ describe('the write floor of a SQLite store', () => {
             expect(floor(file)).toEqual([]);
             await it.query(cypher(ZONED));
             expect(floor(file)).toEqual(FLOOR);
-            expect(await it.query(cypher('MATCH (n:Z) WHERE n.d IS NOT NULL SET n.seen = true RETURN count(n)'))).toEqual([2]);
+            expect(
+                await it.query(cypher('MATCH (n:Z) WHERE n.d IS NOT NULL SET n.seen = true RETURN count(n)'))
+            ).toEqual([2]);
         });
         const props = outside(file, (db) => db.prepare(`SELECT props FROM floor_node WHERE props LIKE '%"z"%'`).all());
         expect(JSON.parse(String((props[0] as any).props)).d.z).toEqual('Europe/Stockholm');
@@ -138,17 +171,27 @@ describe('the write floor of a SQLite store', () => {
         await provider.end();
     });
 
-    it('is raised once for each store in each process', async () => {
+    it('is raised before each zoned write, harmlessly where it stands, and again where it was dropped', async () => {
         const { file, provider }: Store = store();
-        await on(provider, async (it) => it.query(cypher(ZONED)));
+        expect(await raises(provider)).toBe(true);
         expect(floor(file)).toEqual(FLOOR);
+        await on(provider, async (it) => {
+            expect(await raising(it, async () => it.query(cypher(ZONED)))).toBe(true);
+            await it.startTransaction();
+            expect(await raising(it, async () => it.query(cypher(ZONED)))).toBe(true);
+            expect(await raising(it, async () => it.query(cypher(ZONED)))).toBe(true);
+            await it.commitTransaction();
+        });
+        expect(floor(file)).toEqual(FLOOR);
+        expect(outside(file, (db) => db.prepare('SELECT writes FROM floor_floor').all())).toEqual([{ writes: 1 }]);
+        expect(zoned(file)).toBe(4);
         dropFloor(file);
-        await on(provider, async (it) => it.query(cypher(ZONED)));
-        expect(floor(file)).toEqual([]);
+        expect(await raises(provider)).toBe(true);
+        expect(floor(file)).toEqual(FLOOR);
         await provider.end();
     });
 
-    it('is counted raised only once its transaction commits: one rolled back leaves none, and it is raised again', async () => {
+    it('leaves no floor where its transaction is rolled back, and is raised by the next zoned write', async () => {
         const { file, provider }: Store = store();
         await on(provider, async (it) => {
             await it.startTransaction();
@@ -178,18 +221,7 @@ describe('the write floor of a SQLite store', () => {
         await provider.end();
     });
 
-    it('is raised once for each store, whichever provider opens the file', async () => {
-        const { file, provider }: Store = store();
-        await on(provider, async (it) => it.query(cypher(ZONED)));
-        dropFloor(file);
-        const other = providerOf(file);
-        await on(other, async (it) => it.query(cypher(ZONED)));
-        expect(floor(file)).toEqual([]);
-        await other.end();
-        await provider.end();
-    });
-
-    it('is not counted raised where SQLite rolls back the transaction it was raised in, and is raised again', async () => {
+    it('leaves no floor where SQLite rolls back the transaction it was raised in, and is raised again', async () => {
         const { file, provider }: Store = store();
         await on(provider, async (it) => it.query(cypher('CREATE (:Ready)')));
         outside(file, (db) =>
@@ -282,13 +314,15 @@ describe('the write floor of a SQLite store', () => {
             const provider = providerOf(':memory:');
             await on(provider, async (it) => {
                 await it.query(cypher(ZONED));
-                expect(await it.query(new QuerySpecification('SELECT writes FROM floor_floor'))).toEqual([{ writes: 1 }]);
+                expect(await it.query(new QuerySpecification('SELECT writes FROM floor_floor'))).toEqual([
+                    { writes: 1 }
+                ]);
             });
             await provider.end();
         }
     });
 
-    it('is raised again in a transaction whose savepoint rolled back the floor it raised', async () => {
+    it('is raised again after a savepoint rolled it back with its write, and committed with the write after (1)', async () => {
         const { file, provider }: Store = store();
         await on(provider, async (it) => {
             await it.startTransaction();
@@ -297,14 +331,16 @@ describe('the write floor of a SQLite store', () => {
             await it.query(new QuerySpecification('ROLLBACK TO s'));
             await it.query(new QuerySpecification('RELEASE s'));
             expect(it.inTransaction).toBe(true);
-            await it.query(cypher(ZONED));
+            // Raised again, as before each zoned write: the savepoint undid it with the write.
+            expect(await raising(it, async () => it.query(cypher(ZONED)))).toBe(true);
             await it.commitTransaction();
         });
         expect(floor(file)).toEqual(FLOOR);
+        expect(zoned(file)).toBe(1);
         await provider.end();
     });
 
-    it('is in the file after a transaction whose savepoint rolled it back and that ran no zoned statement after', async () => {
+    it('leaves no floor where a savepoint rolled it back with its write, and is raised by the next zoned write (2)', async () => {
         const { file, provider }: Store = store();
         await on(provider, async (it) => {
             await it.startTransaction();
@@ -314,8 +350,83 @@ describe('the write floor of a SQLite store', () => {
             await it.query(new QuerySpecification('RELEASE s'));
             await it.commitTransaction();
         });
-        // Counted raised by the commit, so the floor must be in the file: no later statement raises it again.
+        expect(zoned(file)).toBe(0);
+        expect(floor(file)).toEqual([]);
+        expect(await raises(provider)).toBe(true);
         expect(floor(file)).toEqual(FLOOR);
+        await provider.end();
+    });
+
+    it("commits a transaction that dropped the graph's tables after a zoned write (3)", async () => {
+        const { file, provider }: Store = store();
+        await on(provider, async (it) => {
+            await it.startTransaction();
+            await it.query(cypher(ZONED));
+            await it.query(new QuerySpecification('DROP TABLE floor_edge'));
+            await it.query(new QuerySpecification('DROP TABLE floor_node'));
+            await it.commitTransaction();
+            expect(it.inTransaction).toBe(false);
+        });
+        // The triggers went with the tables they were on.
+        expect(floor(file)).toEqual(['floor_floor']);
+        await provider.end();
+        // The graph made again, by a provider's first connection, has its floor raised again.
+        const again = providerOf(file);
+        expect(await raises(again)).toBe(true);
+        expect(floor(file)).toEqual(FLOOR);
+        await again.end();
+    });
+
+    it('leaves no floor where its transaction is rolled back (4)', async () => {
+        const { file, provider }: Store = store();
+        await on(provider, async (it) => {
+            await it.startTransaction();
+            await it.query(cypher(ZONED));
+            await it.rollbackTransaction();
+        });
+        expect(floor(file)).toEqual([]);
+        expect(await raises(provider)).toBe(true);
+        expect(floor(file)).toEqual(FLOOR);
+        await provider.end();
+    });
+
+    it("is in the file where the caller's own COMMIT ends its transaction, and is raised again harmlessly (5)", async () => {
+        const { file, provider }: Store = store();
+        await on(provider, async (it) => {
+            await it.startTransaction();
+            await it.query(cypher(ZONED));
+            await it.query(new QuerySpecification('COMMIT'));
+            expect(it.inTransaction).toBe(false);
+        });
+        expect(floor(file)).toEqual(FLOOR);
+        expect(zoned(file)).toBe(1);
+        // Raised again, over the floor that is there, changing nothing.
+        expect(await raises(provider)).toBe(true);
+        expect(floor(file)).toEqual(FLOOR);
+        expect(outside(file, (db) => db.prepare('SELECT writes FROM floor_floor').all())).toEqual([{ writes: 1 }]);
+        expect(zoned(file)).toBe(2);
+        await provider.end();
+    });
+
+    it('is raised for each graph of a file, a floor of its own, by its own writes (6)', async () => {
+        const { file, provider }: Store = store();
+        const second = providerOf(file, 'second');
+        expect(await raises(provider)).toBe(true);
+        expect(floor(file)).toEqual(FLOOR);
+        expect(
+            outside(file, (db) => db.prepare(`SELECT name FROM sqlite_master WHERE name LIKE 'second_floor%'`).all())
+        ).toEqual([]);
+        expect(await raises(second, 'second')).toBe(true);
+        expect(
+            outside(file, (db) =>
+                db
+                    .prepare(`SELECT name FROM sqlite_master WHERE name LIKE 'second_floor%' ORDER BY name`)
+                    .all()
+                    .map((it: any) => String(it.name))
+            )
+        ).toEqual(['second_floor', 'second_floor_eu', 'second_floor_nu']);
+        expect(floor(file)).toEqual(FLOOR);
+        await second.end();
         await provider.end();
     });
 });

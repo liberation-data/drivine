@@ -447,10 +447,13 @@ makes `<graph>_floor` and a trigger on each update of `<graph>_node` and `<graph
 `drivine_writes_1()`, a function Drivine registers on each connection and an earlier one doesn't. From then on an
 earlier Drivine, drivine4j or drivine-python, or a connection you open yourself without Drivine's functions, is refused
 each update of the graph (`no such function: drivine_writes_1`), while its reads, inserts and deletes go on; move it to
-a version that writes at this level to update the graph again. The floor is raised once for each store, a file and a
-graph, in each process, and stays raised: inside your transaction it is raised in it, so a rollback leaves none and it
-is raised again; outside one it is committed in a transaction of its own, just before the statement runs. A store
-that never holds such a moment has no floor and is as it was. Compiled Cypher that reads a text as a moment as it
+a version that writes at this level to update the graph again. The floor is raised before each statement or save that
+may write such a moment, idempotently (its statements change nothing where it stands), in that statement's own
+transaction just before it: inside your transaction, in it; outside one, in a transaction of the statement's own that
+both run and commit in. Nothing of it is remembered, so the floor is in the file exactly where such a write was
+committed: a rollback, or a savepoint you roll back, undoes both or neither, and a graph whose floor or tables were
+dropped is floored again by its next such write. A store that never holds such a moment has no floor and is as it
+was. Compiled Cypher that reads a text as a moment as it
 writes may raise the floor though it makes no zoned moment
 ([drivine-cypher-spec#255](https://github.com/liberation-data/drivine-cypher-spec/issues/255)).
 

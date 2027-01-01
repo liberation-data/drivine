@@ -54,8 +54,8 @@ export interface RootStep {
 /**
  * The line a SQLite statement opens with where it writes a moment in a time zone by name: a save whose plan holds one
  * (see WritePlan.written), or compiled Cypher the module answered `raisesFloor` for. The connection raises the store's
- * write floor before it runs the statement, once for each store in each process (see SqliteConnection, and the spec's
- * README, "Values in the store", liberation-data/drivine-cypher-spec#255).
+ * write floor, idempotently, in the statement's transaction just before each such statement (see
+ * SqliteConnection's raiseFloor, and the spec's README, "Values in the store", liberation-data/drivine-cypher-spec#255).
  */
 export const RAISES_FLOOR = '/* drivine:raises-floor */';
 
