@@ -1,10 +1,14 @@
 import { DrivineError } from '@/DrivineError';
+import { graphRefusal, ModuleStore } from '@/backend/StoreStatements';
 
 /** The graph a manager on a SQL store works on when none is named. */
 export const DEFAULT_GRAPH = 'drivine';
 
-/** What the longest name a graph gives an object adds to the graph's own: `_v__`, a hash and the `_t` beside it. */
-const LONGEST_ADDED = '_v__'.length + 8 + 2;
+/**
+ * The store layout an object's name carries, after its kind (`ix2`), so an earlier layout's index is never taken for this
+ * one's: the spec's `store.yaml` `names` pin it (drivine-cypher-spec README, `<graph>_<kind><layout>_<readable>_<hash>`).
+ */
+const LAYOUT = 2;
 
 /**
  * A graph as a SQL store keeps it, drivine4j's layout, so a store written from the JVM, from Node and from Python is
@@ -21,20 +25,22 @@ export abstract class SqlGraph {
     readonly catalog: string;
 
     /**
-     * @param engine the store's name, for what is said of a name it can't take
+     * Refuses a name the shared module refuses on the store, as drivine4j does, in the module's words, which the spec's
+     * `store.yaml` `refusals` pin: it names tables, so it is letters, digits and underscores, begins with a letter, and is
+     * short enough that each name `objectName` gives fits, with the `_t` beside it (47 on Postgres and SQLite, 112 on
+     * Oracle).
+     *
+     * @param store the store, as the module names it
      * @param maxObjectName the longest name the store allows
      */
     protected constructor(
         readonly name: string,
-        engine: string,
+        store: ModuleStore,
         private readonly maxObjectName: number
     ) {
-        const longest = maxObjectName - LONGEST_ADDED;
-        if (!new RegExp(`^[A-Za-z][A-Za-z0-9_]{0,${longest - 1}}$`).test(name)) {
-            throw new DrivineError(
-                `'${name}' can't name a graph on ${engine}: it names tables, so it is letters, digits and underscores, ` +
-                    `beginning with a letter, at most ${longest}.`
-            );
+        const refusal = graphRefusal(store, name);
+        if (refusal !== undefined) {
+            throw new DrivineError(refusal);
         }
         this.nodes = `${name}_node`;
         this.edges = `${name}_edge`;
@@ -64,19 +70,32 @@ export abstract class SqlGraph {
     }
 
     /**
-     * A name for an object of `kind` made for `parts`, as drivine4j names it, so the JVM and Node make one: the graph's
-     * name, the kind, what of the parts reads as a name, and a hash of the parts (Java's String.hashCode), leaving room
-     * for the `_t` or `_i` an object made beside it adds within the longest name the store allows.
+     * A name for an object of `kind` (`ix`, `uq`, `lx`, `v` or `t`) made for `parts`, as drivine4j and the shared module
+     * name it, so the JVM, Node and Python make one: the graph's name, the kind with this store layout's digit (`ix2`),
+     * what of the parts reads as a name, and a hash of the parts (Java's String.hashCode), leaving room for the `_t` or
+     * `_i` an object made beside it adds within the longest name the store allows. The spec's `store.yaml` `names` pin it.
      */
     objectName(kind: string, parts: string[]): string {
+        return this.named(`${kind}${LAYOUT}`, parts);
+    }
+
+    /**
+     * The name store layout 1 (Drivine 5.x) gave an object of `kind` made for `parts`: {@link objectName}'s without the
+     * layout's digit (`ix`). Only for what names an earlier layout's object, as the layout verdict drops it.
+     */
+    earlierLayoutName(kind: string, parts: string[]): string {
+        return this.named(kind, parts);
+    }
+
+    private named(tag: string, parts: string[]): string {
         const hash = (javaHash(parts.join('\u0000')) >>> 0).toString(16);
-        const fixed = `${this.name}_${kind}__${hash}`.length + 2;
+        const fixed = `${this.name}_${tag}__${hash}`.length + 2;
         const room = Math.min(Math.max(this.maxObjectName - fixed, 0), 40);
         const readable = parts
             .map((it) => it.replace(/[^A-Za-z0-9]/g, ''))
             .join('')
             .slice(0, room);
-        return `${this.name}_${kind}_${readable}_${hash}`;
+        return `${this.name}_${tag}_${readable}_${hash}`;
     }
 }
 

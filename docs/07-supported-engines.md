@@ -73,7 +73,7 @@ DATABASE_PASSWORD=secret
 DATABASE_DEFAULT_GRAPH_PATH=drivine   # names the property graph and its tables; this is the default
 ```
 
-The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 114
+The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 112
 characters. In code, it is `defaultGraphPath` on the connection's properties, or on the builder:
 `DatabaseRegistry.getInstance().builder().withProperties(properties).defaultGraphPath('tenant_a').register('TENANT_A')`.
 Two databases over one Oracle service, each naming its own graph, keep apart: each manager reads, writes and indexes
@@ -269,7 +269,7 @@ DATABASE_PASSWORD=secret
 DATABASE_DEFAULT_GRAPH_PATH=drivine   # names the graph's tables; this is the default
 ```
 
-The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 49
+The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 47
 characters; Postgres folds it to lower case. The tables are made on the first connection, when they are not there, as on
 Oracle, whichever manager is first: a database you connect to through Drivine gets the graph's tables, even if you send
 it only plain SQL. A user who may only read connects to a graph that is already there and up to date. A graph an
