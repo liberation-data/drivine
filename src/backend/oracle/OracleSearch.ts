@@ -1,9 +1,10 @@
 import { MatchingSearch, NearestSearch, searchedLabels } from '@/backend/GraphBackend';
 import { GraphStatement } from '@/backend/GraphStatement';
-import { hasLabels, jsonKey, nodeDocument, OracleGraph, sameKey } from '@/backend/oracle/OracleGraph';
+import { hasLabels, nodeDocument, OracleGraph, sameKey } from '@/backend/oracle/OracleGraph';
 import { OracleViews } from '@/backend/oracle/OracleViews';
 import { called, hinted } from '@/backend/oracle/OracleFragments';
 import { DSL_ROW as ROW_ALIAS } from '@/backend/sql/FragmentQueryRenderer';
+import { nearestStatement, NearestStatement } from '@/backend/sql/SqlNearest';
 import { TargetModel } from '@/model/RelationshipModel';
 import { fullTextSearch } from '@/cypher/SharedCypherCompiler';
 
@@ -15,43 +16,43 @@ import { fullTextSearch } from '@/cypher/SharedCypherCompiler';
  * Each goes through the index made for it (a table beside the nodes, see OracleSchemaGrammar) where there is one, and
  * otherwise reads every node of the label. A vector search goes through an index made for embeddings of the vector's
  * size only, and without one measures only the embeddings of that size: Oracle refuses to measure two sizes against
- * each other. It scores on Neo4j's scale ((1 + cos) / 2 for cosine, 1 / (1 + d²) for euclidean): approximate through
- * the index, exact without. A full-text search's candidates are the shared module's (`fullTextSearch`), its query the
- * core of Lucene's syntax: Oracle Text scores through the index, each property's score added, and sees only what has
- * been committed; without one, each term is counted as a whole word and the counts scored by BM25, as Neo4j's index
- * scores them. Either is scaled by the best hit. A hit's row is the root's of a read of the query DSL, `n_`, which its
- * `where` reads, joined back by the keys Oracle keeps ({@link sameKey}), with the hints the DSL's fragments in it ask
- * for (see OracleFragments).
+ * each other. A vector search's candidates are the shared module's (`vectorSearch`, see nearestStatement), each node's
+ * row and its score on Neo4j's scale ((1 + cos) / 2 for cosine, 1 / (1 + d²) for euclidean), approximate through the
+ * index, exact without, and by cosine with no embedding of no length, as Neo4j's index leaves one out; a hit's row is
+ * the candidate's own, with no second read of the node table. A full-text search's candidates are the shared module's
+ * (`fullTextSearch`), its query the core of Lucene's syntax: Oracle Text scores through the index, each property's score
+ * added, and sees only what has been committed; without one, each term is counted as a whole word and the counts scored
+ * by BM25, as Neo4j's index scores them. Either is scaled by the best hit, and its row joined back by the keys Oracle
+ * keeps ({@link sameKey}). A hit's row is the root's of a read of the query DSL, `n_`, which its `where` reads, with the
+ * hints the DSL's fragments in it ask for (see OracleFragments).
  */
 export class OracleSearch {
     constructor(private readonly graph: OracleGraph) {}
 
+    /**
+     * The search, as the shared module plans it (see nearestStatement). Where the catalog records an index made for
+     * embeddings of the vector's size (`search.table`), the module reads the index's table, which it names as it made it,
+     * approximately; any other measures every node of the root's labels that holds an embedding of the vector's size, so
+     * a node of another size is left out (ORA-51808 otherwise), as the other stores leave it out. The hint the DSL's
+     * fragments in a filter ask for is on its outermost SELECT (see OracleFragments).
+     */
     nearest(target: TargetModel, search: NearestSearch): GraphStatement {
-        const metric = search.similarity === 'COSINE' ? 'COSINE' : 'EUCLIDEAN_SQUARED';
-        const score = (distance: string): string =>
-            search.similarity === 'COSINE' ? `(2 - ${distance}) / 2` : `1 / (1 + ${distance})`;
-        if (search.table) {
-            // Through the index: its nearest, approximately, then tested for the root's labels as any hit is.
-            const distance = `VECTOR_DISTANCE(v.embedding, TO_VECTOR($_vector), ${metric})`;
-            const candidates =
-                `SELECT k.nid, ${score('k.distance')} AS score FROM (SELECT v.nid, ${distance} AS distance FROM ${
-                    search.table
-                } v ` + `ORDER BY distance FETCH APPROX FIRST ${search.k} ROWS ONLY) k`;
-            return this.scored(target, candidates, search);
-        }
-        // Every node of the label that holds an embedding of the vector's size (ORA-51808 for any other), so a node of
-        // another size is left out, as the other stores leave it out.
-        const value = `TO_VECTOR(JSON_SERIALIZE(JSON_QUERY(c.props, '$${jsonKey(search.property)}')))`;
-        const distance = `VECTOR_DISTANCE(${value}, TO_VECTOR($_vector), ${metric})`;
-        const held = [
-            hasLabels('c', [search.label]),
-            `JSON_EXISTS(c.props, '$${jsonKey(search.property)}')`,
-            ...(search.dimensions !== undefined ? [`VECTOR_DIMENSION_COUNT(${value}) = ${search.dimensions}`] : [])
-        ];
-        const candidates =
-            `SELECT c.nid, ${score(distance)} AS score FROM ${this.graph.nodes} c WHERE ${held.join(' AND ')} ` +
-            `ORDER BY ${distance} FETCH FIRST ${search.k} ROWS ONLY`;
-        return this.scored(target, candidates, search);
+        const views = new OracleViews(this.graph, search.depth ?? {});
+        const { text, bindings }: NearestStatement = nearestStatement(
+            target,
+            { ...search, index: search.table ? { dimensions: search.dimensions } : undefined },
+            {
+                store: 'oracle',
+                graph: this.graph.name,
+                views,
+                nodeDocument,
+                hit: (value, score) => `JSON_OBJECT('value' VALUE ${value}, 'score' VALUE ${score} RETURNING JSON)`,
+                limit: (limit) => `FETCH FIRST ${limit} ROWS ONLY`,
+                vector: (vector) => vector
+            }
+        );
+        const made = called(hinted(text, views.fragments.hints), this.graph.name, views.fragments);
+        return new GraphStatement(made.text, bindings, made.calls);
     }
 
     matching(target: TargetModel, search: MatchingSearch): GraphStatement {
