@@ -2,11 +2,22 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+    CaseInsensitive,
     CursorSpecification,
+    DatabaseRegistry,
     DatabaseType,
+    FullTextIndex,
+    GraphObjectManagerFactory,
+    NodeFragment,
+    NodeId,
+    PersistenceManagerFactory,
     QuerySpecification,
+    rangeIndex,
     SqliteConnection,
-    SqliteConnectionProvider
+    SqliteConnectionProvider,
+    TransactionContextHolder,
+    VectorIndex,
+    vectorIndex
 } from '@liberation-data/drivine';
 import { openSqlite } from '@/connection/sqlite/SqliteDriver';
 import { SqliteGraph } from '@/backend/sqlite/SqliteGraph';
@@ -15,6 +26,15 @@ import { BoundWrite, PostgresWriteStatement } from '@/backend/postgres/PostgresW
 import { HeldAsLoaded } from '@/cypher/ValueLayout';
 
 jest.setTimeout(30_000);
+
+/** A node whose saves write a lowercased copy, a full-text index's words and a vector index's embedding. */
+@NodeFragment({ labels: ['Floored'] })
+class Floored {
+    @NodeId() id: string;
+    @CaseInsensitive() email?: string;
+    @FullTextIndex() body?: string;
+    @VectorIndex({ dimensions: 3 }) embedding?: number[];
+}
 
 /** A moment in a time zone by name, as Neo4j writes it: compiled Cypher on SQLite holds its zone (compiler 0.72.0). */
 const ZONED = "CREATE (n:Z {d: datetime('2020-06-01T12:00[Europe/Stockholm]')})";
@@ -213,6 +233,50 @@ describe('the write floor of a SQLite store', () => {
         await provider.end();
     });
 
+    it('is raised for each graph of a file, a floor of its own', async () => {
+        const { file, provider }: Store = store();
+        await on(provider, async (it) => it.query(cypher(ZONED)));
+        const other = providerOf(file, 'second');
+        await on(other, async (it) => it.query(cypher(ZONED)));
+        expect(
+            outside(file, (db) =>
+                db
+                    .prepare(`SELECT name FROM sqlite_master WHERE name LIKE 'second_floor%' ORDER BY name`)
+                    .all()
+                    .map((it: any) => String(it.name))
+            )
+        ).toEqual(['second_floor', 'second_floor_eu', 'second_floor_nu']);
+        expect(() => outside(file, (db) => db.prepare(`UPDATE second_node SET props = props`).run())).toThrow(
+            /no such function: drivine_writes_1/
+        );
+        await other.end();
+        await provider.end();
+    });
+
+    it('leaves no floor and no transaction where raising it fails partway, and is raised by the next statement', async () => {
+        const { file, provider }: Store = store();
+        await on(provider, async (it) => {
+            const exec = it.db.exec.bind(it.db);
+            const failing = jest.spyOn(it.db, 'exec').mockImplementation((sql: string) => {
+                if (sql.includes('floor_floor_eu')) {
+                    throw new Error('disk I/O error');
+                }
+                exec(sql);
+            });
+            try {
+                await expect(it.query(cypher(ZONED))).rejects.toThrow(/disk I\/O error/);
+            } finally {
+                failing.mockRestore();
+            }
+            expect(it.inTransaction).toBe(false);
+            expect(floor(file)).toEqual([]);
+            expect(await it.query(cypher('MATCH (n:Z) RETURN count(n)'))).toEqual([0]);
+            await it.query(cypher(ZONED));
+        });
+        expect(floor(file)).toEqual(FLOOR);
+        await provider.end();
+    });
+
     it('is raised again in a transaction whose savepoint rolled back the floor it raised', async () => {
         const { file, provider }: Store = store();
         await on(provider, async (it) => {
@@ -227,5 +291,66 @@ describe('the write floor of a SQLite store', () => {
         });
         expect(floor(file)).toEqual(FLOOR);
         await provider.end();
+    });
+});
+
+/**
+ * Drivine's own updates of a graph go on once its floor is raised, as each connection registers `drivine_writes_1`: a
+ * save of a node that is there, a patch, the fill of lowercased copies, and the full-text and vector indexes' catch-ups.
+ */
+describe("Drivine's own updates of a SQLite store whose write floor is raised", () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'drivine-sqlite-floor-updates-'));
+
+    beforeAll(() => {
+        DatabaseRegistry.getInstance()
+            .builder()
+            .withProperties({
+                databaseType: DatabaseType.SQLITE,
+                host: '',
+                databaseName: path.join(folder, 'updates.db'),
+                defaultGraphPath: 'floored'
+            })
+            .register('floored');
+    });
+
+    afterAll(() => {
+        DatabaseRegistry.tearDown();
+        fs.rmSync(folder, { recursive: true, force: true });
+    });
+
+    it('saves, patches, fills lowercased copies and catches its search indexes up', async () => {
+        const factory = new GraphObjectManagerFactory(
+            new PersistenceManagerFactory(DatabaseRegistry.getInstance(), TransactionContextHolder.getInstance())
+        );
+        const gom = factory.get('floored');
+        const pm = factory.persistenceManagerFactory.get('floored');
+        const cypher = async (text: string): Promise<any[]> =>
+            pm.query<any>(new QuerySpecification<any>({ text, language: 'CYPHER' }));
+        await gom.indexes.ensure(vectorIndex('Floored', 'embedding', 3));
+        await gom.save(
+            Object.assign(new Floored(), { id: 'a', email: 'A@X', body: 'hello world', embedding: [1, 0, 0] })
+        );
+        await cypher(ZONED);
+        expect(await pm.query(new QuerySpecification('SELECT writes FROM floored_floor'))).toEqual([{ writes: 1 }]);
+
+        const loaded = (await gom.load(Floored, 'a'))!;
+        await gom.save(Object.assign(loaded, { body: 'goodbye world', embedding: [0, 1, 0] }));
+        await gom.patch(Floored, 'a', { set: { body: 'patched text' } });
+        await cypher("MATCH (n:Floored {id: 'a'}) SET n.email = 'C@Z'");
+        await gom.indexes.recreate(rangeIndex('Floored', 'email', { ignoreCase: true }));
+
+        const props = await pm.query<any>(
+            new QuerySpecification(`SELECT props FROM floored_node WHERE labels LIKE '%Floored%'`)
+        );
+        expect(JSON.parse(String(props[0].props))).toMatchObject({
+            body: 'patched text',
+            embedding: [0, 1, 0],
+            '__drivine.lower.email': 'c@z'
+        });
+        expect((await gom.loadMatching(Floored, 'patched', { topK: 5 })).map((it) => it.value.id)).toEqual(['a']);
+        expect((await gom.loadNearest(Floored, [0, 1, 0], { topK: 5 })).map((it) => it.value.id)).toEqual(['a']);
+        expect(
+            await cypher("MATCH (z:Z) SET z.d = datetime('2021-06-01T12:00[Europe/Paris]') RETURN z.d.timezone")
+        ).toEqual(['Europe/Paris']);
     });
 });
