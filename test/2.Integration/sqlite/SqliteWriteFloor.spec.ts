@@ -303,6 +303,21 @@ describe('the write floor of a SQLite store', () => {
         expect(floor(file)).toEqual(FLOOR);
         await provider.end();
     });
+
+    it('is in the file after a transaction whose savepoint rolled it back and that ran no zoned statement after', async () => {
+        const { file, provider }: Store = store();
+        await on(provider, async (it) => {
+            await it.startTransaction();
+            await it.query(new QuerySpecification('SAVEPOINT s'));
+            await it.query(cypher(ZONED));
+            await it.query(new QuerySpecification('ROLLBACK TO s'));
+            await it.query(new QuerySpecification('RELEASE s'));
+            await it.commitTransaction();
+        });
+        // Counted raised by the commit, so the floor must be in the file: no later statement raises it again.
+        expect(floor(file)).toEqual(FLOOR);
+        await provider.end();
+    });
 });
 
 /**

@@ -160,6 +160,13 @@ export class SqliteConnection implements Connection {
      * fails with SQLite still in the transaction leaves it open, for the rollback to end.
      */
     async commitTransaction(): Promise<void> {
+        if (this.floorRaising !== undefined && !this.endedBy) {
+            // A savepoint rolled back since the floor was raised may have undone it, and no statement after it may have
+            // raised it again: the statements are safe to run again, and the store is counted raised only after the
+            // commit (see synced).
+            const statements = storeStatements('sqlite', this.graph).raiseFloor ?? [];
+            this.guarded(() => statements.forEach((it) => this.db.exec(it)));
+        }
         this.guarded(() => this.db.exec('COMMIT'), 'committed');
         return Promise.resolve();
     }
