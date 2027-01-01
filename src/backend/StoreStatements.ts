@@ -128,6 +128,24 @@ export function storeStatements(store: ModuleStore, graph?: string): StoreStatem
 }
 
 /**
+ * Why the module refuses `graph` as the name of a graph on `store`, in its words, which the spec's `store.yaml`
+ * `refusals` pin; none where it takes it, its statements then kept for {@link storeStatements}. drivine4j's
+ * `SqlGraph.refusal`, which asks the module too.
+ */
+export function graphRefusal(store: ModuleStore, graph: string): string | undefined {
+    const key = `${store}\u0000${graph}`;
+    if (asked.has(key)) {
+        return undefined;
+    }
+    const given = ask(store, graph, {});
+    if ('error' in given) {
+        return String(given.error);
+    }
+    asked.set(key, given as StoreStatements);
+    return undefined;
+}
+
+/**
  * What the stamp's `assignIfAbsent` binds: its key, `storeId`, `assignedAt` and layout, as the module gives them, and the
  * engine `engine`, the manager's own type, which names a store the module writes no statements of too (Neptune), as
  * drivine4j binds it. The module has no clock or random source, so the id and the moment are this process's.
@@ -202,12 +220,18 @@ function parameters(store: ModuleStore, graph: string | undefined, asking: Recor
 
 /** The module's answer to a `storeStatements` request; its error thrown. */
 function answer<T>(store: ModuleStore, graph: string | undefined, asking: Record<string, any>): T {
-    const request = { storeStatements: { store, ...(graph !== undefined ? { graph } : {}), ...asking } };
-    const given = JSON.parse(cypherCompilerModule().compile(JSON.stringify(request)));
-    if (given && typeof given === 'object' && 'error' in given) {
+    const given = ask(store, graph, asking);
+    if ('error' in given) {
         throw new DrivineError(`The shared module wrote no statements for the ${store} store: ${given.error}`);
     }
     return given as T;
+}
+
+/** The module's answer to a `storeStatements` request: the statements, or `{error}`. */
+function ask(store: ModuleStore, graph: string | undefined, asking: Record<string, any>): Record<string, any> {
+    const request = { storeStatements: { store, ...(graph !== undefined ? { graph } : {}), ...asking } };
+    const given = JSON.parse(cypherCompilerModule().compile(JSON.stringify(request)));
+    return given && typeof given === 'object' ? given : {};
 }
 
 /**

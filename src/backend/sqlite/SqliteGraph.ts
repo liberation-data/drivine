@@ -49,7 +49,7 @@ export class SqliteGraph extends SqlGraph implements WriteFunction {
     readonly store = 'sqlite' as const;
 
     constructor(name: string = DEFAULT_GRAPH) {
-        super(name, 'SQLite', MAX_OBJECT_NAME);
+        super(name, 'sqlite', MAX_OBJECT_NAME);
     }
 
     /**

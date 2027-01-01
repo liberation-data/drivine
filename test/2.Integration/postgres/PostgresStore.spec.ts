@@ -248,9 +248,12 @@ describe.each(postgres)('a store on $name', (store) => {
     });
 
     it('should refuse a graph name that cannot name its tables within 63 characters', () => {
-        expect(new PostgresGraph(`g${'x'.repeat(48)}`).name).toHaveLength(49);
-        expect(() => new PostgresGraph(`g${'x'.repeat(49)}`)).toThrow(/can't name a graph on Postgres/);
-        expect(new PostgresGraph(`g${'x'.repeat(48)}`).vectors('Label', 'embedding').length + 2).toBeLessThanOrEqual(
+        expect(new PostgresGraph(`g${'x'.repeat(46)}`).name).toHaveLength(47);
+        expect(() => new PostgresGraph(`g${'x'.repeat(47)}`)).toThrow(/cannot name a graph on Postgres/);
+        expect(new PostgresGraph(`g${'x'.repeat(46)}`).objectName('ix', ['Label', 'a']).length + 2).toBeLessThanOrEqual(
+            63
+        );
+        expect(new PostgresGraph(`g${'x'.repeat(46)}`).vectors('Label', 'embedding').length + 2).toBeLessThanOrEqual(
             63
         );
     });
@@ -293,7 +296,7 @@ describe.each(postgres)('a store on $name', (store) => {
         const spec = rangeIndex('Ticket', 'title');
         expect((await gom.indexes.ensure(spec)).status).toEqual('CREATED');
         expect((await gom.indexes.ensure(spec)).status).toEqual('ALREADY_MATCHING');
-        const name = graph.objectName('ix2', ['Ticket', 'title']);
+        const name = graph.objectName('ix', ['Ticket', 'title']);
         const recorded = await pm.query<any>(
             new QuerySpecification(
                 `SELECT kind, properties, object_name FROM ${graph.catalog} WHERE label = 'Ticket' AND kind = 'RANGE_INDEX'`
