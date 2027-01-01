@@ -277,6 +277,17 @@ describe('the write floor of a SQLite store', () => {
         await provider.end();
     });
 
+    it('is raised in each database in memory, which no file names and no other connection opens', async () => {
+        for (let each = 0; each < 2; each++) {
+            const provider = providerOf(':memory:');
+            await on(provider, async (it) => {
+                await it.query(cypher(ZONED));
+                expect(await it.query(new QuerySpecification('SELECT writes FROM floor_floor'))).toEqual([{ writes: 1 }]);
+            });
+            await provider.end();
+        }
+    });
+
     it('is raised again in a transaction whose savepoint rolled back the floor it raised', async () => {
         const { file, provider }: Store = store();
         await on(provider, async (it) => {
