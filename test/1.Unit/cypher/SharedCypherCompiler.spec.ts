@@ -1,7 +1,13 @@
 import neo4j from 'neo4j-driver';
 import { DrivineError } from '@/DrivineError';
 import { DrivineLogger } from '@/logger/DrivineLogger';
-import { parametersJson, SharedCypherCompiler, SharedStore } from '@/cypher/SharedCypherCompiler';
+import {
+    cypherCompilerModule,
+    parametersJson,
+    SharedCypherCompiler,
+    SharedStore,
+    useCypherCompiler
+} from '@/cypher/SharedCypherCompiler';
 import { CypherFloat, cypherFloat } from '@liberation-data/drivine';
 import { withFloatsAsNumbers } from '@/cypher/CypherFloat';
 import { Neo4jSpecCompiler } from '@/connection/neo4j/Neo4jSpecCompiler';
@@ -530,5 +536,35 @@ describe("The shared compiler's answer", () => {
             l: neo4j.int(3)
         })();
         expect(compiled.parameters).toEqual({ _cyn_s: null, _cyn_l: BigInt(3) });
+    });
+});
+
+/**
+ * A compiled statement that writes and may make a moment in a time zone by name, which the module answers with
+ * `raisesFloor` on SQLite alone (compiler 0.72.0, liberation-data/drivine-cypher-spec#255): marked so SQLite raises its
+ * write floor first, and refused on another store, which has none, before it runs.
+ */
+describe('SharedCypherCompiler and the write floor', () => {
+    const ZONED = "CREATE (n:Z {d: datetime('2020-06-01T12:00[Europe/Stockholm]')})";
+
+    it('says a statement that writes a moment in a zone by name on SQLite raises the floor, and one that writes none not', () => {
+        const compiler = new SharedCypherCompiler('sqlite', { name: 'g' });
+        expect(compiler.compile(ZONED).raisesFloor).toBe(true);
+        expect(compiler.compile("CREATE (n:Z {d: datetime('2020-06-01T12:00+02:00')})").raisesFloor).toBe(false);
+    });
+
+    it('refuses a statement on Postgres or Oracle that the module answers raisesFloor for, naming the store', () => {
+        const module = cypherCompilerModule();
+        useCypherCompiler({ ...module, compile: () => '{"sql":"SELECT 1","parameters":{},"raisesFloor":1}' });
+        try {
+            for (const store of ['postgres', 'oracle'] as const) {
+                expect(() => new SharedCypherCompiler(store, { name: 'g' }).compile(ZONED)).toThrow(
+                    `The Cypher compiler says the statement raises the ${store} store's write floor, which Drivine ` +
+                        `raises only on SQLite.`
+                );
+            }
+        } finally {
+            useCypherCompiler(module);
+        }
     });
 });

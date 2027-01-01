@@ -288,7 +288,9 @@ export class SqliteConnection implements Connection {
      */
     private async raisedFloor(): Promise<void> {
         const store = this.floorStore();
-        if (floorsRaised.has(store) || this.floorRaising === store) {
+        // Raised again in a transaction that raised it already, as its statements may run again: a savepoint rolled
+        // back since may have undone it.
+        if (floorsRaised.has(store)) {
             return;
         }
         const statements = storeStatements('sqlite', this.graph).raiseFloor;

@@ -439,6 +439,21 @@ character escaped that JSON does not require, because a label is found by its te
 is a column. Values are held in store layout 2, a moment as a tagged map of its ISO 8601 text, and a graph an earlier
 Drivine wrote is judged, as on [Oracle](#oracle).
 
+**A moment in a time zone by name, and the store's write floor.** SQLite holds a moment in a time zone by name, such
+as `datetime('2020-06-01T12:00[Europe/Stockholm]')`, keeping its zone (the tag's `z`); Postgres and Oracle refuse one,
+naming it, before anything is written. An earlier Drivine would read such a moment and write it back at its offset,
+its zone lost, so before the first statement or save that may write one, Drivine raises the store's write floor: it
+makes `<graph>_floor` and a trigger on each update of `<graph>_node` and `<graph>_edge` that calls
+`drivine_writes_1()`, a function Drivine registers on each connection and an earlier one doesn't. From then on an
+earlier Drivine, drivine4j or drivine-python, or a connection you open yourself without Drivine's functions, is refused
+each update of the graph (`no such function: drivine_writes_1`), while its reads, inserts and deletes go on; move it to
+a version that writes at this level to update the graph again. The floor is raised once for each store, a file and a
+graph, in each process, and stays raised: inside your transaction it is raised in it, so a rollback leaves none and it
+is raised again; outside one it is committed in a transaction of its own, just before the statement runs. A store
+that never holds such a moment has no floor and is as it was. Compiled Cypher that reads a text as a moment as it
+writes may raise the floor though it makes no zoned moment
+([drivine-cypher-spec#255](https://github.com/liberation-data/drivine-cypher-spec/issues/255)).
+
 `nid` and `eid` are `AUTOINCREMENT` keys, so the id of a node or relationship that is deleted is never given to another,
 within a statement, a transaction or after it, as on Oracle and Postgres: an element id an application holds names the
 element it was read from or nothing. SQLite keeps the greatest id each table has given in its own table

@@ -1,7 +1,13 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { DatabaseType, QuerySpecification, SqliteConnection, SqliteConnectionProvider } from '@liberation-data/drivine';
+import {
+    CursorSpecification,
+    DatabaseType,
+    QuerySpecification,
+    SqliteConnection,
+    SqliteConnectionProvider
+} from '@liberation-data/drivine';
 import { openSqlite } from '@/connection/sqlite/SqliteDriver';
 import { SqliteGraph } from '@/backend/sqlite/SqliteGraph';
 import { RAISES_FLOOR, WritePlan } from '@/backend/sql/WritePlan';
@@ -31,8 +37,31 @@ describe('the write floor of a SQLite store', () => {
     /** A store of its own, in a file of its own, over the graph `floor`. */
     const store = (): Store => {
         const file = path.join(folder, `floor-${made++}.db`);
-        return { file, provider: new SqliteConnectionProvider('floor', DatabaseType.SQLITE, file, { graph: 'floor' }) };
+        return { file, provider: providerOf(file) };
     };
+
+    /** A provider of `file`, over `graph`. */
+    const providerOf = (file: string, graph = 'floor'): SqliteConnectionProvider =>
+        new SqliteConnectionProvider('floor', DatabaseType.SQLITE, file, { graph });
+
+    /** The floor's table and triggers dropped, outside Drivine. */
+    const dropFloor = (file: string): void =>
+        outside(file, (db) => {
+            db.exec('DROP TRIGGER floor_floor_nu');
+            db.exec('DROP TRIGGER floor_floor_eu');
+            db.exec('DROP TABLE floor_floor');
+        });
+
+    /** A save's statement whose plan writes back a moment in a zone by name, `tag`, as the store held it, on node `id`. */
+    const zonedSave = (id: string, tag: Record<string, any>): BoundWrite => {
+        const plan = new WritePlan();
+        plan.node(plan.shape(['Z'], 'id'), 'id', id, id, ['Z'], {
+            set: { id, d: new HeldAsLoaded('2020-06-01T12:00:00+02:00', tag) }
+        });
+        return PostgresWriteStatement.bound(new SqliteGraph('floor').writeCall('COUNT'), plan, 'sqlite');
+    };
+
+    const TAG = { $t: 'datetime', v: '2020-06-01T12:00:00+02:00', s: 'k Europe/Stockholm', z: 'Europe/Stockholm' };
 
     /** `work` on a connection of `provider`'s, given back after. */
     const on = async <R>(provider: SqliteConnectionProvider, work: (it: SqliteConnection) => Promise<R>): Promise<R> => {
@@ -93,11 +122,7 @@ describe('the write floor of a SQLite store', () => {
         const { file, provider }: Store = store();
         await on(provider, async (it) => it.query(cypher(ZONED)));
         expect(floor(file)).toEqual(FLOOR);
-        outside(file, (db) => {
-            db.exec('DROP TRIGGER floor_floor_nu');
-            db.exec('DROP TRIGGER floor_floor_eu');
-            db.exec('DROP TABLE floor_floor');
-        });
+        dropFloor(file);
         await on(provider, async (it) => it.query(cypher(ZONED)));
         expect(floor(file)).toEqual([]);
         await provider.end();
@@ -123,17 +148,84 @@ describe('the write floor of a SQLite store', () => {
 
     it('is raised before a save whose plan writes back a moment in a zone by name as the store held it', async () => {
         const { file, provider }: Store = store();
-        const tag = { $t: 'datetime', v: '2020-06-01T12:00:00+02:00', s: 'k Europe/Stockholm', z: 'Europe/Stockholm' };
-        const plan = new WritePlan();
-        plan.node(plan.shape(['Z'], 'id'), 'id', 'z1', 'z1', ['Z'], {
-            set: { id: 'z1', d: new HeldAsLoaded('2020-06-01T12:00:00+02:00', tag) }
-        });
-        const write: BoundWrite = PostgresWriteStatement.bound(new SqliteGraph('floor').writeCall('COUNT'), plan, 'sqlite');
+        const tag = TAG;
+        const write: BoundWrite = zonedSave('z1', tag);
         expect(write.text.startsWith(RAISES_FLOOR)).toBe(true);
         await on(provider, async (it) => it.query(new QuerySpecification<any>(write.text).bind(write.bindings)));
         expect(floor(file)).toEqual(FLOOR);
         const props = outside(file, (db) => db.prepare(`SELECT props FROM floor_node WHERE props LIKE '%z1%'`).get());
         expect(JSON.parse(String((props as any).props)).d).toEqual(tag);
+        await provider.end();
+    });
+
+    it('is raised once for each store, whichever provider opens the file', async () => {
+        const { file, provider }: Store = store();
+        await on(provider, async (it) => it.query(cypher(ZONED)));
+        dropFloor(file);
+        const other = providerOf(file);
+        await on(other, async (it) => it.query(cypher(ZONED)));
+        expect(floor(file)).toEqual([]);
+        await other.end();
+        await provider.end();
+    });
+
+    it('is not counted raised where SQLite rolls back the transaction it was raised in, and is raised again', async () => {
+        const { file, provider }: Store = store();
+        await on(provider, async (it) => it.query(cypher('CREATE (:Ready)')));
+        outside(file, (db) =>
+            db.exec(
+                `CREATE TRIGGER floor_abort BEFORE INSERT ON floor_node WHEN instr(NEW.labels, '"Abort"') > 0 ` +
+                    `BEGIN SELECT RAISE(ROLLBACK, 'aborted'); END`
+            )
+        );
+        await on(provider, async (it) => {
+            await it.startTransaction();
+            await expect(
+                it.query(cypher("CREATE (n:Abort {d: datetime('2020-06-01T12:00[Europe/Stockholm]')})"))
+            ).rejects.toThrow(/aborted/);
+            expect(it.inTransaction).toBe(false);
+            await it.rollbackTransaction();
+        });
+        expect(floor(file)).toEqual([]);
+        await on(provider, async (it) => {
+            await it.startTransaction();
+            await it.query(cypher(ZONED));
+            await it.commitTransaction();
+        });
+        expect(floor(file)).toEqual(FLOOR);
+        await provider.end();
+    });
+
+    it('is raised before a cursor whose statement writes a moment in a zone by name', async () => {
+        const { file, provider }: Store = store();
+        const write: BoundWrite = zonedSave('c1', TAG);
+        await on(provider, async (it) => {
+            const cursor = await it.openCursor<any>(new CursorSpecification<any>(write.text).bind(write.bindings));
+            const rows: any[] = [];
+            for await (const row of cursor) {
+                rows.push(row);
+            }
+            expect(rows.length).toBeGreaterThan(0);
+        });
+        expect(floor(file)).toEqual(FLOOR);
+        const props = outside(file, (db) => db.prepare(`SELECT props FROM floor_node WHERE props LIKE '%c1%'`).get());
+        expect(JSON.parse(String((props as any).props)).d).toEqual(TAG);
+        await provider.end();
+    });
+
+    it('is raised again in a transaction whose savepoint rolled back the floor it raised', async () => {
+        const { file, provider }: Store = store();
+        await on(provider, async (it) => {
+            await it.startTransaction();
+            await it.query(new QuerySpecification('SAVEPOINT s'));
+            await it.query(cypher(ZONED));
+            await it.query(new QuerySpecification('ROLLBACK TO s'));
+            await it.query(new QuerySpecification('RELEASE s'));
+            expect(it.inTransaction).toBe(true);
+            await it.query(cypher(ZONED));
+            await it.commitTransaction();
+        });
+        expect(floor(file)).toEqual(FLOOR);
         await provider.end();
     });
 });

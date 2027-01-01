@@ -96,6 +96,18 @@ if (JSON.stringify(hours) !== JSON.stringify([87659999])) {
     console.error(`The browser bundle read back ${JSON.stringify(hours)}, not [87659999].`);
     process.exit(1);
 }
+// A moment in a time zone by name raises the store's write floor first (compiler 0.72.0, drivine-cypher-spec#255): its
+// table and triggers are made, and an update after it still runs, the page registering drivine_writes_1.
+await manager.execute(cypher("CREATE (:Zoned {d: datetime('2020-06-01T12:00[Europe/Stockholm]')})"));
+const zoned = await manager.query(cypher('MATCH (z:Zoned) SET z.seen = true RETURN toString(z.d), z.d.timezone'));
+const floor = await manager.query(new Drivine.QuerySpecification('SELECT writes FROM movies_floor'));
+if (
+    JSON.stringify(zoned) !== JSON.stringify([['2020-06-01T12:00:00+02:00[Europe/Stockholm]', 'Europe/Stockholm']]) ||
+    JSON.stringify(floor) !== JSON.stringify([{ writes: 1 }])
+) {
+    console.error(`The browser bundle read back ${JSON.stringify(zoned)} and floor ${JSON.stringify(floor)}.`);
+    process.exit(1);
+}
 // A failed statement closes its connection, the only one open, and the provider ends: the graph outlives them, as a
 // file does.
 const failed = await manager.query(cypher('THIS IS NOT CYPHER')).then(
