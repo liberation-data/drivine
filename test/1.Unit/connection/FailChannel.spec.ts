@@ -8,6 +8,7 @@ import { PostgresResultMapper } from '@/connection/postgres/PostgresResultMapper
 import { OracleConnection } from '@/connection/oracle/OracleConnection';
 import { OracleIndexedProperties } from '@/backend/oracle/OracleIndexedProperties';
 import { QuerySpecification } from '@/query/QuerySpecification';
+import { errorChain, MOST_CAUSES } from '@/utils/ErrorChain';
 
 /** node-postgres's error of the server's: its message apart from its context, its code the SQLSTATE. */
 const postgres = (message: string, code: string, where?: string): DatabaseError =>
@@ -117,6 +118,17 @@ describe('FailChannel', () => {
             const wrapper: any = Object.assign(new Error('wrapper'), { cause: coded });
             coded.cause = wrapper;
             expect(failed(wrapper, 'postgres')?.gqlStatus).toEqual('25N13');
+        });
+
+        it('reads no more than MOST_CAUSES errors of one failure', () => {
+            const beneath = (depth: number): Error =>
+                Array.from({ length: depth }).reduce<Error>(
+                    (cause, _, i) => Object.assign(new Error(`wrapper ${i}`), { cause }),
+                    new Error(CODED)
+                );
+            expect(errorChain(beneath(MOST_CAUSES))).toHaveLength(MOST_CAUSES);
+            expect(failed(beneath(MOST_CAUSES - 1), 'postgres')?.gqlStatus).toEqual('25N13');
+            expect(failed(beneath(MOST_CAUSES), 'postgres')).toBeUndefined();
         });
 
         it("reads a message its driver hands apart from its context whole, a value holding 'Detail:' among it", () => {
@@ -230,6 +242,16 @@ describe('FailChannel', () => {
                 'Neo.ClientError.Statement.TypeError'
             ]);
             expect(wrapped.cause).toBe(neo4j);
+        });
+
+        it("takes the driver's causes only down to the first that is no GQL error, and no code that is no text", () => {
+            const deeper = new GQLError('below a plain error', '22N01', 'error: data exception - invalid type');
+            const plain = Object.assign(new Error('not a GQL error'), { cause: deeper });
+            const top = new GQLError('the first cause', '22N38', 'error: data exception', undefined, plain);
+            const neo4j = new Neo4jError('Type mismatch', 'Neo.ClientError.Statement.TypeError', '22G03', 'x', undefined, top);
+            expect(DrivineError.withRootCause(neo4j).gqlCauses).toEqual(['22N38']);
+            const uncoded = Object.assign(new Error('no code'), { name: 'Neo4jError', gqlStatus: '50N42', code: 7 });
+            expect(DrivineError.withRootCause(uncoded).neo4jCode).toBeNull();
         });
 
         it("is whatever the driver gives Memgraph's failure, and none for an error that is no driver's, as FalkorDB's", () => {
