@@ -524,7 +524,7 @@ where: q.mentions.none((m) => m.resolvedId.eq(entityId))
 cursors, orders, grouped reads and a `patch`'s `where` are the shared compiler's SQL for the Cypher the DSL writes for
 Neo4j ([drivine-cypher-spec#235](https://github.com/liberation-data/drivine-cypher-spec/issues/235)), so a `Date` is
 compared and ordered by the tag the store holds it as (see
-[Upgrading to 6.0](22-upgrading-to-6.md#values-are-held-as-layout-2-holds-them)), and any value as Cypher compares and
+[Breaking changes](20-breaking-changes.md#values-are-held-as-layout-2-holds-them)), and any value as Cypher compares and
 orders it. A property whose name begins with `$` is read as the store holds it too. A grouped read orders its groups by
 a property key, or a path key by its node's id, as Cypher orders it, a date by its moment, and a text before a boolean
 before a number. Its `min` and `max` are the value of a node of the group, in Cypher's order, of any kind: a text, or
