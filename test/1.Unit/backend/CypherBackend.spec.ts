@@ -60,7 +60,7 @@ describe('CypherBackend', () => {
     });
 
     describe('contended', () => {
-        const bolt = (code: string): Neo4jError => new Neo4jError(code, code);
+        const bolt = (code: string): Neo4jError => new Neo4jError(code, code, '50N42', 'error: general processing exception - unexpected error');
 
         it('should take a transient error over Bolt as contention, however deep it is wrapped', () => {
             expect(backend.contended(bolt('Neo.TransientError.Transaction.DeadlockDetected'))).toBe(true);

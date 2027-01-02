@@ -109,6 +109,13 @@ export interface StoreStatements {
      * library tells the compiler of as `indexedProperties` (drivine-cypher-spec#432, see `OracleIndexedProperties`).
      */
     labelled?: string;
+    /**
+     * On SQLite, what raises the store's write floor, each safe to run again: run in its transaction just before each
+     * statement or save that writes a moment in a time zone by name, so an earlier Drivine, which would write one back
+     * with its zone lost, is refused its updates (liberation-data/drivine-cypher-spec#255; see SqliteConnection's
+     * raiseFloor).
+     */
+    raiseFloor?: string[];
     stamp: StampStatements;
     marker: MarkerStatements;
 }

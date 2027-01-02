@@ -6,6 +6,7 @@ import {
     written
 } from '@/connection/sqlite/SqliteHostFunctions';
 import { nodeRequire } from '@/utils/NodeRequire';
+import { failed, NOT_HELD } from '@/connection/FailChannel';
 
 const PACKAGE = '@liberation-data/drivine-cypher-compiler';
 
@@ -127,19 +128,36 @@ describe('SqliteHostFunctions', () => {
             expect(row('SELECT ? REGEXP ?', text, pattern)).toEqual([BigInt(expected)]);
         });
 
+        const NOT_HELD_STATUS = ['DRIVINE_NOT_HELD', [], null];
+        const REGEX_INVALID = ['22000', ['22N11'], 'Neo.ClientError.Statement.SemanticError'];
+        const unsupported = (what: string): string =>
+            `${what} is not supported on this platform; rewrite the pattern without it.`;
         it.each([
-            ['a++b', 'a possessive quantifier is not supported on this platform; rewrite the pattern without it.'],
-            ['(?<=a)b', 'a lookbehind is not supported on this platform; rewrite the pattern without it.'],
-            ['(a)\\1', 'a back reference is not supported on this platform; rewrite the pattern without it.'],
-            [
-                'x'.repeat(2_000_001),
-                'a pattern written as more than 2000000 characters is not supported on this platform; rewrite the pattern without it.'
-            ],
-            ['[&&]', 'Bad class syntax'],
-            ['\\p{IsAll}', 'Unknown character property name {IsAll}']
-        ])('refuses %#, naming what it refuses, with no prefix', (pattern, message) => {
-            expect(() => row('SELECT ? REGEXP ?', 'a', pattern)).toThrow(new Error(message));
-        });
+            ['a++b', NOT_HELD_STATUS, NOT_HELD + unsupported('a possessive quantifier')],
+            ['(?<=a)b', NOT_HELD_STATUS, NOT_HELD + unsupported('a lookbehind')],
+            ['(a)\\1', NOT_HELD_STATUS, NOT_HELD + unsupported('a back reference')],
+            ['x'.repeat(2_000_001), NOT_HELD_STATUS, NOT_HELD + unsupported('a pattern written as more than 2000000 characters')],
+            ['[&&]', REGEX_INVALID, 'Invalid Regex: Bad class syntax'],
+            ['\\p{IsAll}', REGEX_INVALID, 'Invalid Regex: Unknown character property name {IsAll}']
+        ])(
+            "refuses %#, with the fail channel's code, which a compiled statement's failure is raised by",
+            (pattern, status, message) => {
+                // The module's failure, `<code>[;<neo4j>]|<message>`, as the statement fails with it: raised as a compiled
+                // statement's failure is, by the code, the message after the bar (host.yaml's failures).
+                const failure = (() => {
+                    try {
+                        row('SELECT ? REGEXP ?', 'a', pattern);
+                    } catch (e) {
+                        return e;
+                    }
+                    throw new Error(`${pattern.substring(0, 20)} is not refused`);
+                })();
+                const raised = failed(failure, 'sqlite');
+                expect([raised?.gqlStatus, raised?.gqlCauses, raised?.neo4jCode]).toEqual(status);
+                expect(raised?.message).toEqual(message);
+                expect(raised?.rootCause).toBe(failure);
+            }
+        );
 
         it('takes a pattern of 2,000,000 characters', () => {
             expect(row('SELECT ? REGEXP ?', 'a', 'x'.repeat(2_000_000))).toEqual([BigInt(0)]);

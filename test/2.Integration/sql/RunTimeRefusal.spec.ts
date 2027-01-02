@@ -2,6 +2,7 @@ import {
     ConnectionPropertiesFromEnv,
     DatabaseRegistry,
     DatabaseType,
+    DrivineError,
     PersistenceManager,
     PersistenceManagerFactory,
     QuerySpecification,
@@ -17,12 +18,18 @@ const mergeArithmetic = (i: number): string =>
 /** What a statement that writes says of a value whose kind only the row tells, before it writes anything. */
 const GUARDED =
     'A value is of a kind Neo4j fails the statement for, which only the row tells, so the statement writes nothing';
+/** The fail channel's code of GUARDED (drivine-cypher-spec#1019): a type mismatch, whichever test held (#1028). */
+const GUARDED_CODE = '22G03>22N01';
 /** #706's: `keys()` of a list, the label given. */
 const keysOfList = (label: string): string => `MATCH (n:${label}) RETURN keys(collect(n.vn)[0])`;
 const KEYS = 'keys() takes a map, a node or a relationship, as in Neo4j, not a';
+/** The fail channel's code of KEYS: an argument of a kind the function doesn't take. */
+const KEYS_CODE = '22N38>22N01';
 /** A read of a node the statement deleted, the node's `k` given. */
 const deletedRead = (k: number): string => `MATCH (n:DN) WHERE n.k = ${k} DELETE n RETURN n.v`;
 const DELETED = 'A node the statement deleted has no properties or labels to read, as in Neo4j';
+/** The fail channel's code of DELETED: an entity the statement deleted. */
+const DELETED_CODE = '25N13';
 
 const cypher = async (pm: PersistenceManager, text: string): Promise<any[]> =>
     pm.query(new QuerySpecification({ text, language: 'CYPHER' }));
@@ -44,14 +51,32 @@ function text(e: unknown): string {
     return lines.join('\n');
 }
 
-/** The failure of `statement` on `pm`, as {@link text}, after the statement. */
-async function refused(pm: PersistenceManager, statement: string): Promise<string> {
+/** A statement's failure: the error the persistence manager threw, and its messages and its causes', as {@link text}. */
+interface Refusal {
+    error: DrivineError;
+    text: string;
+}
+
+/** The failure of `statement` on `pm`: the error, and its text after the statement. */
+async function refused(pm: PersistenceManager, statement: string): Promise<Refusal> {
     try {
         await cypher(pm, statement);
     } catch (e) {
-        return `${statement}\n${text(e)}`;
+        return { error: e as DrivineError, text: `${statement}\n${text(e)}` };
     }
     throw new Error(`${statement} ran, where it was to be refused`);
+}
+
+/**
+ * `refusal` is raised with the GQL status of the fail channel's `code` (drivine-cypher-spec#1019), the chain's head and
+ * its causes, and the compiler's `message` after the code's bar, whichever carrier the store handed it through.
+ */
+function assertRaised(refusal: Refusal, code: string, message: string): void {
+    const [gqlStatus, ...gqlCauses] = code.split('>');
+    expect([refusal.error.gqlStatus, refusal.error.gqlCauses]).toEqual([gqlStatus, gqlCauses]);
+    expect(refusal.error.message).toContain(message);
+    expect(refusal.error.message).not.toContain(`${code}|`);
+    expect(refusal.text).toContain(`${code}|${message}`);
 }
 
 /**
@@ -97,16 +122,20 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))('A ru
     };
     const admin = (): PersistenceManager => manager(graphFor('admin'), 'admin');
 
-    const assertOwnMessage = (error: string, message: string): void => {
-        expect(error).toContain(postgres ? message : `ORA-20419: ${message}`);
-        expect(error).not.toContain(postgres ? 'invalid input syntax' : 'ORA-01722');
+    /** Raised from the graph's `<graph>_fail`, which hands the store the compiler's text alone. */
+    const assertOwnMessage = (refusal: Refusal, code: string, message: string): void => {
+        assertRaised(refusal, code, message);
+        expect(refusal.text).toContain(postgres ? `${code}|${message}` : `ORA-20419: ${code}|${message}`);
+        expect(refusal.text).not.toContain(postgres ? 'invalid input syntax' : 'ORA-01722');
     };
-    const assertCastMessage = (error: string, message: string): void => {
+    /** Raised from the cast of the text to a number, where the store keeps no `<graph>_fail`. */
+    const assertCastMessage = (refusal: Refusal, code: string, message: string): void => {
+        assertRaised(refusal, code, message);
         if (postgres) {
-            expect(error).toContain(`invalid input syntax for type integer: "${message}`);
+            expect(refusal.text).toContain(`invalid input syntax for type integer: "${code}|${message}`);
         } else {
-            expect(error).toContain('ORA-01722');
-            expect(error).not.toContain('ORA-20419');
+            expect(refusal.text).toContain('ORA-01722');
+            expect(refusal.text).not.toContain('ORA-20419');
         }
     };
     const dropFail = async (pm: PersistenceManager, graph: string): Promise<void> =>
@@ -141,7 +170,7 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))('A ru
         // message for them all before it writes (drivine-cypher-spec#458, #493), alike with the function and without it.
         const pm = manager(graphFor('merge'), 'merge');
         await cypher(pm, 'CREATE (:DivP {i: 3, flag: true})');
-        expect(await refused(pm, mergeArithmetic(3))).toContain(GUARDED);
+        assertRaised(await refused(pm, mergeArithmetic(3)), GUARDED_CODE, GUARDED);
         expect(await cypher(pm, mergeArithmetic(4))).toEqual([]);
         expect((await cypher(pm, 'MATCH ()-[r:DB]->() RETURN count(r)')).map(Number)).toEqual([0]);
     });
@@ -149,14 +178,14 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))('A ru
     it("keys() of a list read as the statement runs fails with the refusal's message, and over no such row runs (#706)", async () => {
         const pm = manager(graphFor('keys'), 'keys');
         await cypher(pm, 'CREATE (:T {vn: 3})');
-        assertOwnMessage(await refused(pm, keysOfList('T')), KEYS);
+        assertOwnMessage(await refused(pm, keysOfList('T')), KEYS_CODE, KEYS);
         expect(await cypher(pm, keysOfList('TNone'))).toEqual([null]);
     });
 
     it("a read of a node the statement deleted fails with the refusal's message, and the node stays, and over no such row runs", async () => {
         const pm = manager(graphFor('deleted'), 'deleted');
         await cypher(pm, "CREATE (:DN {k: 1, v: 'a'})");
-        assertOwnMessage(await refused(pm, deletedRead(1)), DELETED);
+        assertOwnMessage(await refused(pm, deletedRead(1)), DELETED_CODE, DELETED);
         expect((await cypher(pm, 'MATCH (n:DN) RETURN count(n)')).map(Number)).toEqual([1]);
         expect(await cypher(pm, deletedRead(2))).toEqual([]);
         expect((await cypher(pm, 'MATCH (n:DN) RETURN count(n)')).map(Number)).toEqual([1]);
@@ -170,9 +199,9 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))('A ru
         await cypher(nf, 'RETURN 1');
         await dropFail(nf, bare);
         await cypher(nf, "CREATE (:DivP {i: 3, flag: true}), (:T {vn: 3}), (:DN {k: 1, v: 'a'})");
-        expect(await refused(nf, mergeArithmetic(3))).toContain(GUARDED);
-        assertCastMessage(await refused(nf, keysOfList('T')), KEYS);
-        assertCastMessage(await refused(nf, deletedRead(1)), DELETED);
+        assertRaised(await refused(nf, mergeArithmetic(3)), GUARDED_CODE, GUARDED);
+        assertCastMessage(await refused(nf, keysOfList('T')), KEYS_CODE, KEYS);
+        assertCastMessage(await refused(nf, deletedRead(1)), DELETED_CODE, DELETED);
         // Rows that never reach a refusal, and statements with none, run alike.
         expect(await cypher(nf, mergeArithmetic(4))).toEqual([]);
         expect(await cypher(nf, keysOfList('TNone'))).toEqual([null]);
@@ -180,8 +209,8 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))('A ru
         expect((await cypher(nf, 'MATCH (n:DN) RETURN count(n) + 2')).map(Number)).toEqual([3]);
         // Ensured again, the store has the function, and the refusal gives its own message, on the first pool too.
         const again = await ensureAgain(nf, bare, 'nf_again');
-        assertOwnMessage(await refused(again, keysOfList('T')), KEYS);
-        assertOwnMessage(await refused(nf, deletedRead(1)), DELETED);
+        assertOwnMessage(await refused(again, keysOfList('T')), KEYS_CODE, KEYS);
+        assertOwnMessage(await refused(nf, deletedRead(1)), DELETED_CODE, DELETED);
     });
 
     (postgres ? it : it.skip)(
@@ -191,10 +220,10 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))('A ru
             const gone = graphFor('gone');
             const pm = manager(gone, 'gone');
             await cypher(pm, 'CREATE (:T {vn: 3})');
-            assertOwnMessage(await refused(pm, keysOfList('T')), KEYS);
+            assertOwnMessage(await refused(pm, keysOfList('T')), KEYS_CODE, KEYS);
             await dropFail(pm, gone);
-            expect(await refused(pm, keysOfList('T'))).toContain(`function ${gone}_fail(text) does not exist`);
-            assertCastMessage(await refused(pm, keysOfList('T')), KEYS);
+            expect((await refused(pm, keysOfList('T'))).text).toContain(`function ${gone}_fail(text) does not exist`);
+            assertCastMessage(await refused(pm, keysOfList('T')), KEYS_CODE, KEYS);
             expect(await cypher(pm, keysOfList('TNone'))).toEqual([null]);
         }
     );
@@ -213,13 +242,13 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))('A ru
             try {
                 await sql(su, `GRANT SELECT ON ${g}_node, ${g}_edge, ${g}_schema TO ${role}`);
                 const reader = manager(g, 'reader', { userName: role, password: 'reader' });
-                assertOwnMessage(await refused(reader, keysOfList('T')), KEYS);
+                assertOwnMessage(await refused(reader, keysOfList('T')), KEYS_CODE, KEYS);
                 await sql(su, `REVOKE EXECUTE ON FUNCTION ${g}_fail(text) FROM PUBLIC`);
-                expect(await refused(reader, keysOfList('TNone'))).toContain(
+                expect((await refused(reader, keysOfList('TNone'))).text).toContain(
                     `permission denied for function ${g}_fail`
                 );
                 expect(await cypher(reader, keysOfList('TNone'))).toEqual([null]);
-                assertCastMessage(await refused(reader, keysOfList('T')), KEYS);
+                assertCastMessage(await refused(reader, keysOfList('T')), KEYS_CODE, KEYS);
                 await ended(`${g}_reader`);
             } finally {
                 await sql(su, `GRANT EXECUTE ON FUNCTION ${g}_fail(text) TO PUBLIC`);
@@ -245,8 +274,8 @@ describe.each(sqlStores().filter((it) => it.type !== DatabaseType.SQLITE))('A ru
                 await sql(su, `REVOKE EXECUTE ON FUNCTION ${g}_fail(text) FROM PUBLIC`);
                 const reader = manager(g, 'reader', { userName: role, password: 'reader' });
                 expect(await cypher(reader, keysOfList('TNone'))).toEqual([null]);
-                assertCastMessage(await refused(reader, keysOfList('T')), KEYS);
-                assertOwnMessage(await refused(owner, keysOfList('T')), KEYS);
+                assertCastMessage(await refused(reader, keysOfList('T')), KEYS_CODE, KEYS);
+                assertOwnMessage(await refused(owner, keysOfList('T')), KEYS_CODE, KEYS);
                 await ended(`${g}_reader`);
             } finally {
                 await sql(su, `GRANT EXECUTE ON FUNCTION ${g}_fail(text) TO PUBLIC`);

@@ -1,5 +1,7 @@
 import { Direction } from '@/annotation/Metadata';
-import { WritePlan } from '@/backend/sql/WritePlan';
+import { RAISES_FLOOR, raisesFloor, WritePlan } from '@/backend/sql/WritePlan';
+import { PostgresWriteStatement } from '@/backend/postgres/PostgresWriteStatement';
+import { HeldAsLoaded } from '@/cypher/ValueLayout';
 import { cypherFloat } from '@/cypher/CypherFloat';
 import { cypherCompilerModule, useCypherCompiler } from '@/cypher/SharedCypherCompiler';
 
@@ -83,5 +85,44 @@ describe('WritePlan', () => {
         const plan = new WritePlan();
         plan.ref(plan.shape(['Person'], 'id'), 'nobody', undefined);
         expect(plan.plan[0]).toMatchObject({ op: 'ref', id: null });
+    });
+});
+
+/**
+ * A save whose plan writes a moment in a time zone by name, here a tag the store held as loaded, written back as it was
+ * (liberation-data/drivine-cypher-spec#255): on SQLite its statement opens with RAISES_FLOOR, so the connection raises
+ * the store's write floor first; on Postgres it is refused as it is bound, before anything runs.
+ */
+describe('PostgresWriteStatement.bound and the write floor', () => {
+    const zoned = { $t: 'datetime', v: '2020-06-01T12:00:00+02:00', s: 'k Europe/Stockholm', z: 'Europe/Stockholm' };
+    const planOf = (d: any): WritePlan => {
+        const plan = new WritePlan();
+        plan.node(plan.shape(['Z'], 'id'), 'id', 'z1', 'z1', ['Z'], { set: { id: 'z1', d } });
+        return plan;
+    };
+
+    it('marks the statement of a plan that writes a zoned moment on SQLite, and no other', () => {
+        const held = PostgresWriteStatement.bound('SELECT 1', planOf(new HeldAsLoaded('x', zoned)), 'sqlite');
+        expect(held.text).toEqual(`${RAISES_FLOOR}\nSELECT 1`);
+        expect(raisesFloor(held.text)).toBe(true);
+        expect(JSON.parse(held.bindings[WritePlan.PLAN])[0].set.d).toEqual(zoned);
+        const plain = PostgresWriteStatement.bound('SELECT 1', planOf(new Date(0)), 'sqlite');
+        expect(plain.text).toEqual('SELECT 1');
+        expect(raisesFloor(plain.text)).toBe(false);
+    });
+
+    it('refuses on Postgres a plan that writes a zoned moment, naming the store', () => {
+        expect(() =>
+            PostgresWriteStatement.bound('SELECT 1', planOf(new HeldAsLoaded('x', zoned)), 'postgres')
+        ).toThrow(
+            "A value holding a moment in a time zone by name can't be saved to the postgres store, which has no write " +
+                'floor for it.'
+        );
+    });
+
+    it('reads the mark on the first line, or the second after another mark, and nowhere else', () => {
+        expect(raisesFloor(`/* drivine:json */\n${RAISES_FLOOR}\nSELECT 1`)).toBe(true);
+        expect(raisesFloor(`SELECT 1\n-- x\n${RAISES_FLOOR}`)).toBe(false);
+        expect(raisesFloor(`SELECT '${RAISES_FLOOR}'`)).toBe(false);
     });
 });

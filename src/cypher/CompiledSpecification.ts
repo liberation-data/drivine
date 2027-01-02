@@ -14,6 +14,8 @@ export interface CompiledSpecification<T> {
     setup: string[];
     rows: CompiledRows;
     nonFinite: boolean;
+    /** Whether the store's write floor is raised before it runs (see CompiledCypher). */
+    raisesFloor?: boolean;
 }
 
 /**
@@ -34,7 +36,13 @@ export function compiledSpecification<T>(
         .limit(spec._limit)
         .bind(compiled.parameters)
         .addPostProcessors(...spec.postProcessors);
-    return { spec: Object.freeze(sql), setup: compiled.setup, rows: compiled.rows, nonFinite: compiled.nonFinite };
+    return {
+        spec: Object.freeze(sql),
+        setup: compiled.setup,
+        rows: compiled.rows,
+        nonFinite: compiled.nonFinite,
+        raisesFloor: compiled.raisesFloor ?? false
+    };
 }
 
 /**

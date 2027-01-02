@@ -7,6 +7,8 @@ import { CursorSpecification } from '@/cursor/CursorSpecification';
 import { StatementLogger } from '@/logger/StatementLogger';
 import { DrivineLogger } from '@/logger';
 import { ensuringGraph, JSON_ROWS, SqliteGraph } from '@/backend/sqlite/SqliteGraph';
+import { RAISES_FLOOR, raisesFloor } from '@/backend/sql/WritePlan';
+import { storeStatements } from '@/backend/StoreStatements';
 import { SqliteSpecCompiler } from '@/connection/sqlite/SqliteSpecCompiler';
 import { SqliteCursor } from '@/connection/sqlite/SqliteCursor';
 import { readVectorIndexes, searchesVectors } from '@/backend/sqlite/SqliteVectorIndexes';
@@ -19,11 +21,12 @@ import {
     waitingOutLocks
 } from '@/connection/sqlite/SqliteDriver';
 import type { SearchCatchUp } from '@/backend/GraphStatement';
-import { compiledSpecification } from '@/cypher/CompiledSpecification';
+import { CompiledSpecification, compiledSpecification } from '@/cypher/CompiledSpecification';
 import { SharedCypherCompiler } from '@/cypher/SharedCypherCompiler';
 import { DEFAULT_GRAPH } from '@/backend/sql/SqlGraph';
 import { readLayout, readLayoutAfter } from '@/cypher/ValueLayout';
 import { DrivineError } from '@/DrivineError';
+import { failed } from '@/connection/FailChannel';
 
 /** How long a transaction may hold the file's write lock before its end is warned of: drivine4j's five seconds. */
 export const LONG_LOCK_MILLIS = 5_000;
@@ -53,6 +56,8 @@ export const LONG_LOCK_MILLIS = 5_000;
  *   whatever its outcome, and each statement, SQLite is asked whether it is in a transaction (see synced). A commit
  *   that fails with SQLite still in the transaction, as a deferred foreign key left unsatisfied does, leaves it open to
  *   be rolled back, and a connection is never given back inside a transaction (#1020).
+ * - Each statement that may write a moment in a time zone by name raises the store's write floor first, idempotently,
+ *   in its own transaction, just before it (see raiseFloor).
  */
 export class SqliteConnection implements Connection {
     private readonly logger = new DrivineLogger(SqliteConnection.name);
@@ -93,30 +98,28 @@ export class SqliteConnection implements Connection {
         const given = spec.finalizedCopy('SQL');
         const cypher = given.statement.language === 'CYPHER' ? await this.compiled(given) : undefined;
         const finalizedSpec = cypher ?? given;
-        const ensuring = ensuringGraph(finalizedSpec.statement.text);
-        if (ensuring) {
-            await this.waitingOutLocks(() => ensure(this.db, ensuring, this.inTransaction));
-            return [];
+        if (raisesFloor(finalizedSpec.statement.text)) {
+            if (!this.inTransaction) {
+                // Raised, run and committed in one transaction of their own (see raiseFloor).
+                return this.inFloorTransaction(async () => this.ran(spec, finalizedSpec, cypher));
+            }
+            this.raiseFloor();
         }
-        const compiled = new SqliteSpecCompiler(finalizedSpec).compile();
-        const hrStart = timerStart();
-        const catchUp = cypher ? undefined : finalizedSpec._searchCatchUp;
-        const rows = catchUp
-            ? await this.searched(compiled, catchUp, () =>
-                  catchUp.without ? new SqliteSpecCompiler(replanned(finalizedSpec)).compile() : compiled
-              )
-            : await this.waitingOutLocks(() => this.db.prepare(compiled.statement).all(...bound(compiled.parameters)));
-        new StatementLogger(this.sessionId()).log(spec, hrStart);
-        // Read into arrays of this realm: the driver's are its own, which a test's deep equality tells apart.
-        // A whole number past 2^53 in a JSON row, compiled Cypher's or the object manager's own, is kept as a bigint (#741).
-        const json = compiled.statement.startsWith(JSON_ROWS);
-        const read = Array.from(rows, (it) => (json ? jsonRow(it) : { ...it }));
-        return this.resultMapper.mapQueryResults<T>(cypher ? read.map((it) => it.result) : read, finalizedSpec);
+        return this.ran(spec, finalizedSpec, cypher);
     }
 
     async openCursor<T>(spec: CursorSpecification<T>): Promise<SqliteCursor<T>> {
         this.refuseEnded();
         const finalizedSpec = spec.finalizedCopy('SQL');
+        if (raisesFloor(finalizedSpec.statement.text)) {
+            if (this.inTransaction) {
+                this.raiseFloor();
+            } else {
+                // A cursor runs its statement as it is read, outside any transaction the connection opens: the floor is
+                // raised and committed in one of its own just before it is opened.
+                await this.inFloorTransaction(() => undefined);
+            }
+        }
         // A cursor's statement isn't run by `searched`, which catches a side table up first: a full-text search that would
         // read its FTS5 table is opened as the plan that reads no part of it, and a vector search as it is, each as a search
         // that can't catch up is run, slower but never stale.
@@ -203,6 +206,44 @@ export class SqliteConnection implements Connection {
         return Promise.resolve();
     }
 
+    /** `query`'s statement, `finalizedSpec`, run: compiled from `cypher` where it is, and its rows read. */
+    private async ran<T>(
+        spec: QuerySpecification<T>,
+        finalizedSpec: QuerySpecification<T>,
+        cypher: QuerySpecification<T> | undefined
+    ): Promise<any[]> {
+        const ensuring = ensuringGraph(finalizedSpec.statement.text);
+        if (ensuring) {
+            await this.waitingOutLocks(() => ensure(this.db, ensuring, this.inTransaction));
+            return [];
+        }
+        const compiled = new SqliteSpecCompiler(finalizedSpec).compile();
+        const hrStart = timerStart();
+        const catchUp = cypher ? undefined : finalizedSpec._searchCatchUp;
+        let rows;
+        try {
+            rows = catchUp
+                ? await this.searched(compiled, catchUp, () =>
+                      catchUp.without ? new SqliteSpecCompiler(replanned(finalizedSpec)).compile() : compiled
+                  )
+                : await this.waitingOutLocks(() =>
+                      this.db.prepare(compiled.statement).all(...bound(compiled.parameters))
+                  );
+        } catch (e) {
+            // A compiled statement's failure that carries the fail channel's code, or is the store's own that Neo4j
+            // raises too, throws Neo4j's failure (see failed): node:sqlite throws a function's error as the function
+            // threw it, drivine_fail's and the module's host functions' text, and a compiled write's store error with
+            // its result code.
+            throw (cypher && failed(e, 'sqlite', spec)) || e;
+        }
+        new StatementLogger(this.sessionId()).log(spec, hrStart);
+        // Read into arrays of this realm: the driver's are its own, which a test's deep equality tells apart.
+        // A whole number past 2^53 in a JSON row, compiled Cypher's or the object manager's own, is kept as a bigint (#741).
+        const json = compiled.statement.startsWith(JSON_ROWS);
+        const read = Array.from(rows, (it) => (json ? jsonRow(it) : { ...it }));
+        return this.resultMapper.mapQueryResults<T>(cypher ? read.map((it) => it.result) : read, finalizedSpec);
+    }
+
     /**
      * The Cypher statement of `spec` compiled to SQL over the graph's tables, as a specification of that SQL, which opens
      * with `/* drivine:json *\/`: each of its text values is JSON. Refused on a SQLite before 3.53.2.
@@ -217,17 +258,20 @@ export class SqliteConnection implements Connection {
         const vectors = searchesVectors(spec.statement.text)
             ? await this.waitingOutLocks(() => readVectorIndexes(this.db, new SqliteGraph(this.graph).catalog, this.graph))
             : undefined;
-        const compiled = compiledSpecification(
+        const cypher: CompiledSpecification<T> = compiledSpecification(
             spec,
             new SharedCypherCompiler('sqlite', {
                 name: this.graph,
                 vectorIndexes: vectors?.indexes,
                 vectorTables: vectors?.tables
             })
-        ).spec;
+        );
+        const compiled = cypher.spec;
+        // One that may write a moment in a time zone by name raises the store's write floor first (see raiseFloor).
+        const marks = cypher.raisesFloor ? `${JSON_ROWS}\n${RAISES_FLOOR}` : JSON_ROWS;
         return Object.freeze(
             new QuerySpecification<T>()
-                .withStatement({ text: `${JSON_ROWS}\n${compiled.statement.text}`, language: 'SQL' })
+                .withStatement({ text: `${marks}\n${compiled.statement.text}`, language: 'SQL' })
                 .skip(compiled._skip)
                 .limit(compiled._limit)
                 .bind(compiled.parameters)
@@ -252,6 +296,46 @@ export class SqliteConnection implements Connection {
             this.endedBy = failure instanceof Error ? failure : new Error(String(failure));
         }
         this.warnOfLongLock(ending);
+    }
+
+    /**
+     * Raises the store's write floor, its `raiseFloor` statements (StoreStatements), in the open transaction, just
+     * before a statement that opens with RAISES_FLOOR: a save or compiled Cypher that may write a moment in a time zone
+     * by name, which an earlier Drivine would write back at its offset, its zone lost. The floor's triggers call
+     * `drivine_writes_1()`, which Drivine registers on each connection and an earlier one doesn't, so an earlier client
+     * is refused its updates and keeps its reads (the spec's README, "Values in the store",
+     * liberation-data/drivine-cypher-spec#255).
+     *
+     * Run before every such statement, its statements each safe to run again, and nothing is remembered of it: the floor
+     * is in the file exactly where a write it guards is, as a savepoint or a rollback undoes both or neither, and a
+     * graph whose floor or tables were dropped is floored again by its next such write.
+     */
+    private raiseFloor(): void {
+        const statements = storeStatements('sqlite', this.graph).raiseFloor;
+        if (!statements?.length) {
+            throw new DrivineError(
+                `The statement writes a moment in a time zone by name, and the shared module wrote no statements ` +
+                    `that raise the SQLite store's write floor for it.`
+            );
+        }
+        this.guarded(() => statements.forEach((it) => this.db.exec(it)));
+    }
+
+    /**
+     * `work` outside a transaction, after the store's write floor is raised (see raiseFloor): both in one transaction
+     * of their own, committed after. Where either fails, the transaction is rolled back and the failure raised.
+     */
+    private async inFloorTransaction<R>(work: () => R | Promise<R>): Promise<R> {
+        await this.startTransaction();
+        try {
+            this.raiseFloor();
+            const result = await work();
+            await this.commitTransaction();
+            return result;
+        } catch (e) {
+            await this.rollbackTransaction().catch(() => undefined);
+            throw e;
+        }
     }
 
     /**

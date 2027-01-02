@@ -202,6 +202,7 @@ export class SharedCypherCompiler implements CypherCompiler {
         if ('error' in answer) {
             throw new DrivineError(`The Cypher compiler can't read the request: ${answer.error}`);
         }
+        const raisesFloor = floorRaised(answer, this.store);
         // What it warns of, such as a RETURN of several items, logged as drivine4j logs it.
         for (const warning of answer.warnings ?? []) {
             this.logger.warn(warning);
@@ -217,7 +218,8 @@ export class SharedCypherCompiler implements CypherCompiler {
             setup: answer.setup ?? [],
             // On Oracle a write's rows come back in one row, as text (`oracleRowsAsText`): see graphJson.
             rows: 'one',
-            nonFinite: answer.nonFinite ?? false
+            nonFinite: answer.nonFinite ?? false,
+            raisesFloor
         };
     }
 }
@@ -675,6 +677,8 @@ interface Answer {
     setup?: string[];
     warnings?: string[];
     nonFinite?: boolean;
+    /** The write level the store's write floor is raised to before the statement runs, where it is (see CompiledCypher). */
+    raisesFloor?: number | bigint;
     storedFunctions?: {
         nullsEqual?: boolean;
         era?: boolean;
@@ -682,6 +686,22 @@ interface Answer {
         fail?: boolean;
         casing?: boolean;
     };
+}
+
+/**
+ * Whether the compiled statement raises the store's write floor before it runs: it writes and may make a moment in a time
+ * zone by name (the answer's `raisesFloor`, liberation-data/drivine-cypher-spec#255). Only SQLite holds one, and has a
+ * floor for it: on another store the statement is refused, never run without it.
+ */
+function floorRaised(answer: Answer, store: SharedStore): boolean {
+    const raises = Number(answer.raisesFloor ?? 0) > 0;
+    if (raises && store !== 'sqlite') {
+        throw new DrivineError(
+            `The Cypher compiler says the statement raises the ${store} store's write floor, which Drivine raises ` +
+                `only on SQLite.`
+        );
+    }
+    return raises;
 }
 
 /** The compiler's answer, read: a whole number past 2^53 as a `bigint`, as Drivine binds a count of the Neo4j driver's Integer. */

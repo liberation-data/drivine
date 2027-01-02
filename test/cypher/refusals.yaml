@@ -560,8 +560,10 @@ cases:
     steps:
       - cypher: "RETURN date('hello')"
         error: "'hello' is no date."
-      - cypher: "RETURN datetime('2024-03-15T10:30:00[Europe/Paris]')"
-        error: "'2024-03-15T10:30:00[Europe/Paris]' is no datetime."
+      - note: "A moment in a zone by name, which Neo4j reads (temporal.yaml), on a store that holds none yet: SQLite holds one (#255)."
+        only: [postgres, oracle]
+        cypher: "RETURN datetime('2024-03-15T10:30:00[Europe/Paris]')"
+        error: "The time zone 'Europe/Paris' is Cypher, and is not compiled to SQL yet."
       - cypher: "RETURN duration('1 day')"
         error: "'1 day' is no duration."
       - note: "A text in a form Neo4j reads but past the calendar's days or a part's range (#737): a year and month of a month of one digit, which reads as a day of the year too, week 53 of a year that has 52, day 366 of a year that isn't a leap year, month 13 in the basic form, refused as its extended form is, and a duration's month past 12 in the alternative form."
@@ -688,7 +690,8 @@ cases:
   - name: "The current moment in a time zone not compiled yet"
     description: "date.statement() and the rest, given a zone the compiler can't read where the statement compiles, are refused rather than given as null (drivine4j#425)."
     steps:
-      - note: "A zone by name, which no store's text holds yet."
+      - note: "A zone by name, on a store whose text holds none yet: SQLite's does (#255)."
+        only: [postgres, oracle]
         cypher: "RETURN date.statement('Europe/Stockholm')"
         error: "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet."
       - cypher: "RETURN datetime.transaction('nowhere')"
@@ -719,10 +722,13 @@ cases:
       - cypher: "RETURN datetime({year: 2024, month: 1, day: 1, timezone: $z})"
         parameters: {z: "+02:05:59"}
         error: "The offset with seconds '+02:05:59' is Cypher, and is not compiled to SQL yet."
-      - cypher: "RETURN datetime({year: 2024, month: 1, day: 1, timezone: $z})"
+      - note: "A zone by name, on a store whose text holds none yet: SQLite's does (#255)."
+        only: [postgres, oracle]
+        cypher: "RETURN datetime({year: 2024, month: 1, day: 1, timezone: $z})"
         parameters: {z: "Europe/Stockholm"}
         error: "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet."
-      - cypher: "RETURN datetime({datetime: datetime('2024-03-15T10:00Z'), timezone: $z})"
+      - only: [postgres, oracle]
+        cypher: "RETURN datetime({datetime: datetime('2024-03-15T10:00Z'), timezone: $z})"
         parameters: {z: "Europe/Stockholm"}
         error: "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet."
       - note: "A text that is no zone, which gave null."
@@ -827,16 +833,19 @@ cases:
   - name: "Temporal map not compiled yet"
     description: "A temporal value made from a map of fields the compiler doesn't handle yet is refused, naming what it is."
     steps:
-      - note: "A zone by name beside another temporal value is refused, not given as null."
+      - note: "A zone by name beside another temporal value is refused, not given as null, on a store whose text holds none yet: SQLite's does (#255)."
+        only: [postgres, oracle]
         cypher: "RETURN datetime({datetime: localdatetime('2024-03-15T10:00'), timezone: 'Europe/Stockholm'})"
         error: "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet."
       - note: "Neo4j makes an ordinal day of no year one of the year 0, which no SQL store's date reaches."
         cypher: "RETURN date({ordinalDay: 2})"
         error: "date() of an ordinal day without a year is Cypher, and is not compiled to SQL yet."
-      - note: "A zone by name beside a week, an ordinal day or a quarter is refused, not given as null."
+      - note: "A zone by name beside a week, an ordinal day or a quarter is refused, not given as null, where the store holds none yet."
+        only: [postgres, oracle]
         cypher: "RETURN datetime({year: 1984, week: 10, timezone: 'Europe/Stockholm'})"
         error: "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet."
-      - note: "And in a map of no calendar fields, so a value made from such a moment, time({time: other}), is refused too."
+      - note: "And in a map of no calendar fields, so a value made from such a moment, time({time: other}), is refused too, where the store holds none yet."
+        only: [postgres, oracle]
         cypher: "RETURN datetime({year: 1984, month: 10, day: 11, hour: 12, timezone: 'Europe/Stockholm'})"
         error: "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet."
       - cypher: "RETURN duration({day: 1})"
@@ -846,7 +855,8 @@ cases:
         error: "localdatetime.truncate() of a map with nanosecond and dayOfWeek is Cypher, and is not compiled to SQL yet."
       - cypher: "RETURN date.truncate('month', date('2024-03-15'), {week: 2})"
         error: "date.truncate() of a map with week is Cypher, and is not compiled to SQL yet."
-      - cypher: "RETURN datetime.truncate('day', date('2024-03-15'), {timezone: 'Europe/Stockholm'})"
+      - only: [postgres, oracle]
+        cypher: "RETURN datetime.truncate('day', date('2024-03-15'), {timezone: 'Europe/Stockholm'})"
         error: "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet."
       - cypher: "WITH {day: 2} AS fields RETURN date.truncate('month', date('2024-03-15'), fields)"
         error: "A truncation's fields that an expression gives is Cypher, and is not compiled to SQL yet."

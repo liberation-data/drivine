@@ -147,7 +147,7 @@ describe('whenNotContended', () => {
         const isContended = (failure: unknown): boolean => backend.contended(failure);
         const failing = (code: string, calls: { count: number }) => async (): Promise<string> => {
             if (++calls.count === 1) {
-                return Promise.reject(DrivineError.withRootCause(new Neo4jError(code, code)));
+                return Promise.reject(DrivineError.withRootCause(new Neo4jError(code, code, '50N42', 'error: general processing exception - unexpected error')));
             }
             return Promise.resolve('saved');
         };

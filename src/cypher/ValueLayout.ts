@@ -247,26 +247,93 @@ function unmarked(value: any): any {
  * float but a whole one is. Any other value is held as its JSON text on every store.
  */
 export function writeLayout(given: any, store: SharedStore): string {
-    const tags: string[] = [];
-    const value = settled(given, tags);
-    return tags.length ? withTags(written(value, store), tags) : written(value, store);
+    const layout = writeLayoutRaising(given, store);
+    // On SQLite this writes only what a lookup finds a node by, which raises no floor: a save's values are written by
+    // writeLayoutRaising, and the floor raised first. Postgres and Oracle hold no moment in a zone by name, and the
+    // module refuses one: should it raise their floor, the value is refused here, never written without it.
+    if (layout.raisesFloor && store !== 'sqlite') {
+        throw new DrivineError(
+            `A value holding a moment in a time zone by name can't be written to the ${store} store, ` +
+                `which has no write floor for it.`
+        );
+    }
+    return layout.text;
 }
 
-/** `value`, settled, as `store`'s layout holds it, as JSON text (see writeLayout). */
-function written(value: any, store: SharedStore): string {
+/** A value as a store's layout holds it, and whether writing it raises the store's write floor (see writeLayoutRaising). */
+export interface WrittenLayout {
+    /** The value's JSON text, as the store's layout holds it (see writeLayout). */
+    text: string;
+    /**
+     * Whether the value holds a moment in a time zone by name, which the store holds only once its write floor is
+     * raised: its `raiseFloor` statements run before the save (liberation-data/drivine-cypher-spec#255).
+     */
+    raisesFloor: boolean;
+}
+
+/**
+ * `value` as `store`'s layout holds it, as {@link writeLayout} writes it, and whether a save of it raises the store's
+ * write floor first: where the module's `write` answers `raisesFloor` (a value that holds a moment in a time zone by
+ * name, held on SQLite alone), or where a tag the store held as loaded, written back as it was, holds a zone by name
+ * (its `z`), which the module isn't asked of. An earlier Drivine would write such a moment back at its offset, its zone
+ * lost, so the floor refuses it its updates (the spec's README, "Values in the store").
+ */
+export function writeLayoutRaising(given: any, store: SharedStore): WrittenLayout {
+    const tags: string[] = [];
+    const value = settled(given, tags);
+    const layout = written(value, store);
+    if (!tags.length) {
+        return layout;
+    }
+    return {
+        text: withTags(layout.text, tags),
+        raisesFloor: layout.raisesFloor || tags.some((it) => zoned(JSON.parse(it)))
+    };
+}
+
+/** Whether `tag`, a temporal tag as the store holds it, is of a moment in a time zone by name: it has a zone, `z`. */
+function zoned(tag: Record<string, any>): boolean {
+    return typeof tag.z === 'string' && tag.z !== '';
+}
+
+/** `value`, settled, as `store`'s layout holds it, as JSON text, and whether it raises the floor (see writeLayoutRaising). */
+function written(value: any, store: SharedStore): WrittenLayout {
     if (!heldOtherwise(value)) {
-        return jsonText(value);
+        return { text: jsonText(value), raisesFloor: false };
     }
     const answer = cypherCompilerModule().compile(
         `{"write":${parametersJson(value)},"store":${JSON.stringify(store)}}`
     );
-    // The value's text as the module wrote it, unparsed: JSON.parse would read 2.0 as 2, and 1.0E16 as a whole number.
-    if (answer.startsWith(WRITTEN) && answer.endsWith('}')) {
-        return answer.slice(WRITTEN.length, -1);
+    const layout = writtenAnswer(answer);
+    if (layout) {
+        return layout;
     }
     const refused = JSON.parse(answer);
     throw new DrivineError(refused?.error ?? `The shared module wrote no value: ${answer}`);
 }
+
+/**
+ * The value the module's answer to a write holds, its text exactly as the module wrote it, unparsed, as JSON.parse would
+ * read 2.0 as 2, and 1.0E16 as a whole number; undefined for an answer that is no value (a refusal). The answer is
+ * `{"value": <text>}`, or `{"value": <text>, "raisesFloor": <n>}` where the value holds a moment in a time zone by name
+ * (compiler 0.72.0, liberation-data/drivine-cypher-spec#255): the trailing field is cut from the value's text, and read.
+ * A value's own text can't end as that field does: a map that holds the key closes with `}` after it. As
+ * drivine-python's `value_layout._written_answer` reads it.
+ */
+export function writtenAnswer(answer: string): WrittenLayout | undefined {
+    if (!answer.startsWith(WRITTEN) || !answer.endsWith('}')) {
+        return undefined;
+    }
+    const body = answer.slice(WRITTEN.length, -1);
+    const at = body.lastIndexOf(RAISES_FLOOR);
+    if (at >= 0 && /^\d+$/.test(body.slice(at + RAISES_FLOOR.length))) {
+        return { text: body.slice(0, at), raisesFloor: Number(body.slice(at + RAISES_FLOOR.length)) > 0 };
+    }
+    return { text: body, raisesFloor: false };
+}
+
+/** The field after a written value's text that says it raises the store's write floor, its level after it. */
+const RAISES_FLOOR = ',"raisesFloor":';
 
 /** How the module's answer to a write begins, the value's text after it. */
 const WRITTEN = '{"value":';

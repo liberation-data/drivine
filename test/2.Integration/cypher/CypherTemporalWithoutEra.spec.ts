@@ -2,12 +2,14 @@ import * as oracledb from 'oracledb';
 import {
     ConnectionPropertiesFromEnv,
     DatabaseRegistry,
+    DrivineError,
     PersistenceManager,
     PersistenceManagerFactory,
     QuerySpecification,
     TransactionContextHolder
 } from '@liberation-data/drivine';
 import { OracleGraph } from '@/backend/oracle';
+import { errorChain } from '@/utils/ErrorChain';
 import { check, loadSpec, runsOn, skipped, sqlParametersFor, trimIndent } from '../../cypher/CypherSpec';
 import { describeOnOracle } from '../support/Oracle';
 
@@ -154,7 +156,14 @@ describeOnOracle('The Cypher spec on Oracle without the era functions', () => {
                                         }, is held to fail ${held}, and passed: take its hold out.`
                                     );
                                 }
-                                expect(String((failure as Error).message ?? failure)).toMatch(held);
+                                // Raised as the fail channel's failure, with its GQL status (drivine-cypher-spec#1019),
+                                // the store's error, which `held` matches, beneath it.
+                                expect((failure as DrivineError).gqlStatus).toEqual(expect.any(String));
+                                expect(
+                                    errorChain(failure)
+                                        .map((it: any) => String(it?.message ?? it))
+                                        .join('\n')
+                                ).toMatch(held);
                             } else {
                                 // The step named in the failure's own message, so its stack and its kind are kept.
                                 await checked.catch((e: unknown) => {
